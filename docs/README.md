@@ -22,11 +22,18 @@ Archived Cursor `.plan.md` briefs → **[`plans/`](plans/README.md)**.
 | [BUYING_GAP_REPORT.md](BUYING_GAP_REPORT.md) | Buying gaps |
 | [SELLING_GAP_REPORT.md](SELLING_GAP_REPORT.md) | Selling gaps |
 | [SELLING_BUYING_PARITY.md](SELLING_BUYING_PARITY.md) | Selling ↔ Buying parity |
+| [DATA_MIGRATION.md](DATA_MIGRATION.md) | Data migration — sources (Tally XML, Excel from any system), entity/group/voucher mapping reference (engineers) |
+| [DATA_MIGRATION_HOW_IT_WORKS.md](DATA_MIGRATION_HOW_IT_WORKS.md) | Data migration — plain-language walkthrough (everyone) |
+| [SECRETARIAL_GAP_AND_PLAN.md](SECRETARIAL_GAP_AND_PLAN.md) | Company Secretarial & Governance (Phases 0–4 built; 5–6 not started) |
+| [SECRETARIAL_VERIFY.md](SECRETARIAL_VERIFY.md) | Secretarial — hand verification + demo logins |
+| [OCR.md](OCR.md) | OCR line-item extraction (scanned invoice / PO → grid) |
 
 ## Product / architecture
 
 | Doc | Topic |
 |-----|--------|
+| [DATA_PRIVACY_ARCHITECTURE.md](DATA_PRIVACY_ARCHITECTURE.md) | Tenant isolation, data-sensitivity tiers, RBAC/CA-CS delegation, document & OCR/AI governance, machine identity, vendor trust (engineers) |
+| [PRIVACY_IMPLEMENTATION_PLAN.md](PRIVACY_IMPLEMENTATION_PLAN.md) | Execution phases, CI enforcement gates, data-principal-rights workstream, DPDP alignment map |
 | [USP_AND_FUTURE_SCOPE.md](USP_AND_FUTURE_SCOPE.md) | Product differentiators (vision) |
 | [metadata_engine_plan.md](metadata_engine_plan.md) | Metadata / “machine” engine plan |
 | [ENGINE_GUIDE.md](ENGINE_GUIDE.md) | How to use descriptors |

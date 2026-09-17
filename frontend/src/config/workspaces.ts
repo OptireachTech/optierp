@@ -17,6 +17,14 @@ export interface WsNavItem {
   label: string;
   to: string;
   icon?: string;
+  /**
+   * Secretarial only. Which tenant profile this item belongs to.
+   *
+   * A company that sells appliances has no clients, so it must never see a
+   * "Clients" menu; a CS practice has no single "my company", so it must never
+   * see "Company details". Omit to show the item to everyone.
+   */
+  profiles?: ("practice" | "business")[];
 }
 
 export interface WsNavGroup {
@@ -718,12 +726,217 @@ const MANUFACTURING: WorkspaceConfig = {
   ],
 };
 
+// Module 12 — Data Migration. Its own workspace because a migration is a
+// project, not a screen: upload, map, dry run, compare, roll back, repeat.
+const MIGRATION: WorkspaceConfig = {
+  key: "migration",
+  title: "Data Migration",
+  statsEndpoint: "/migration/workspace",
+  sidebar: [
+    {
+      items: [
+        { label: "Home", to: "/", icon: "⌂" },
+        { label: "Data Migration", to: "/data-migration", icon: "⇥" },
+        { label: "Imports", to: "/data-migration/imports", icon: "📥" },
+        { label: "Sources & Templates", to: "/data-migration/sources", icon: "📄" },
+        { label: "Coverage Matrix", to: "/data-migration/coverage", icon: "🗺" },
+      ],
+    },
+    {
+      title: "Check the result",
+      items: [
+        { label: "Chart of Accounts", to: "/accounts" },
+        { label: "Trial Balance", to: "/reports?tab=trial-balance" },
+        { label: "General Ledger", to: "/reports?tab=general-ledger" },
+        { label: "Stock Balance", to: "/stock-balance" },
+        { label: "Customers", to: "/m/customer" },
+        { label: "Suppliers", to: "/m/supplier" },
+        { label: "Products & Services", to: "/items" },
+      ],
+    },
+  ],
+  cards: [
+    {
+      title: "Bring your books across",
+      links: [
+        { label: "New / recent imports", to: "/data-migration/imports" },
+        { label: "Supported sources & templates", to: "/data-migration/sources" },
+        { label: "What comes across (coverage)", to: "/data-migration/coverage" },
+        { label: "Exporting from Tally", to: "/data-migration/guides/tally" },
+      ],
+    },
+    {
+      title: "Compare against the old system",
+      links: [
+        { label: "Trial Balance", to: "/reports?tab=trial-balance" },
+        { label: "General Ledger", to: "/reports?tab=general-ledger" },
+        { label: "Balance Sheet", to: "/reports?tab=balance-sheet" },
+        { label: "Profit and Loss", to: "/reports?tab=profit-and-loss" },
+        { label: "Stock Balance", to: "/stock-balance" },
+        { label: "Accounts Receivable", to: "/reports?tab=receivable" },
+        { label: "Accounts Payable", to: "/reports?tab=payable" },
+      ],
+    },
+    {
+      title: "Masters it creates",
+      links: [
+        { label: "Chart of Accounts", to: "/accounts" },
+        { label: "Customers", to: "/m/customer" },
+        { label: "Suppliers", to: "/m/supplier" },
+        { label: "Products & Services", to: "/items" },
+        { label: "Warehouses", to: "/warehouses" },
+        { label: "Cost Centers", to: "/cost-centers" },
+      ],
+    },
+  ],
+};
+
+/**
+ * Every module gets the same "Import data" entry, deep-linked so the wizard
+ * pre-selects that module's entities. Appended here rather than repeated in each
+ * config, so a new module inherits it automatically.
+ */
+function withDataImport(config: WorkspaceConfig, moduleKey: string): WorkspaceConfig {
+  const link = { label: "Import data", to: `/data-migration/imports?module=${moduleKey}` };
+  return {
+    ...config,
+    sidebar: [...config.sidebar, { title: "Data Migration", items: [link] }],
+    cards: [
+      ...config.cards,
+      {
+        title: "Data Migration",
+        links: [
+          link,
+          { label: "What comes across (coverage)", to: "/data-migration/coverage" },
+        ],
+      },
+    ],
+  };
+}
+
+// Module 13 — Company Secretarial & Governance. Deliberately has no `withDataImport`
+// wrapper: statutory records do not come out of an accounting export.
+const SECRETARIAL: WorkspaceConfig = {
+  key: "secretarial",
+  title: "Secretarial & Compliance",
+  statsEndpoint: "/secretarial/workspace",
+  sidebar: [
+    {
+      items: [
+        { label: "Home", to: "/", icon: "⌂" },
+        { label: "Overview", to: "/secretarial", icon: "▦" },
+        // A practice works across clients; a business works on itself. Neither
+        // should be shown the other's vocabulary — the word "entity" is an
+        // internal one and appears in neither menu.
+        { label: "Clients", to: "/secretarial/clients", icon: "👥", profiles: ["practice"] },
+        {
+          label: "Company details",
+          to: "/secretarial/company",
+          icon: "🏢",
+          profiles: ["business"],
+        },
+        { label: "Compliance calendar", to: "/secretarial/compliance", icon: "🗓" },
+        { label: "Financial figures", to: "/secretarial/facts", icon: "₹" },
+      ],
+    },
+    {
+      title: "Governance",
+      items: [
+        { label: "Meetings", to: "/secretarial/meetings" },
+        { label: "Circular resolutions", to: "/secretarial/circulars" },
+        { label: "Document library", to: "/secretarial/documents" },
+        { label: "Certified true copies", to: "/secretarial/ctcs" },
+        { label: "Filings", to: "/secretarial/filings" },
+      ],
+    },
+    {
+      title: "Capital",
+      items: [
+        { label: "Share capital", to: "/secretarial/capital" },
+        { label: "Loans & investments", to: "/secretarial/s186" },
+      ],
+    },
+    {
+      title: "Registers",
+      items: [
+        { label: "Directors & KMP", to: "/secretarial/directors" },
+        { label: "Members", to: "/secretarial/registers/members" },
+        { label: "Committees", to: "/secretarial/registers/committees" },
+        { label: "Group structure", to: "/secretarial/registers/group-links" },
+        { label: "Related parties", to: "/secretarial/registers/related-parties" },
+        { label: "Beneficial owners", to: "/secretarial/registers/beneficial-owners" },
+        { label: "Auditors", to: "/secretarial/registers/auditors" },
+        { label: "Charges", to: "/secretarial/registers/charges" },
+        { label: "DSC register", to: "/secretarial/registers/dscs" },
+      ],
+    },
+    {
+      title: "Setup",
+      items: [
+        { label: "Statutory content review", to: "/secretarial/rules" },
+        // Same screen, named for who is reading it: a business is hiring a CS,
+        // a practice is seeing which clients have hired them.
+        { label: "My CS", to: "/secretarial/access", profiles: ["business"] },
+        { label: "Client access", to: "/secretarial/access", profiles: ["practice"] },
+      ],
+    },
+  ],
+  cards: [
+    {
+      title: "Master data",
+      links: [
+        { label: "Directors, partners & KMP", to: "/secretarial/directors" },
+        { label: "Committees", to: "/secretarial/registers/committees" },
+        { label: "Group structure", to: "/secretarial/registers/group-links" },
+      ],
+    },
+    {
+      title: "Statutory registers",
+      links: [
+        { label: "Register of members (s.88)", to: "/secretarial/registers/members" },
+        { label: "Related parties (s.188)", to: "/secretarial/registers/related-parties" },
+        { label: "Beneficial owners (s.90)", to: "/secretarial/registers/beneficial-owners" },
+        { label: "Charges (s.85)", to: "/secretarial/registers/charges" },
+        { label: "Auditors (s.139)", to: "/secretarial/registers/auditors" },
+        { label: "Digital signatures", to: "/secretarial/registers/dscs" },
+      ],
+    },
+    {
+      title: "Compliance",
+      links: [
+        { label: "Calendar", to: "/secretarial/compliance" },
+        { label: "Financial figures", to: "/secretarial/facts" },
+        { label: "Statutory content review", to: "/secretarial/rules" },
+      ],
+    },
+    {
+      title: "Governance",
+      links: [
+        { label: "Meetings, agendas & minutes", to: "/secretarial/meetings" },
+        { label: "Circular resolutions (s.175)", to: "/secretarial/circulars" },
+        { label: "Document library", to: "/secretarial/documents" },
+        { label: "Certified true copies", to: "/secretarial/ctcs" },
+        { label: "Filings & evidence chain", to: "/secretarial/filings" },
+      ],
+    },
+    {
+      title: "Practice",
+      links: [
+        { label: "Clients", to: "/secretarial/clients" },
+        { label: "Who can access these records", to: "/secretarial/access" },
+      ],
+    },
+  ],
+};
+
 export const WORKSPACES: Record<string, WorkspaceConfig> = {
-  selling: SELLING,
-  buying: BUYING,
-  stock: STOCK,
-  accounting: ACCOUNTING,
-  assets: ASSETS,
-  taxation: TAXATION,
-  manufacturing: MANUFACTURING,
+  selling: withDataImport(SELLING, "selling"),
+  buying: withDataImport(BUYING, "buying"),
+  stock: withDataImport(STOCK, "stock"),
+  accounting: withDataImport(ACCOUNTING, "accounting"),
+  assets: withDataImport(ASSETS, "assets"),
+  taxation: withDataImport(TAXATION, "accounting"),
+  manufacturing: withDataImport(MANUFACTURING, "manufacturing"),
+  migration: MIGRATION,
+  secretarial: SECRETARIAL,
 };

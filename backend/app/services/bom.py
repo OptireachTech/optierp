@@ -67,6 +67,16 @@ async def _build_item_rows(
 ) -> tuple[list[BOMItem], Decimal]:
     """Resolve each component line and return child rows + raw-material cost total."""
     items = await get_items(db, {r.item_id for r in rows}, company_id)
+    # A row that IS the finished good is the clearest case to name, so check it before
+    # the multi-level detector — that walks the component BOMs and would report the
+    # generic "cycle detected" for what is really a one-line mistake.
+    for idx, r in enumerate(rows, start=1):
+        if r.item_id == production_item_id:
+            raise ValidationError(
+                f"Component row {idx}: '{items[r.item_id].item_code}' is the BOM's own "
+                "finished good — a BOM cannot contain itself",
+                field="items",
+            )
     await assert_no_bom_cycle(
         db,
         company_id,
@@ -79,12 +89,6 @@ async def _build_item_rows(
     for idx, r in enumerate(rows, start=1):
         item = items[r.item_id]
         require_stock_item(item)
-        if r.item_id == production_item_id:
-            raise ValidationError(
-                f"Component row {idx}: '{item.item_code}' is the BOM's own finished good — "
-                "a BOM cannot contain itself",
-                field="items",
-            )
         uom = r.uom or item.stock_uom
         factor = resolve_conversion_factor(item, uom)
         stock_qty = r.qty * factor

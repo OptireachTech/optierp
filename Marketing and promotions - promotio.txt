@@ -19,8 +19,20 @@ email send to customer and supplier
 module for tax management - GST & Income Tax
 - 
 
-Delivery time back and forth estimation from purchase order -> production-> manufacturing -> sourcing
 
-Manufacturing audit, Inventory Audit, 
+incoming Email response reader and linking
 
-Adv Tax -> IT Returns
+prefered supplier - based on ranking on different parameters
+prefered customer -  based on ranking on different parameters
+
+invoice with gst/without gst
+
+sale based forecasting to decide purshase procurement cycle(purchase recommendation)
+warehouse specific inventory summary and mapping
+location specific multilocation, multiware house inventory management
+
+return products management - return product actual cost 
+
+auto reconciliation of payments
+
+

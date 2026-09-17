@@ -1,4 +1,4 @@
-﻿"""India compliance schemas — GST Settings (per-company config the GST layer reads),
+"""India compliance schemas — GST Settings (per-company config the GST layer reads),
 the HSN → GST-rate lookup result, and the GST returns (GSTR-1 / GSTR-3B)."""
 
 import uuid
@@ -9,6 +9,22 @@ from pydantic import BaseModel, field_validator
 
 REGISTRATION_TYPES = ("Regular", "Composition")
 FILING_CADENCES = ("Monthly", "QRMP")
+
+# Composition-scheme categories → the fixed composite tax rate on turnover.
+# Traders & manufacturers 1% (0.5% CGST + 0.5% SGST), restaurants 5% (2.5%+2.5%),
+# other service providers 6% (3%+3%, sec 10(2A)). Split equally CGST/SGST — a
+# composition dealer makes only intra-state outward supplies (no IGST).
+COMPOSITION_CATEGORIES = {
+    "Trader": Decimal("1"),
+    "Manufacturer": Decimal("1"),
+    "Restaurant": Decimal("5"),
+    "Service Provider": Decimal("6"),
+}
+
+
+def composition_rate_for(category: str | None) -> Decimal:
+    """The composite tax rate (%) on turnover for a composition category (default 1%)."""
+    return COMPOSITION_CATEGORIES.get(category or "", Decimal("1"))
 
 
 class HsnCodeMatch(BaseModel):
@@ -35,20 +51,28 @@ class GstSettings(BaseModel):
 
     # --- stored policy ---
     registration_type: str = "Regular"  # Regular | Composition
-    filing_cadence: str = "Monthly"  # Monthly | QRMP â€” only meaningful for Regular dealers
-    # (Composition files CMP-08/GSTR-4; that flow lands in a later phase)
+    filing_cadence: str = "Monthly"  # Monthly | QRMP — only meaningful for Regular dealers
+    # Composition dealers file CMP-08 (quarterly) + GSTR-4 (annual), issue a Bill of Supply
+    # (no output GST), and pay a flat composite tax on turnover per this category:
+    composition_category: str = "Trader"  # Trader/Manufacturer 1%, Restaurant 5%, Service 6%
     e_invoice_applicable: bool = False  # generate e-invoice (IRN/QR) for B2B
     e_way_bill_applicable: bool = False  # generate e-way bills for goods movement
     is_sez: bool = False  # company is an SEZ unit
+    # Book output GST on advances received for SERVICES at receipt (Regular dealers only;
+    # goods advances are exempt per Notf. 66/2017). Reported in GSTR-1 Table 11 + 3B 3.1(a).
+    collect_gst_on_advances: bool = True
+    # This company is itself an e-commerce OPERATOR that collects TCS u/s 52 and files GSTR-8.
+    is_ecommerce_operator: bool = False
+    tcs_rate: Decimal = Decimal("0.5")  # ECO TCS rate u/s 52 (0.5%)
     # GSP/IRP/NIC integration (Phase 5). The provider NAME selects a pluggable adapter;
     # its per-tenant CREDENTIALS live in a secure store (env / secret manager), never in
-    # this settings blob. Empty / "none" â‡’ JSON-only (the offline-tool export).
+    # this settings blob. Empty / "none" ⇒ JSON-only (the offline-tool export).
     gsp_provider: str | None = None
 
     # --- derived (read-only; from the Company's GSTIN) ---
     gstin: str | None = None
     gst_state: str | None = None  # the company's REGISTERED state, "27-Maharashtra"
-    # (NOT the transaction place-of-supply, which is the recipient's state â€” a per-invoice field)
+    # (NOT the transaction place-of-supply, which is the recipient's state — a per-invoice field)
 
     @field_validator("registration_type")
     @classmethod
@@ -64,9 +88,16 @@ class GstSettings(BaseModel):
             raise ValueError(f"filing_cadence must be one of {FILING_CADENCES}")
         return v
 
+    @field_validator("composition_category")
+    @classmethod
+    def _valid_composition_category(cls, v: str) -> str:
+        if v not in COMPOSITION_CATEGORIES:
+            raise ValueError(f"composition_category must be one of {tuple(COMPOSITION_CATEGORIES)}")
+        return v
+
 
 # ---------------------------------------------------------------------------
-# GST Returns â€” GSTR-1 (outward supplies) + GSTR-3B (summary) â€” Phase 2.
+# GST Returns — GSTR-1 (outward supplies) + GSTR-3B (summary) — Phase 2.
 #
 # Read-only monthly returns computed from submitted Sales/Purchase Invoices.
 # All money is base currency (INR). Amounts net credit notes (returns carry
@@ -91,6 +122,27 @@ class Gstr1Invoice(BaseModel):
     igst: Decimal
     cess: Decimal
     is_return: bool = False  # credit/debit note
+    # SEZ / Deemed Export tagging (drives the portal inv_typ SEZWP/SEZWOP/DE on B2B rows).
+    gst_category: str = "Regular"
+    export_with_payment: bool = False
+
+
+class Gstr1Export(BaseModel):
+    """GSTR-1 Table 6A — an export invoice, sub-typed WPAY (IGST paid) / WOPAY (LUT/bond,
+    zero-rated). Carries the customs shipping bill + port for the portal."""
+
+    invoice_id: uuid.UUID
+    name: str
+    posting_date: date
+    export_type: str  # WPAY | WOPAY
+    shipping_bill_no: str | None = None
+    shipping_bill_date: date | None = None
+    port_code: str | None = None
+    invoice_value: Decimal
+    rate: Decimal
+    taxable_value: Decimal
+    igst: Decimal
+    cess: Decimal
 
 
 class Gstr1B2B(BaseModel):
@@ -104,8 +156,8 @@ class Gstr1B2B(BaseModel):
 
 
 class Gstr1B2CS(BaseModel):
-    """B2C-Small: consolidated (POS Ã— rate) supplies to unregistered persons â€”
-    intra-state, plus low-value inter-state (â‰¤ the B2CL threshold)."""
+    """B2C-Small: consolidated (POS × rate) supplies to unregistered persons —
+    intra-state, plus low-value inter-state (≤ the B2CL threshold)."""
 
     place_of_supply: str
     supply_type: str  # INTRA | INTER
@@ -143,6 +195,35 @@ class Gstr1DocSummary(BaseModel):
     net_issued: int
 
 
+class Gstr1Eco(BaseModel):
+    """GSTR-1 Table 14(a) — supplies made THROUGH an e-commerce operator on which the
+    operator collects TCS (u/s 52), aggregated per operator GSTIN. Additive/informational:
+    these supplies also appear in B2B / B2C; the seller still charges their own GST."""
+
+    ecommerce_gstin: str
+    taxable_value: Decimal
+    cgst: Decimal
+    sgst: Decimal
+    igst: Decimal
+    cess: Decimal
+    invoice_count: int
+
+
+class Gstr1Advance(BaseModel):
+    """GSTR-1 Table 11 — advances received (11A) or adjusted (11B) for a filing period,
+    consolidated by place-of-supply × rate. The advance is treated as GST-inclusive; the
+    net taxable value backing the tax is reported alongside the CGST/SGST/IGST."""
+
+    place_of_supply: str
+    supply_type: str  # INTRA | INTER
+    rate: Decimal
+    gross_advance: Decimal  # net taxable value backing the tax
+    cgst: Decimal
+    sgst: Decimal
+    igst: Decimal
+    cess: Decimal
+
+
 class Gstr1Totals(BaseModel):
     taxable_value: Decimal
     cgst: Decimal
@@ -164,9 +245,29 @@ class Gstr1Report(BaseModel):
     b2cs: list[Gstr1B2CS]
     cdnr: list[Gstr1Invoice]  # credit/debit notes to registered recipients
     cdnur: list[Gstr1Invoice]  # credit/debit notes to unregistered recipients
+    exp: list[Gstr1Export] = []  # Table 6A: exports (EXPWP/EXPWOP)
     hsn: list[Gstr1Hsn]
     docs: list[Gstr1DocSummary]
+    eco: list[Gstr1Eco] = []  # Table 14(a): supplies through e-commerce operators (u/s 52)
+    advances: list[Gstr1Advance] = []  # Table 11A: advances received (tax on service advances)
+    advances_adjusted: list[Gstr1Advance] = []  # Table 11B: advances adjusted to invoices
     totals: Gstr1Totals
+
+
+class IffReport(BaseModel):
+    """IFF (Invoice Furnishing Facility) — the QRMP monthly upload for the first two
+    months of a quarter. A subset of GSTR-1: B2B, B2C-Large and credit/debit notes only
+    (B2CS, HSN and the document summary are furnished with the quarterly GSTR-1)."""
+
+    gstin: str | None = None
+    filing_period: str  # month "MMYYYY"
+    from_date: date
+    to_date: date
+    b2b: list[Gstr1B2B]
+    b2cl: list[Gstr1Invoice]
+    cdnr: list[Gstr1Invoice]
+    cdnur: list[Gstr1Invoice]
+    totals: Gstr1Totals  # over the furnished (B2B + B2CL + CDN) documents only
 
 
 class Gstr3bTaxRow(BaseModel):
@@ -181,7 +282,7 @@ class Gstr3bTaxRow(BaseModel):
 
 
 class Gstr3bInterStateRow(BaseModel):
-    """Section 3.2 â€” inter-state outward supply to an unregistered person, by POS."""
+    """Section 3.2 — inter-state outward supply to an unregistered person, by POS."""
 
     place_of_supply: str
     taxable_value: Decimal
@@ -208,11 +309,61 @@ class Gstr3bReport(BaseModel):
     outward: list[Gstr3bTaxRow]  # section 3.1 (a..e)
     inter_state_unreg: list[Gstr3bInterStateRow]  # section 3.2
     itc: list[Gstr3bItcRow]  # section 4 (eligible ITC)
-    net_tax_payable: Gstr3bTaxRow  # 3.1 output tax âˆ’ eligible ITC (informational)
+    net_tax_payable: Gstr3bTaxRow  # 3.1 output tax − eligible ITC (informational)
 
 
 # ---------------------------------------------------------------------------
-# GSTR-2B reconciliation â€” Phase 6.1.
+# Composition scheme — CMP-08 (quarterly statement-cum-challan) + GSTR-4
+# (annual return) — Phase 6.3.
+#
+# A composition dealer issues a Bill of Supply (NO output GST — suppressed at the
+# tax engine) and instead pays a flat composite tax on turnover. CMP-08 declares the
+# quarterly self-assessed tax; GSTR-4 is the annual summary. Both reuse the outward
+# turnover (submitted sales, net of returns) and the inward reverse-charge liability
+# (from purchases) already computed for the regular returns.
+# ---------------------------------------------------------------------------
+
+
+class CompositionTaxRow(BaseModel):
+    """A labelled composition tax line (turnover + the CGST/SGST/IGST/Cess on it)."""
+
+    label: str
+    taxable_value: Decimal
+    igst: Decimal
+    cgst: Decimal
+    sgst: Decimal
+    cess: Decimal
+
+
+class Cmp08Report(BaseModel):
+    """CMP-08 — quarterly statement-cum-challan of self-assessed composition tax."""
+
+    gstin: str | None = None
+    filing_period: str  # quarter label, e.g. "Q1-2026"
+    from_date: date
+    to_date: date
+    composition_category: str
+    composition_rate: Decimal  # composite % on turnover
+    rows: list[CompositionTaxRow]  # 3(1) outward, 3(2) inward RCM, 3(3) tax payable
+    total_tax: Decimal
+
+
+class Gstr4Report(BaseModel):
+    """GSTR-4 — the composition dealer's annual return."""
+
+    gstin: str | None = None
+    filing_period: str  # financial-year label, e.g. "2026-27"
+    from_date: date
+    to_date: date
+    composition_category: str
+    composition_rate: Decimal
+    rows: list[CompositionTaxRow]  # outward (Table 6), inward RCM (4B), total
+    quarters: list[CompositionTaxRow]  # per-quarter composition tax (as filed via CMP-08)
+    total_tax: Decimal
+
+
+# ---------------------------------------------------------------------------
+# GSTR-2B reconciliation — Phase 6.1.
 #
 # Match the purchase register (booked Purchase Invoices) against the portal's
 # GSTR-2B (what suppliers actually filed) to protect Input Tax Credit: you can
@@ -237,7 +388,7 @@ class Gstr2bReconRow(BaseModel):
     # portal 2B side
     portal_taxable: Decimal | None = None
     portal_tax: Decimal | None = None
-    # comparison (portal âˆ’ books; only when both sides present)
+    # comparison (portal − books; only when both sides present)
     taxable_diff: Decimal | None = None
     tax_diff: Decimal | None = None
     status: str  # one of RECON_STATUSES
@@ -252,8 +403,8 @@ class Gstr2bReconSummary(BaseModel):
     only_in_2b: int
     books_itc: Decimal  # total Input GST per books (in the window)
     portal_itc: Decimal  # total tax per 2B
-    matched_itc: Decimal  # ITC that reconciles â†’ safe to claim
-    at_risk_itc: Decimal  # booked but NOT in 2B â†’ claim only once it appears
+    matched_itc: Decimal  # ITC that reconciles → safe to claim
+    at_risk_itc: Decimal  # booked but NOT in 2B → claim only once it appears
 
 
 class Gstr2bReconRequest(BaseModel):
@@ -272,8 +423,8 @@ class Gstr2bReconReport(BaseModel):
 
 
 # ---------------------------------------------------------------------------
-# TDS returns â€” Form 26Q (quarterly TDS on non-salary payments) + Form 16A
-# (the TDS certificate for a deductee) â€” Phase 6.2.
+# TDS returns — Form 26Q (quarterly TDS on non-salary payments) + Form 16A
+# (the TDS certificate for a deductee) — Phase 6.2.
 #
 # Read from submitted Purchase Invoices that carry a TDS withholding category.
 # The deductee PAN is derived from the supplier GSTIN (chars 3-12); TAN is not
@@ -292,7 +443,7 @@ class Tds26qDoc(BaseModel):
 
 
 class Tds26qRow(BaseModel):
-    """A deductee Ã— section line â€” the 26Q unit."""
+    """A deductee × section line — the 26Q unit."""
 
     supplier_id: uuid.UUID | None = None
     deductee_name: str | None = None
@@ -338,5 +489,3 @@ class Form16A(BaseModel):
     sections: list[Tds26qRow]  # section-wise TDS for this deductee
     total_base: Decimal
     total_tds: Decimal
-
-# Income Tax schemas removed in Phase 10 — see app.schemas.taxation

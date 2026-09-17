@@ -12,17 +12,6 @@ from app.api.v1.compliance import (
     taxation_workspace as compliance_taxation_workspace,
     tds_returns as compliance_tds_returns,
 )
-from app.api.v1.tax import catalogue as tax_catalogue
-from app.api.v1.tax import calendar as tax_calendar
-from app.api.v1.tax import challans as tax_challans
-from app.api.v1.tax import computations as tax_computations
-from app.api.v1.tax import credits as tax_credits
-from app.api.v1.tax import depreciation as tax_depreciation
-from app.api.v1.tax import filings as tax_filings
-from app.api.v1.tax import losses as tax_losses
-from app.api.v1.tax import mat_credits as tax_mat_credits
-from app.api.v1.tax import registrations as tax_registrations
-from app.api.v1.tax import workspace as tax_workspace
 from app.api.v1.accounts import (
     bank_reconciliation,
     budgets,
@@ -44,6 +33,7 @@ from app.api.v1.core import (
     companies,
     currencies,
     naming_series,
+    ocr,
     print_docs,
     print_settings,
     roles,
@@ -63,7 +53,41 @@ from app.api.v1.manufacturing import (
     workspace as manufacturing_workspace,
 )
 from app.api.v1 import registry as metadata_engine
+from app.api.v1 import portal as secretarial_portal
+from app.api.v1.secretarial import (
+    capital as secretarial_capital,
+    circulars as secretarial_circulars,
+    compliance as secretarial_compliance,
+    documents as secretarial_documents,
+    filings as secretarial_filings,
+    meetings as secretarial_meetings,
+    engagements as secretarial_engagements,
+    entities as secretarial_entities,
+    files as secretarial_files,
+    persons as secretarial_persons,
+    registers as secretarial_registers,
+    workspace as secretarial_workspace,
+)
 from app.api.v1.selling import cm_plans, quotations, sales_orders, workspace as selling_workspace
+from app.api.v1.migration import (
+    catalogue as migration_catalogue,
+    imports as migration_imports,
+    mappings as migration_mappings,
+    sources as migration_sources,
+)
+from app.api.v1.tax import (
+    calendar as tax_calendar,
+    catalogue as tax_catalogue,
+    challans as tax_challans,
+    computations as tax_computations,
+    credits as tax_credits,
+    depreciation as tax_depreciation,
+    filings as tax_filings,
+    losses as tax_losses,
+    mat_credits as tax_mat_credits,
+    registrations as tax_registrations,
+    workspace as tax_workspace,
+)
 from app.api.v1.stock import (
     delivery_notes,
     masters as stock_masters,
@@ -92,6 +116,7 @@ api_v1_router.include_router(workflows.router)
 api_v1_router.include_router(system_settings.router)
 api_v1_router.include_router(print_settings.router)
 api_v1_router.include_router(print_docs.router)
+api_v1_router.include_router(ocr.router)
 
 # Module 02 — Accounts
 api_v1_router.include_router(accounts_masters.router)
@@ -103,10 +128,10 @@ api_v1_router.include_router(payment_reconciliation.router)
 api_v1_router.include_router(payment_requests.router)
 api_v1_router.include_router(subscriptions.router)
 api_v1_router.include_router(share_transfers.router)
+api_v1_router.include_router(accounts_cm.router)
 api_v1_router.include_router(bank_reconciliation.router)
 api_v1_router.include_router(budgets.router)
 api_v1_router.include_router(accounts_reports.router)
-api_v1_router.include_router(accounts_cm.router)
 api_v1_router.include_router(accounts_workspace.router)
 
 # Module 03 — Stock
@@ -147,7 +172,7 @@ api_v1_router.include_router(manufacturing_quality.router)
 api_v1_router.include_router(manufacturing_reports.router)
 api_v1_router.include_router(manufacturing_workspace.router)
 
-# Module — India Compliance (GST settings, returns, e-documents, income tax)
+# Module — India Compliance (GST settings, returns, e-documents)
 api_v1_router.include_router(compliance_gst_settings.router)
 api_v1_router.include_router(compliance_hsn_codes.router)
 api_v1_router.include_router(compliance_returns.router)
@@ -155,9 +180,10 @@ api_v1_router.include_router(compliance_e_documents.router)
 api_v1_router.include_router(compliance_tds_returns.router)
 api_v1_router.include_router(compliance_taxation_workspace.router)
 
-# Tax — statutory catalogue (Tier 1, read-only) and later Tier 2–3 resources
-api_v1_router.include_router(tax_catalogue.router)
-api_v1_router.include_router(tax_registrations.router)
+# Module — Income Tax (assessment-year computation workspace + supporting registers).
+# `registrations` last: its prefix is the bare "/tax", so the more specific
+# sub-prefixes above must match first.
+api_v1_router.include_router(tax_workspace.router)
 api_v1_router.include_router(tax_computations.router)
 api_v1_router.include_router(tax_challans.router)
 api_v1_router.include_router(tax_credits.router)
@@ -166,7 +192,34 @@ api_v1_router.include_router(tax_losses.router)
 api_v1_router.include_router(tax_mat_credits.router)
 api_v1_router.include_router(tax_calendar.router)
 api_v1_router.include_router(tax_filings.router)
-api_v1_router.include_router(tax_workspace.router)
+api_v1_router.include_router(tax_catalogue.router)
+api_v1_router.include_router(tax_registrations.router)
+
+# Module 12 — Data Migration (Tally XML/CSV + spreadsheets). `catalogue` last: its prefix is
+# the bare "/migration", so the more specific sub-prefixes above must match first.
+api_v1_router.include_router(migration_imports.router)
+api_v1_router.include_router(migration_mappings.router)
+api_v1_router.include_router(migration_sources.router)
+api_v1_router.include_router(migration_sources.template_router)
+api_v1_router.include_router(migration_catalogue.router)
+
+# Module 13 — Company Secretarial & Governance. `entities` last among the bare
+# "/secretarial" routers: its /entities/{id} path would otherwise shadow the more
+# specific /secretarial/registers/... and /secretarial/compliance/... prefixes.
+api_v1_router.include_router(secretarial_capital.router)
+api_v1_router.include_router(secretarial_registers.router)
+api_v1_router.include_router(secretarial_documents.router)
+api_v1_router.include_router(secretarial_meetings.router)
+api_v1_router.include_router(secretarial_circulars.router)
+api_v1_router.include_router(secretarial_filings.router)
+# Unauthenticated by design: directors hold capability tokens, not accounts.
+api_v1_router.include_router(secretarial_portal.router)
+api_v1_router.include_router(secretarial_compliance.router)
+api_v1_router.include_router(secretarial_files.router)
+api_v1_router.include_router(secretarial_engagements.router)
+api_v1_router.include_router(secretarial_persons.router)
+api_v1_router.include_router(secretarial_workspace.router)
+api_v1_router.include_router(secretarial_entities.router)
 
 # Metadata engine ("the machine") — generic CRUD/list/form for every registered
 # DocType (app.registry). Adding a master needs no new router here.

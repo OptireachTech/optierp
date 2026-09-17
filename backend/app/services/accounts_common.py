@@ -1,6 +1,7 @@
 """Shared helpers for Module 02 document services."""
 
 import uuid
+from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 
@@ -169,6 +170,7 @@ async def auto_gst_from_items(
     db: AsyncSession, *, company: Company, party_gstin: str | None,
     place_of_supply: str | None, payload_items: list,
     item_rates: dict[uuid.UUID, dict] | None = None, is_sales: bool = True,
+    force_inter: bool = False,
 ) -> tuple[list, dict]:
     """Derive GST tax rows + per-item rate overrides from the line items when no
     document-level tax template resolved — the "the item's HSN carries the rate,
@@ -188,6 +190,14 @@ async def auto_gst_from_items(
     from app.models.accounts import Account
     from app.models.stock import Item
     from app.schemas.accounts import TaxRowIn
+
+    # Composition dealer → Bill of Supply, no HSN-derived output GST on the sales side.
+    # (Mirrors resolve_tax_template so preview == create; purchase/RCM stays taxed.)
+    if is_sales:
+        from app.services.gst_settings import is_composition
+
+        if await is_composition(db, company.id):
+            return [], {}
 
     item_ids = {i.item_id for i in payload_items if getattr(i, "item_id", None) is not None}
     # a free-text line (no item_id) still gets HSN-derived GST if it carries its own HSN
@@ -218,12 +228,14 @@ async def auto_gst_from_items(
             taxable_hsns.add(t[0])
     hsn_rate = await _hsn_rates(db, {h for h in taxable_hsns if h})
 
-    # intra vs inter: party state vs company state (GSTIN first, then place of supply)
+    # intra vs inter: party state vs company state (GSTIN first, then place of supply).
+    # ``force_inter`` (SEZ/Export with payment) always books IGST — a zero-rated supply is
+    # deemed inter-state u/s 7(5) IGST Act, even to an SEZ in the supplier's own state.
     company_state = _gstin_state(company.tax_id)
     party_state = _gstin_state(party_gstin)
     if party_state is None and place_of_supply and place_of_supply[:2].isdigit():
         party_state = place_of_supply[:2]
-    inter = bool(company_state and party_state and company_state != party_state)
+    inter = force_inter or bool(company_state and party_state and company_state != party_state)
 
     # Each non-template line's total GST rate: HSN rate if Taxable, else 0.
     # Every such line gets an EXPLICIT override (incl. 0), so a Nil/Exempt line
@@ -418,12 +430,87 @@ async def reverse_charge_tax_rows(
     return tax_rows, item_rate_override
 
 
+@dataclass
+class AdvanceGst:
+    """Inclusive GST computed on a bare advance amount, with the GL heads to post it."""
+
+    control_id: uuid.UUID  # 'GST on Advances' control (Dr at receipt, Cr on adjustment)
+    output_rows: list  # [(output-head account id, amount), ...] — Cr at receipt
+    inter: bool
+    cgst: Decimal
+    sgst: Decimal
+    igst: Decimal
+    total: Decimal
+
+
+async def advance_gst_from_amount(
+    db: AsyncSession, *, company: Company, party_gstin: str | None,
+    place_of_supply: str | None, advance_amount: Decimal, rate: Decimal, inclusive: bool = True,
+) -> "AdvanceGst | None":
+    """GST on a lump-sum advance (a bare advance has no HSN, so ``rate`` is explicit).
+
+    Treated as **GST-inclusive** (the money received already contains the tax) — so
+    ``tax = amount × rate / (100 + rate)`` — split CGST/SGST intra-state or IGST inter-state.
+    Returns ``None`` (book nothing) when the rate is zero or the 'GST on Advances' control /
+    Output GST accounts can't be resolved — the same fail-safe as the auto-GST engine."""
+    from app.models.accounts import Account
+
+    rate = Decimal(rate or 0)
+    if rate <= 0 or advance_amount <= 0:
+        return None
+
+    company_state = _gstin_state(company.tax_id)
+    party_state = _gstin_state(party_gstin)
+    if party_state is None and place_of_supply and place_of_supply[:2].isdigit():
+        party_state = place_of_supply[:2]
+    inter = bool(company_state and party_state and company_state != party_state)
+
+    async def _tax_account(*needles: str) -> uuid.UUID | None:
+        stmt = select(Account.id).where(Account.company_id == company.id, Account.account_type == "Tax")
+        for n in needles:
+            stmt = stmt.where(Account.account_name.ilike(f"%{n}%"))
+        return await db.scalar(stmt.order_by(Account.account_name).limit(1))
+
+    # control = a leaf account named like 'GST on Advances' (holds the tax until the invoice clears it)
+    control_id = await db.scalar(
+        select(Account.id)
+        .where(
+            Account.company_id == company.id,
+            Account.is_group.is_(False),
+            Account.account_name.ilike("%advance%"),
+            Account.account_name.ilike("%gst%"),
+        )
+        .order_by(Account.account_name)
+        .limit(1)
+    )
+    if control_id is None:
+        return None
+
+    total = (advance_amount * rate / (100 + rate)) if inclusive else (advance_amount * rate / 100)
+    total = total.quantize(Decimal("0.01"))
+    if total <= 0:
+        return None
+
+    if inter:
+        igst_id = await _tax_account("Output", "IGST") or await _tax_account("IGST")
+        if igst_id is None:
+            return None
+        return AdvanceGst(control_id, [(igst_id, total)], True, ZERO, ZERO, total, total)
+    cgst_id = await _tax_account("Output", "CGST") or await _tax_account("CGST")
+    sgst_id = await _tax_account("Output", "SGST") or await _tax_account("SGST")
+    if cgst_id is None or sgst_id is None:
+        return None
+    cgst = (total / 2).quantize(Decimal("0.01"))
+    sgst = total - cgst
+    return AdvanceGst(control_id, [(cgst_id, cgst), (sgst_id, sgst)], False, cgst, sgst, ZERO, total)
+
+
 async def compute_doc_tax_preview(
     db: AsyncSession, *, company: Company, party, kind: str, items: list,
     place_of_supply: str | None = None, conversion_rate: Decimal = Decimal(1),
     apply_discount_on: str = "Grand Total",
     additional_discount_percentage: Decimal = Decimal(0), discount_amount: Decimal = Decimal(0),
-    is_reverse_charge: bool = False,
+    is_reverse_charge: bool = False, gst_category: str = "Regular", export_with_payment: bool = False,
 ):
     """Compute the GST + totals a transaction document (invoice / order / quotation)
     would apply, WITHOUT persisting — for the draft form's live preview. Mirrors the
@@ -443,8 +530,13 @@ async def compute_doc_tax_preview(
     from app.services.taxes_and_totals import ItemRow, TaxRow, calculate_taxes_and_totals
 
     is_sales = kind == "sales"
-    template = await resolve_tax_template(
-        db, company.id, kind, party.tax_category_id, party_gstin=party.tax_id
+    # Zero-rated sales (SEZ/Export u/s 16 IGST Act): under LUT/bond → NO tax; with payment →
+    # IGST (always inter-state). Mirrors create_sales_invoice so preview == create.
+    zero_rated = is_sales and gst_category in ("SEZ", "Export")
+    lut = zero_rated and not export_with_payment
+    template = (
+        None if zero_rated
+        else await resolve_tax_template(db, company.id, kind, party.tax_category_id, party_gstin=party.tax_id)
     )
     tax_rows_in = (
         [
@@ -467,10 +559,11 @@ async def compute_doc_tax_preview(
             tax_rows_in = rcm_rows
             for iid, heads in rcm_overrides.items():
                 item_rates.setdefault(iid, {}).update(heads)
-    if not tax_rows_in:
+    if not tax_rows_in and not lut:
         auto_rows, auto_overrides = await auto_gst_from_items(
             db, company=company, party_gstin=party.tax_id, place_of_supply=place_of_supply,
             payload_items=items, item_rates=item_rates, is_sales=is_sales,
+            force_inter=(zero_rated and export_with_payment),
         )
         if auto_rows:
             tax_rows_in = auto_rows

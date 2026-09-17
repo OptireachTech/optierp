@@ -125,15 +125,22 @@ function patchMany(index: number, changes: Record<string, unknown>): void {
 // Mirrors the HSN typeahead: the cell shows the picked item's label / the typed
 // free-text name; while focused it becomes a search box over itemOptions. Typing
 // stores the name and clears item_id (free text); picking sets item_id + prefills.
-const itemBox = ref<{ index: number; query: string } | null>(null);
+// The dropdown is rendered in a <Teleport to="body"> with FIXED positioning so it
+// escapes the grid's `overflow-x-auto` wrapper (which would otherwise clip it to the
+// row height). `anchor` is the input's viewport rect, captured on focus/type.
+interface Anchor { left: number; top: number; width: number }
+const itemBox = ref<{ index: number; query: string; anchor: Anchor } | null>(null);
+
+function anchorOf(el: HTMLElement): Anchor {
+  const r = el.getBoundingClientRect();
+  return { left: r.left, top: r.bottom, width: r.width };
+}
+function dropStyle(a: Anchor): Record<string, string> {
+  return { left: `${a.left}px`, top: `${a.top}px`, width: `${Math.max(a.width, 224)}px` };
+}
 
 function itemLabelOf(value: string): string {
   return props.itemOptions.find((o) => o.value === value)?.label ?? "";
-}
-function itemOptionFromLabel(label: string): { value: string; label: string } | null {
-  const wanted = label.trim().toLowerCase();
-  if (!wanted) return null;
-  return props.itemOptions.find((o) => o.label.trim().toLowerCase() === wanted) ?? null;
 }
 function itemCellValue(index: number, col: GridColumn, row: Row): string {
   if (itemBox.value?.index === index) return itemBox.value.query;
@@ -146,38 +153,19 @@ function itemSuggestions(): { value: string; label: string }[] {
   const opts = props.itemOptions;
   return (q ? opts.filter((o) => o.label.toLowerCase().includes(q)) : opts).slice(0, 12);
 }
-function onItemFocus(index: number, col: GridColumn, row: Row): void {
-  itemBox.value = { index, query: itemCellValue(index, col, row) };
+function onItemFocus(index: number, col: GridColumn, row: Row, event: Event): void {
+  itemBox.value = { index, query: itemCellValue(index, col, row), anchor: anchorOf(event.target as HTMLElement) };
 }
 function onItemText(index: number, col: GridColumn, event: Event): void {
-  const q = (event.target as HTMLInputElement).value;
-  itemBox.value = { index, query: q };
-  const matched = itemOptionFromLabel(q);
-  if (col.freeText) {
-    if (matched) {
-      patchMany(index, { [col.nameKey ?? "item_name"]: matched.label, [col.key]: matched.value });
-      emit("item-change", index);
-      return;
-    }
-    // typing = free text: store the name + clear the master link in ONE emit
-    patchMany(index, { [col.nameKey ?? "item_name"]: q, [col.key]: null });
-    return;
-  }
-  if (matched) {
-    patch(index, col.key, matched.value);
-    emit("item-change", index);
-  } else if (!q.trim()) {
-    patch(index, col.key, null);
-  }
+  const el = event.target as HTMLInputElement;
+  itemBox.value = { index, query: el.value, anchor: anchorOf(el) };
+  // typing = free text: store the name + clear the master link in ONE emit
+  patchMany(index, { [col.nameKey ?? "item_name"]: el.value, [col.key]: null });
 }
 function pickItem(index: number, col: GridColumn, opt: { value: string; label: string }): void {
-  if (col.freeText) {
-    patchMany(index, { [col.nameKey ?? "item_name"]: opt.label, [col.key]: opt.value });
-  } else {
-    patch(index, col.key, opt.value);
-  }
+  patch(index, col.key, opt.value);
   itemBox.value = null;
-  emit("item-change", index);
+  emit("item-change", index); // parent resolves item_name / rate / uom / hsn
 }
 function closeItemBox(): void {
   window.setTimeout(() => { itemBox.value = null; }, 150);
@@ -193,15 +181,17 @@ interface HsnMatch {
   gst_rate: string | number;
   gst_treatment: string;
 }
-const hsnBox = ref<{ index: number; query: string; results: HsnMatch[]; loading: boolean } | null>(null);
+const hsnBox = ref<{ index: number; query: string; results: HsnMatch[]; loading: boolean; anchor: Anchor } | null>(null);
 let hsnTimer: ReturnType<typeof setTimeout> | undefined;
 
 function hsnCellValue(index: number, key: string, row: Row): string {
   return hsnBox.value?.index === index ? hsnBox.value.query : ((row[key] as string) ?? "");
 }
 function onHsnInput(index: number, event: Event): void {
-  const q = (event.target as HTMLInputElement).value;
-  hsnBox.value = { index, query: q, results: hsnBox.value?.index === index ? hsnBox.value.results : [], loading: false };
+  const el = event.target as HTMLInputElement;
+  const q = el.value;
+  const anchor = anchorOf(el);
+  hsnBox.value = { index, query: q, results: hsnBox.value?.index === index ? hsnBox.value.results : [], loading: false, anchor };
   clearTimeout(hsnTimer);
   if (q.trim().length < 2) {
     hsnBox.value.results = [];
@@ -211,9 +201,9 @@ function onHsnInput(index: number, event: Event): void {
   hsnTimer = setTimeout(async () => {
     try {
       const { data } = await api.get<HsnMatch[]>("/hsn-codes", { params: { search: q.trim(), limit: 8 } });
-      if (hsnBox.value?.index === index) hsnBox.value = { index, query: q, results: data, loading: false };
+      if (hsnBox.value?.index === index) hsnBox.value = { index, query: q, results: data, loading: false, anchor };
     } catch {
-      if (hsnBox.value?.index === index) hsnBox.value = { index, query: q, results: [], loading: false };
+      if (hsnBox.value?.index === index) hsnBox.value = { index, query: q, results: [], loading: false, anchor };
     }
   }, 300);
 }
@@ -285,8 +275,7 @@ function confirmMulti(): void {
 
 <template>
   <div>
-    <div class="rounded-lg border border-gray-200">
-      <div class="overflow-x-auto overflow-y-visible">
+    <div class="overflow-x-auto rounded-lg border border-gray-200">
       <table class="min-w-full divide-y divide-gray-200 text-sm">
         <thead class="bg-gray-50">
           <tr>
@@ -321,15 +310,45 @@ function confirmMulti(): void {
                 Serials ({{ serialCount(row, col) }}/{{ serialRequired(row, col) }})
               </button>
               <template v-else-if="col.type === 'item'">
-                <div class="min-w-[12rem]">
+                <!-- master-only picker (default) -->
+                <select
+                  v-if="!col.freeText"
+                  class="form-input py-1.5"
+                  :value="(row[col.key] as string) ?? ''"
+                  @change="onCell(i, col, $event)"
+                >
+                  <option value="" disabled>Select item…</option>
+                  <option v-for="o in itemOptions" :key="o.value" :value="o.value">{{ o.label }}</option>
+                </select>
+                <!-- free-text combobox: type an ad-hoc item OR pick a master one -->
+                <div v-else class="relative min-w-[12rem]">
                   <input
                     :value="itemCellValue(i, col, row)"
-                    class="form-input py-1.5"
-                    :placeholder="col.freeText ? 'Type or pick an item…' : 'Select item…'"
-                    @focus="onItemFocus(i, col, row)"
+                    class="form-input py-1.5 pr-7"
+                    placeholder="Type or pick an item…"
+                    @focus="onItemFocus(i, col, row, $event)"
                     @input="onItemText(i, col, $event)"
                     @blur="closeItemBox"
                   />
+                  <!-- dropdown affordance: signals this is a picker (click focuses the input → opens the list) -->
+                  <span class="pointer-events-none absolute inset-y-0 right-2 flex items-center text-gray-400">▾</span>
+                  <!-- Teleported to body so the grid's overflow-x-auto wrapper can't clip it -->
+                  <Teleport to="body">
+                    <ul
+                      v-if="itemBox && itemBox.index === i && itemSuggestions().length"
+                      class="fixed z-50 max-h-64 overflow-auto rounded-md border border-gray-200 bg-white text-left shadow-lg"
+                      :style="dropStyle(itemBox.anchor)"
+                    >
+                      <li
+                        v-for="o in itemSuggestions()"
+                        :key="o.value"
+                        class="cursor-pointer border-b border-gray-50 px-3 py-1.5 text-xs last:border-0 hover:bg-primary/5"
+                        @mousedown.prevent="pickItem(i, col, o)"
+                      >
+                        {{ o.label }}
+                      </li>
+                    </ul>
+                  </Teleport>
                 </div>
               </template>
               <DateField
@@ -360,29 +379,32 @@ function confirmMulti(): void {
                   @focus="onHsnInput(i, $event)"
                   @blur="closeHsn"
                 />
-                <ul
-                  v-if="hsnBox && hsnBox.index === i && (hsnBox.results.length || hsnBox.loading)"
-                  class="absolute z-20 mt-1 max-h-64 w-72 overflow-auto rounded-md border border-gray-200 bg-white text-left shadow-lg"
-                >
-                  <li v-if="hsnBox.loading && !hsnBox.results.length" class="px-3 py-2 text-xs text-gray-400">
-                    Searching…
-                  </li>
-                  <li
-                    v-for="m in hsnBox.results"
-                    :key="m.hsn_code + m.description"
-                    class="cursor-pointer border-b border-gray-50 px-3 py-1.5 text-xs last:border-0 hover:bg-primary/5"
-                    @mousedown.prevent="pickHsn(i, col.key, m)"
+                <Teleport to="body">
+                  <ul
+                    v-if="hsnBox && hsnBox.index === i && (hsnBox.results.length || hsnBox.loading)"
+                    class="fixed z-50 max-h-64 overflow-auto rounded-md border border-gray-200 bg-white text-left shadow-lg"
+                    :style="dropStyle(hsnBox.anchor)"
                   >
-                    <div class="flex justify-between gap-2">
-                      <span class="font-mono text-gray-500">{{ m.hsn_code }}</span>
-                      <span
-                        class="font-medium"
-                        :class="Number(m.gst_rate) === 0 ? 'text-gray-500' : 'text-emerald-700'"
-                      >{{ Number(m.gst_rate) }}%</span>
-                    </div>
-                    <div class="text-gray-700">{{ m.description }}</div>
-                  </li>
-                </ul>
+                    <li v-if="hsnBox.loading && !hsnBox.results.length" class="px-3 py-2 text-xs text-gray-400">
+                      Searching…
+                    </li>
+                    <li
+                      v-for="m in hsnBox.results"
+                      :key="m.hsn_code + m.description"
+                      class="cursor-pointer border-b border-gray-50 px-3 py-1.5 text-xs last:border-0 hover:bg-primary/5"
+                      @mousedown.prevent="pickHsn(i, col.key, m)"
+                    >
+                      <div class="flex justify-between gap-2">
+                        <span class="font-mono text-gray-500">{{ m.hsn_code }}</span>
+                        <span
+                          class="font-medium"
+                          :class="Number(m.gst_rate) === 0 ? 'text-gray-500' : 'text-emerald-700'"
+                        >{{ Number(m.gst_rate) }}%</span>
+                      </div>
+                      <div class="text-gray-700">{{ m.description }}</div>
+                    </li>
+                  </ul>
+                </Teleport>
               </div>
               <input
                 v-else
@@ -411,27 +433,6 @@ function confirmMulti(): void {
           </tr>
         </tbody>
       </table>
-      </div>
-    </div>
-
-    <div
-      v-if="itemBox && itemSuggestions().length"
-      class="mt-3 rounded-lg border border-primary/20 bg-white p-3 shadow-sm"
-    >
-      <div class="mb-2 text-xs font-medium uppercase tracking-wide text-gray-500">
-        Item suggestions
-      </div>
-      <div class="flex flex-wrap gap-2">
-        <button
-          v-for="opt in itemSuggestions()"
-          :key="opt.value"
-          type="button"
-          class="rounded-md border border-gray-200 px-3 py-1.5 text-sm text-gray-700 hover:border-primary/40 hover:bg-primary/5"
-          @mousedown.prevent="pickItem(itemBox.index, columns.find((c) => c.type === 'item')!, opt)"
-        >
-          {{ opt.label }}
-        </button>
-      </div>
     </div>
 
     <div class="mt-2 flex items-center gap-2">

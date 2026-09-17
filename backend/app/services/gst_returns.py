@@ -29,13 +29,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.gst_states import gst_state_label_of, state_code_of
-from app.models.accounts import Account, PurchaseInvoice, SalesInvoice
+from app.models.accounts import AdvanceGstAdjustment, Account, PaymentEntry, PurchaseInvoice, SalesInvoice
 from app.models.core import Company
+from app.models.selling import Customer
 from app.models.stock import Item
 from app.schemas.compliance import (
+    Cmp08Report,
+    CompositionTaxRow,
+    Gstr1Advance,
     Gstr1B2B,
     Gstr1B2CS,
     Gstr1DocSummary,
+    Gstr1Eco,
+    Gstr1Export,
     Gstr1Hsn,
     Gstr1Invoice,
     Gstr1Report,
@@ -44,8 +50,12 @@ from app.schemas.compliance import (
     Gstr3bItcRow,
     Gstr3bReport,
     Gstr3bTaxRow,
+    Gstr4Report,
+    IffReport,
+    composition_rate_for,
 )
 from app.services.accounts_common import _hsn_rates
+from app.services.gst_settings import get_gst_settings
 
 ZERO = Decimal("0")
 Q2 = Decimal("0.01")
@@ -73,8 +83,32 @@ def _component(name: str | None) -> str | None:
     return None
 
 
-def _filing_period(from_date: date) -> str:
-    return f"{from_date.month:02d}{from_date.year}"
+def _filing_period(to_date: date) -> str:
+    """Portal filing period 'MMYYYY'. Derived from the window's LAST month so a monthly
+    return reads as that month and a **quarterly** (QRMP) return reads as the quarter's
+    last month — the GST portal's convention for a quarterly GSTR-1/GSTR-3B."""
+    return f"{to_date.month:02d}{to_date.year}"
+
+
+def _fy_quarter(d: date) -> int:
+    """Indian financial-year quarter (Q1 Apr–Jun … Q4 Jan–Mar) of a date."""
+    return {1: 4, 2: 4, 3: 4, 4: 1, 5: 1, 6: 1, 7: 2, 8: 2, 9: 2, 10: 3, 11: 3, 12: 3}[d.month]
+
+
+def _fy_start_year(d: date) -> int:
+    """Starting calendar year of the Indian FY (Apr–Mar) a date falls in."""
+    return d.year if d.month >= 4 else d.year - 1
+
+
+def _quarter_label(d: date) -> str:
+    """CMP-08 quarter label, e.g. 'Q1-2026' (FY starting-year based)."""
+    return f"Q{_fy_quarter(d)}-{_fy_start_year(d)}"
+
+
+def _fy_label(d: date) -> str:
+    """Financial-year label, e.g. '2026-27'."""
+    start = _fy_start_year(d)
+    return f"{start}-{(start + 1) % 100:02d}"
 
 
 @dataclass
@@ -111,6 +145,18 @@ class _Doc:
     rate: Decimal
     is_return: bool
     line_tax: list = field(default_factory=list)  # [(line, treatment, rate, _Split), ...]
+    ecommerce_gstin: str | None = None  # ECO GSTIN this supply was made through (Table 14a)
+    # SEZ / Export (zero-rated u/s 16 IGST Act) classification, driving GSTR-1 routing +
+    # GSTR-3B 3.1(b). ``zero_rated`` = {SEZ, Export} only (Deemed Export is taxed normally).
+    gst_category: str = "Regular"
+    export_with_payment: bool = False
+    shipping_bill_no: str | None = None
+    shipping_bill_date: date | None = None
+    port_code: str | None = None
+
+    @property
+    def zero_rated(self) -> bool:
+        return self.gst_category in ("SEZ", "Export")
 
 
 def _split_invoice(inv, acct_names: dict, *, inter: bool) -> _Split:
@@ -224,6 +270,8 @@ async def _load_docs(
         )
         pos_code = pos[:2] if pos[:2].isdigit() else None
         inter = bool(company_code and pos_code and company_code != pos_code)
+        eco_gstin = (inv.ecommerce_gstin or "").strip()
+        eco_gstin = eco_gstin if len(eco_gstin) == 15 else None
         split = _split_invoice(inv, acct_names, inter=inter)
         taxable = Decimal(inv.base_net_total or 0)
         rate = (split.tax / taxable * 100) if taxable else ZERO
@@ -241,9 +289,138 @@ async def _load_docs(
                 rate=rate,
                 is_return=bool(inv.is_return),
                 line_tax=_allocate_lines(inv, split, hsn_rate, treat),
+                ecommerce_gstin=eco_gstin,
+                gst_category=(inv.gst_category or "Regular"),
+                export_with_payment=bool(inv.export_with_payment),
+                shipping_bill_no=inv.shipping_bill_no,
+                shipping_bill_date=inv.shipping_bill_date,
+                port_code=inv.port_code,
             )
         )
     return docs, hsn_rate, treat
+
+
+def _eco_table14(docs: list[_Doc]) -> list[Gstr1Eco]:
+    """GSTR-1 Table 14(a): supplies made through each e-commerce operator (u/s 52),
+    aggregated per operator GSTIN (net of returns)."""
+    agg: dict[str, dict] = {}
+    for d in docs:
+        if not d.ecommerce_gstin:
+            continue
+        e = agg.setdefault(d.ecommerce_gstin, {"s": _Split(), "taxable": ZERO, "count": 0})
+        e["s"].add(d.split)
+        e["taxable"] += d.taxable
+        e["count"] += 1
+    return [
+        Gstr1Eco(
+            ecommerce_gstin=gstin,
+            taxable_value=_q(e["taxable"]),
+            cgst=_q(e["s"].cgst),
+            sgst=_q(e["s"].sgst),
+            igst=_q(e["s"].igst),
+            cess=_q(e["s"].cess),
+            invoice_count=e["count"],
+        )
+        for gstin, e in sorted(agg.items())
+    ]
+
+
+def _advance_rows(agg: dict) -> list[Gstr1Advance]:
+    """Build sorted Table-11 rows from a {(pos, supply_type, rate): {"s", "taxable"}} map."""
+    return [
+        Gstr1Advance(
+            place_of_supply=pos,
+            supply_type=sply,
+            rate=rate,
+            gross_advance=_q(e["taxable"]),
+            cgst=_q(e["s"].cgst),
+            sgst=_q(e["s"].sgst),
+            igst=_q(e["s"].igst),
+            cess=_q(e["s"].cess),
+        )
+        for (pos, sply, rate), e in sorted(agg.items(), key=lambda kv: (kv[0][0], str(kv[0][2])))
+    ]
+
+
+async def _load_advances(
+    db: AsyncSession, company: Company, from_date: date, to_date: date
+) -> tuple[list[Gstr1Advance], list[Gstr1Advance]]:
+    """GSTR-1 Table 11: (11A advances received, 11B advances adjusted) for the window.
+
+    11A comes from submitted Receive Payment Entries carrying advance GST; 11B from the
+    AdvanceGstAdjustment ledger (joined to a live payment so a cancelled advance drops out).
+    Both are consolidated by place-of-supply × rate; the advance is GST-inclusive, so the
+    net taxable value backing the tax = tax × 100 / rate."""
+    company_state = gst_state_label_of(company.tax_id) or ""
+
+    pes = (
+        (
+            await db.execute(
+                select(PaymentEntry).where(
+                    PaymentEntry.company_id == company.id,
+                    PaymentEntry.payment_type == "Receive",
+                    PaymentEntry.docstatus == 1,
+                    PaymentEntry.advance_gst_amount > 0,
+                    PaymentEntry.posting_date >= from_date,
+                    PaymentEntry.posting_date <= to_date,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    cust_ids = {p.party_id for p in pes if p.party_id}
+    cust_gstin = (
+        dict((await db.execute(select(Customer.id, Customer.tax_id).where(Customer.id.in_(cust_ids)))).all())
+        if cust_ids
+        else {}
+    )
+    received: dict[tuple, dict] = {}
+    for p in pes:
+        rate = Decimal(p.advance_gst_rate or 0)
+        if rate <= ZERO:
+            continue
+        inter = bool(p.advance_is_inter_state)
+        pos = gst_state_label_of(cust_gstin.get(p.party_id)) or company_state
+        amt = Decimal(p.advance_gst_amount)
+        if inter:
+            s = _Split(igst=amt)
+        else:
+            c = _q(amt / 2)
+            s = _Split(cgst=c, sgst=amt - c)
+        key = (pos, "INTER" if inter else "INTRA", _q(rate))
+        e = received.setdefault(key, {"s": _Split(), "taxable": ZERO})
+        e["s"].add(s)
+        e["taxable"] += amt * 100 / rate
+
+    adjs = (
+        (
+            await db.execute(
+                select(AdvanceGstAdjustment)
+                .join(PaymentEntry, PaymentEntry.id == AdvanceGstAdjustment.payment_entry_id)
+                .where(
+                    AdvanceGstAdjustment.company_id == company.id,
+                    AdvanceGstAdjustment.posting_date >= from_date,
+                    AdvanceGstAdjustment.posting_date <= to_date,
+                    PaymentEntry.docstatus == 1,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    adjusted: dict[tuple, dict] = {}
+    for a in adjs:
+        rate = Decimal(a.rate or 0)
+        inter = bool(a.igst and a.igst > 0)
+        pos = a.place_of_supply or company_state
+        tax = Decimal(a.cgst) + Decimal(a.sgst) + Decimal(a.igst)
+        key = (pos, "INTER" if inter else "INTRA", _q(rate))
+        e = adjusted.setdefault(key, {"s": _Split(), "taxable": ZERO})
+        e["s"].add(_Split(cgst=Decimal(a.cgst), sgst=Decimal(a.sgst), igst=Decimal(a.igst), cess=Decimal(a.cess)))
+        e["taxable"] += (tax * 100 / rate) if rate else ZERO
+
+    return _advance_rows(received), _advance_rows(adjusted)
 
 
 def _to_invoice(d: _Doc) -> Gstr1Invoice:
@@ -262,6 +439,26 @@ def _to_invoice(d: _Doc) -> Gstr1Invoice:
         igst=_q(d.split.igst),
         cess=_q(d.split.cess),
         is_return=d.is_return,
+        gst_category=d.gst_category,
+        export_with_payment=d.export_with_payment,
+    )
+
+
+def _to_export(d: _Doc) -> Gstr1Export:
+    """GSTR-1 Table 6A row for an export invoice (WPAY = IGST paid, WOPAY = LUT/bond)."""
+    return Gstr1Export(
+        invoice_id=d.inv.id,
+        name=d.inv.name,
+        posting_date=d.inv.posting_date,
+        export_type="WPAY" if d.export_with_payment else "WOPAY",
+        shipping_bill_no=d.shipping_bill_no,
+        shipping_bill_date=d.shipping_bill_date,
+        port_code=d.port_code,
+        invoice_value=_q(d.invoice_value),
+        rate=_q(d.rate),
+        taxable_value=_q(d.taxable),
+        igst=_q(d.split.igst),  # WOPAY → 0
+        cess=_q(d.split.cess),
     )
 
 
@@ -276,10 +473,16 @@ async def gstr1(db: AsyncSession, company: Company, *, from_date: date, to_date:
     b2cs_taxable: dict[tuple, Decimal] = defaultdict(lambda: ZERO)
     cdnr: list[Gstr1Invoice] = []
     cdnur: list[Gstr1Invoice] = []
+    exp: list[Gstr1Export] = []
 
     for d in docs:
         if d.is_return:
             (cdnr if d.gstin else cdnur).append(_to_invoice(d))
+            continue
+        # Exports → Table 6A (an export has no recipient GSTIN and must NOT fall into
+        # B2C-Large/Small). SEZ / Deemed Export keep their GSTIN → B2B, tagged at JSON time.
+        if d.gst_category == "Export":
+            exp.append(_to_export(d))
             continue
         if d.gstin:
             b2b_map[d.gstin].append(d)
@@ -319,6 +522,8 @@ async def gstr1(db: AsyncSession, company: Company, *, from_date: date, to_date:
 
     hsn = _hsn_summary(docs)
     report_docs = _doc_summary(docs)
+    eco = _eco_table14(docs)
+    advances, advances_adjusted = await _load_advances(db, company, from_date, to_date)
 
     tx = _Split()
     taxable_total = ZERO
@@ -330,7 +535,7 @@ async def gstr1(db: AsyncSession, company: Company, *, from_date: date, to_date:
 
     return Gstr1Report(
         gstin=company.tax_id or None,
-        filing_period=_filing_period(from_date),
+        filing_period=_filing_period(to_date),
         from_date=from_date,
         to_date=to_date,
         b2b=b2b,
@@ -338,8 +543,12 @@ async def gstr1(db: AsyncSession, company: Company, *, from_date: date, to_date:
         b2cs=b2cs,
         cdnr=cdnr,
         cdnur=cdnur,
+        exp=sorted(exp, key=lambda e: e.name),
         hsn=hsn,
         docs=report_docs,
+        eco=eco,
+        advances=advances,
+        advances_adjusted=advances_adjusted,
         totals=Gstr1Totals(
             taxable_value=_q(taxable_total),
             cgst=_q(tx.cgst),
@@ -407,6 +616,19 @@ def _doc_summary(docs: list[_Doc]) -> list[Gstr1DocSummary]:
     return out
 
 
+def _sum_advances(rows: list[Gstr1Advance]) -> tuple[_Split, Decimal]:
+    """Aggregate Table-11 rows into a (_Split, net taxable value)."""
+    s = _Split()
+    taxable = ZERO
+    for r in rows:
+        s.cgst += r.cgst
+        s.sgst += r.sgst
+        s.igst += r.igst
+        s.cess += r.cess
+        taxable += r.gross_advance
+    return s, taxable
+
+
 async def gstr3b(db: AsyncSession, company: Company, *, from_date: date, to_date: date) -> Gstr3bReport:
     """GSTR-3B summary: §3.1 outward tax liability, §3.2 inter-state to unregistered,
     §4 eligible ITC (from Purchase Invoices)."""
@@ -414,11 +636,21 @@ async def gstr3b(db: AsyncSession, company: Company, *, from_date: date, to_date
 
     taxable = _Split()  # 3.1(a) tax
     taxable_value = ZERO
+    zero_rated = _Split()  # 3.1(b) tax (IGST only, with-payment exports/SEZ)
+    zero_rated_value = ZERO
     nil_exempt_value = ZERO
     non_gst_value = ZERO
     inter_unreg: dict[str, dict] = {}
 
     for d in docs:
+        # Zero-rated (SEZ / Export u/s 16 IGST Act) is a DOCUMENT-level category, not a per-line
+        # treatment: the whole document → 3.1(b), and is excluded from 3.1(a)/(c)/(e) and the 3.2
+        # memo. Under LUT d.split is empty (no tax); with payment it carries IGST. Returns net in
+        # via their negative d.taxable/d.split. (Deemed Export is NOT zero-rated → falls through.)
+        if d.zero_rated:
+            zero_rated_value += d.taxable
+            zero_rated.add(d.split)
+            continue
         for li, treatment, _rate, s in d.line_tax:
             val = Decimal(li.base_net_amount or 0)
             if treatment in ("Nil-Rated", "Exempt"):
@@ -434,6 +666,18 @@ async def gstr3b(db: AsyncSession, company: Company, *, from_date: date, to_date
                     e["val"] += val
                     e["igst"] += s.igst
 
+    # 3.1(a) also carries the NET tax on advances: advances received this period add
+    # liability, advances adjusted (against invoices that now carry their own output GST)
+    # subtract it — so the tax is never counted twice. GSTR-3B then ties to GSTR-1 Table 11.
+    advances, advances_adjusted = await _load_advances(db, company, from_date, to_date)
+    adv_recv, adv_recv_val = _sum_advances(advances)
+    adv_adj, adv_adj_val = _sum_advances(advances_adjusted)
+    taxable.cgst += adv_recv.cgst - adv_adj.cgst
+    taxable.sgst += adv_recv.sgst - adv_adj.sgst
+    taxable.igst += adv_recv.igst - adv_adj.igst
+    taxable.cess += adv_recv.cess - adv_adj.cess
+    taxable_value += adv_recv_val - adv_adj_val
+
     # 3.1(d) inward reverse charge + §4 ITC — from purchase invoices.
     rcm, itc_rcm, itc_other = await _purchase_itc(db, company, from_date, to_date)
 
@@ -448,7 +692,9 @@ async def gstr3b(db: AsyncSession, company: Company, *, from_date: date, to_date
         ),
         Gstr3bTaxRow(
             label="(b) Outward taxable supplies (zero-rated)",
-            taxable_value=ZERO, igst=ZERO, cgst=ZERO, sgst=ZERO, cess=ZERO,
+            taxable_value=_q(zero_rated_value),
+            # zero-rated supplies are always inter-state → IGST only (never CGST/SGST)
+            igst=_q(zero_rated.igst), cgst=ZERO, sgst=ZERO, cess=_q(zero_rated.cess),
         ),
         Gstr3bTaxRow(
             label="(c) Other outward supplies (nil-rated, exempt)",
@@ -476,19 +722,21 @@ async def gstr3b(db: AsyncSession, company: Company, *, from_date: date, to_date
         ),
     ]
 
-    # net payable = output tax (3.1a + 3.1d reverse-charge liability) − eligible ITC
+    # net payable = output tax (3.1a + 3.1b zero-rated-with-payment IGST + 3.1d reverse-charge
+    # liability) − eligible ITC. With-payment export IGST is a genuine liability discharged then
+    # separately refunded, so it is added here; under LUT zero_rated.igst is 0 (no effect).
     net = Gstr3bTaxRow(
         label="Net tax payable",
         taxable_value=ZERO,
-        igst=_q(taxable.igst + rcm["s"].igst - itc_rcm.igst - itc_other.igst),
+        igst=_q(taxable.igst + zero_rated.igst + rcm["s"].igst - itc_rcm.igst - itc_other.igst),
         cgst=_q(taxable.cgst + rcm["s"].cgst - itc_rcm.cgst - itc_other.cgst),
         sgst=_q(taxable.sgst + rcm["s"].sgst - itc_rcm.sgst - itc_other.sgst),
-        cess=_q(taxable.cess + rcm["s"].cess - itc_rcm.cess - itc_other.cess),
+        cess=_q(taxable.cess + zero_rated.cess + rcm["s"].cess - itc_rcm.cess - itc_other.cess),
     )
 
     return Gstr3bReport(
         gstin=company.tax_id or None,
-        filing_period=_filing_period(from_date),
+        filing_period=_filing_period(to_date),
         from_date=from_date,
         to_date=to_date,
         outward=outward,
@@ -578,12 +826,222 @@ def _purchase_split(inv, acct_names: dict, *, inter: bool) -> tuple[_Split, _Spl
 
 
 # --------------------------------------------------------------------------------------
+# IFF — Invoice Furnishing Facility (QRMP months 1 & 2 of a quarter).
+#
+# A QRMP filer furnishes B2B (+ B2CL + credit/debit notes) monthly via IFF, then the full
+# quarterly GSTR-1 (with B2CS/HSN/docs) at quarter end. IFF is therefore GSTR-1 restricted
+# to the invoice-wise sections, so it is derived from `gstr1()` — no duplicated bucketing.
+# --------------------------------------------------------------------------------------
+
+
+async def iff(db: AsyncSession, company: Company, *, from_date: date, to_date: date) -> IffReport:
+    """IFF for a month: the B2B / B2C-Large / credit-debit-note sections of GSTR-1, with
+    totals over only those furnished documents."""
+    g1 = await gstr1(db, company, from_date=from_date, to_date=to_date)
+
+    tx = _Split()
+    taxable = ZERO
+    count = 0
+
+    def _acc(inv: Gstr1Invoice) -> None:
+        nonlocal taxable, count
+        tx.cgst += inv.cgst
+        tx.sgst += inv.sgst
+        tx.igst += inv.igst
+        tx.cess += inv.cess
+        taxable += inv.taxable_value
+        count += 1
+
+    for blk in g1.b2b:
+        for inv in blk.invoices:
+            _acc(inv)
+    for inv in g1.b2cl:
+        _acc(inv)
+    for inv in g1.cdnr:
+        _acc(inv)
+    for inv in g1.cdnur:
+        _acc(inv)
+
+    return IffReport(
+        gstin=g1.gstin,
+        filing_period=g1.filing_period,
+        from_date=from_date,
+        to_date=to_date,
+        b2b=g1.b2b,
+        b2cl=g1.b2cl,
+        cdnr=g1.cdnr,
+        cdnur=g1.cdnur,
+        totals=Gstr1Totals(
+            taxable_value=_q(taxable),
+            cgst=_q(tx.cgst),
+            sgst=_q(tx.sgst),
+            igst=_q(tx.igst),
+            cess=_q(tx.cess),
+            invoice_count=count,
+        ),
+    )
+
+
+def iff_json(report: IffReport) -> dict:
+    """Serialise IFF to the portal JSON — the GSTR-1 schema with only the furnished
+    (b2b / b2cl / cdnr / cdnur) sections."""
+    shell = Gstr1Report(
+        gstin=report.gstin,
+        filing_period=report.filing_period,
+        from_date=report.from_date,
+        to_date=report.to_date,
+        b2b=report.b2b,
+        b2cl=report.b2cl,
+        b2cs=[],
+        cdnr=report.cdnr,
+        cdnur=report.cdnur,
+        hsn=[],
+        docs=[],
+        totals=report.totals,
+    )
+    return gstr1_json(shell)
+
+
+# --------------------------------------------------------------------------------------
+# Composition scheme — CMP-08 (quarterly) + GSTR-4 (annual).
+#
+# A composition dealer's outward supplies carry NO output GST (Bill of Supply — the tax
+# engine suppresses it). Their liability is a flat composite tax on turnover plus the
+# reverse-charge tax self-assessed on inward supplies. Both reuse `_load_docs` (outward
+# turnover, net of returns) and `_purchase_itc` (inward RCM liability).
+# --------------------------------------------------------------------------------------
+
+
+def _composition_tax(turnover: Decimal, rate: Decimal) -> tuple[Decimal, Decimal]:
+    """Composite tax on turnover, split equally CGST/SGST (composition = intra-state only)."""
+    half = turnover * rate / 100 / 2
+    return half, half
+
+
+async def cmp08(db: AsyncSession, company: Company, *, from_date: date, to_date: date) -> Cmp08Report:
+    """CMP-08 — quarterly self-assessed composition tax: 3(1) composite tax on outward
+    turnover, 3(2) tax on inward reverse-charge supplies, 3(3) total payable."""
+    settings = await get_gst_settings(db, company.id)
+    rate = composition_rate_for(settings.composition_category)
+
+    docs, _hsn_rate, _treat = await _load_docs(db, company, from_date, to_date)
+    turnover = sum((d.taxable for d in docs), ZERO)  # net of returns
+    out_cgst, out_sgst = _composition_tax(turnover, rate)
+
+    rcm, _itc_rcm, _itc_other = await _purchase_itc(db, company, from_date, to_date)
+    rs = rcm["s"]
+
+    rows = [
+        CompositionTaxRow(
+            label="3(1) Outward supplies (composition levy)",
+            taxable_value=_q(turnover), igst=ZERO, cgst=_q(out_cgst), sgst=_q(out_sgst), cess=ZERO,
+        ),
+        CompositionTaxRow(
+            label="3(2) Inward supplies attracting reverse charge",
+            taxable_value=_q(rcm["val"]), igst=_q(rs.igst), cgst=_q(rs.cgst), sgst=_q(rs.sgst), cess=_q(rs.cess),
+        ),
+    ]
+    payable = CompositionTaxRow(
+        label="3(3) Tax payable",
+        taxable_value=ZERO,
+        igst=_q(rs.igst),
+        cgst=_q(out_cgst + rs.cgst),
+        sgst=_q(out_sgst + rs.sgst),
+        cess=_q(rs.cess),
+    )
+    rows.append(payable)
+    total_tax = payable.igst + payable.cgst + payable.sgst + payable.cess
+
+    return Cmp08Report(
+        gstin=company.tax_id or None,
+        filing_period=_quarter_label(from_date),
+        from_date=from_date,
+        to_date=to_date,
+        composition_category=settings.composition_category,
+        composition_rate=rate,
+        rows=rows,
+        total_tax=_q(total_tax),
+    )
+
+
+async def gstr4(db: AsyncSession, company: Company, *, from_date: date, to_date: date) -> Gstr4Report:
+    """GSTR-4 — the composition dealer's annual return: outward turnover + composite tax
+    (Table 6), inward reverse-charge (Table 4B), a per-quarter breakdown (the CMP-08s),
+    and the total annual tax."""
+    settings = await get_gst_settings(db, company.id)
+    rate = composition_rate_for(settings.composition_category)
+
+    docs, _hsn_rate, _treat = await _load_docs(db, company, from_date, to_date)
+    turnover = sum((d.taxable for d in docs), ZERO)
+    out_cgst, out_sgst = _composition_tax(turnover, rate)
+
+    rcm, _itc_rcm, _itc_other = await _purchase_itc(db, company, from_date, to_date)
+    rs = rcm["s"]
+
+    outward = CompositionTaxRow(
+        label="Table 6 — Outward supplies (composition levy)",
+        taxable_value=_q(turnover), igst=ZERO, cgst=_q(out_cgst), sgst=_q(out_sgst), cess=ZERO,
+    )
+    inward = CompositionTaxRow(
+        label="Table 4B — Inward supplies (reverse charge)",
+        taxable_value=_q(rcm["val"]), igst=_q(rs.igst), cgst=_q(rs.cgst), sgst=_q(rs.sgst), cess=_q(rs.cess),
+    )
+    total = CompositionTaxRow(
+        label="Total tax payable",
+        taxable_value=ZERO,
+        igst=_q(rs.igst), cgst=_q(out_cgst + rs.cgst), sgst=_q(out_sgst + rs.sgst), cess=_q(rs.cess),
+    )
+
+    # per-quarter turnover → composite tax (what each CMP-08 declared)
+    q_turnover: dict[int, Decimal] = defaultdict(lambda: ZERO)
+    for d in docs:
+        q_turnover[_fy_quarter(d.inv.posting_date)] += d.taxable
+    quarters = []
+    for q in sorted(q_turnover):
+        c, s = _composition_tax(q_turnover[q], rate)
+        quarters.append(
+            CompositionTaxRow(
+                label=f"Q{q}", taxable_value=_q(q_turnover[q]), igst=ZERO, cgst=_q(c), sgst=_q(s), cess=ZERO,
+            )
+        )
+
+    total_tax = total.igst + total.cgst + total.sgst + total.cess
+    return Gstr4Report(
+        gstin=company.tax_id or None,
+        filing_period=_fy_label(from_date),
+        from_date=from_date,
+        to_date=to_date,
+        composition_category=settings.composition_category,
+        composition_rate=rate,
+        rows=[outward, inward, total],
+        quarters=quarters,
+        total_tax=_q(total_tax),
+    )
+
+
+# --------------------------------------------------------------------------------------
 # GSTR-1 portal JSON export (GST return offline-tool schema, subset).
 # --------------------------------------------------------------------------------------
 
 
 def _idt(d: date) -> str:
     return d.strftime("%d-%m-%Y")
+
+
+def _b2b_inv_typ(inv: Gstr1Invoice) -> str:
+    """Portal B2B invoice type: SEZ with/without payment, Deemed Export, else Regular."""
+    if inv.gst_category == "SEZ":
+        return "SEZWP" if inv.export_with_payment else "SEZWOP"
+    if inv.gst_category == "Deemed Export":
+        return "DE"
+    return "R"
+
+
+def _cdnur_typ(inv: Gstr1Invoice) -> str:
+    """Portal CDNUR note type: export credit/debit notes are EXPWP/EXPWOP, else B2CL."""
+    if inv.gst_category == "Export":
+        return "EXPWP" if inv.export_with_payment else "EXPWOP"
+    return "B2CL"
 
 
 def gstr1_json(report: Gstr1Report) -> dict:
@@ -612,7 +1070,7 @@ def gstr1_json(report: Gstr1Report) -> dict:
                     "val": float(inv.invoice_value),
                     "pos": inv.place_of_supply[:2],
                     "rchrg": "Y" if inv.reverse_charge else "N",
-                    "inv_typ": "R",
+                    "inv_typ": _b2b_inv_typ(inv),
                     "itms": _itms(inv),
                 }
                 for inv in blk.invoices
@@ -641,6 +1099,29 @@ def gstr1_json(report: Gstr1Report) -> dict:
         for pos, invs in sorted(b2cl_map.items())
     ]
 
+    exp_map: dict[str, list[Gstr1Export]] = defaultdict(list)
+    for e in report.exp:
+        exp_map[e.export_type].append(e)
+    exp = [
+        {
+            "exp_typ": exp_typ,
+            "inv": [
+                {
+                    "inum": e.name,
+                    "idt": _idt(e.posting_date),
+                    "val": float(e.invoice_value),
+                    "sbpcode": e.port_code or "",
+                    "sbnum": e.shipping_bill_no or "",
+                    "sbdt": _idt(e.shipping_bill_date) if e.shipping_bill_date else "",
+                    "itms": [{"txval": float(e.taxable_value), "rt": float(e.rate),
+                              "iamt": float(e.igst), "csamt": float(e.cess)}],
+                }
+                for e in invs
+            ],
+        }
+        for exp_typ, invs in sorted(exp_map.items())
+    ]
+
     b2cs = [
         {
             "sply_ty": row.supply_type,
@@ -656,7 +1137,7 @@ def gstr1_json(report: Gstr1Report) -> dict:
         for row in report.b2cs
     ]
 
-    def _cdn(rows: list[Gstr1Invoice]) -> list[dict]:
+    def _cdn(rows: list[Gstr1Invoice], *, unreg: bool = False) -> list[dict]:
         return [
             {
                 "nt_num": inv.name,
@@ -664,6 +1145,8 @@ def gstr1_json(report: Gstr1Report) -> dict:
                 "ntty": "C",
                 "val": float(abs(inv.invoice_value)),
                 "pos": inv.place_of_supply[:2],
+                # CDNUR notes carry a note type (export EXPWP/EXPWOP, else B2CL); CDNR (registered) do not.
+                **({"typ": _cdnur_typ(inv)} if unreg else {}),
                 "itms": [
                     {
                         "num": 1,
@@ -731,15 +1214,59 @@ def gstr1_json(report: Gstr1Report) -> dict:
         out["b2cl"] = b2cl
     if b2cs:
         out["b2cs"] = b2cs
+    if exp:
+        out["exp"] = exp  # Table 6A — exports (EXPWP/EXPWOP)
     if report.cdnr:
         cdnr_map: dict[str, list[Gstr1Invoice]] = defaultdict(list)
         for inv in report.cdnr:
             cdnr_map[inv.counterparty_gstin or ""].append(inv)
         out["cdnr"] = [{"ctin": ctin, "nt": _cdn(invs)} for ctin, invs in sorted(cdnr_map.items())]
     if report.cdnur:
-        out["cdnur"] = _cdn(report.cdnur)
+        out["cdnur"] = _cdn(report.cdnur, unreg=True)
     if hsn["data"]:
         out["hsn"] = hsn
     if doc_issue["doc_det"]:
         out["doc_issue"] = doc_issue
+    def _adv(rows: list[Gstr1Advance]) -> list[dict]:
+        by_pos: dict[str, list[Gstr1Advance]] = defaultdict(list)
+        for r in rows:
+            by_pos[r.place_of_supply[:2]].append(r)
+        return [
+            {
+                "pos": pos,
+                "sply_ty": rs[0].supply_type,
+                "itms": [
+                    {
+                        "rt": float(r.rate),
+                        "ad_amt": float(r.gross_advance),
+                        "iamt": float(r.igst),
+                        "camt": float(r.cgst),
+                        "samt": float(r.sgst),
+                        "csamt": float(r.cess),
+                    }
+                    for r in rs
+                ],
+            }
+            for pos, rs in sorted(by_pos.items())
+        ]
+
+    if report.advances:
+        out["at"] = _adv(report.advances)  # Table 11A — advances received
+    if report.advances_adjusted:
+        out["txpd"] = _adv(report.advances_adjusted)  # Table 11B — advances adjusted
+    if report.eco:
+        # Table 14(a) — supplies through e-commerce operators, TCS collected u/s 52.
+        out["supeco"] = {
+            "clttx": [
+                {
+                    "etin": r.ecommerce_gstin,
+                    "suppval": float(r.taxable_value),
+                    "igst": float(r.igst),
+                    "cgst": float(r.cgst),
+                    "sgst": float(r.sgst),
+                    "cess": float(r.cess),
+                }
+                for r in report.eco
+            ]
+        }
     return out

@@ -27,3 +27,16 @@ Thumbs.db
 # Local artifacts — screenshots & Playwright MCP browser session
 /*.png
 .playwright-mcp/
+
+# Database dumps — data lives in Postgres, not git. See MIGRATION.md.
+backups/
+*.dump
+*.sql.gz
+
+# Claude Code local tool config
+.claude/
+
+# TypeScript incremental build cache — regenerated on every build.
+frontend/tsconfig.tsbuildinfo
+testsprite_tests/tmp/
+testsprite_tests/tmp/config.json
