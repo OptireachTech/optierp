@@ -54,6 +54,7 @@ const GLOBAL_NAV: WsNavGroup[] = [
     title: "Setup",
     items: [
       { label: "Companies", to: "/companies", icon: "🏢" },
+      { label: "Attachments", to: "/attachments", icon: "📎" },
       { label: "Users", to: "/users", icon: "👤" },
       { label: "Roles", to: "/roles", icon: "🛡" },
       { label: "Settings", to: "/settings", icon: "⚙" },
@@ -76,7 +77,7 @@ const filteredGlobalNav = computed<WsNavGroup[]>(() => {
 });
 
 const MODULE_KEYS = Object.keys(WORKSPACES);
-const GLOBAL_PREFIXES = ["/companies", "/users", "/roles", "/settings"];
+const GLOBAL_PREFIXES = ["/companies", "/attachments", "/users", "/roles", "/settings"];
 
 // Which module(s) list each route path (from the workspace configs). A path in
 // exactly one module is "owned" by it; a path in several (Item, Reports, Sales

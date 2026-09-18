@@ -31,6 +31,12 @@ async def lifespan(app: FastAPI):
         await ws_manager.startup()
     except Exception:  # noqa: BLE001 — realtime is optional in local dev
         logger.warning("websocket_redis_unavailable", redis_url=settings.redis_url)
+    try:
+        from app.services.storage import ensure_bucket
+
+        await ensure_bucket()
+    except Exception:  # noqa: BLE001 — never block startup; uploads just fail until it's up
+        logger.warning("object_storage_unavailable")
     # A restart is precisely the event that strands a Tally import mid-run: the
     # task executing it died with the old process, and nothing else will ever
     # move it off "Importing". Sweep before serving traffic.

@@ -9,6 +9,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_validator
 
+from app.core.sensitivity import pii_field, standard_field
+
 _PAISE = Decimal("0.01")
 
 
@@ -73,7 +75,7 @@ class AssesseeClassOut(CatalogueModel):
     code: str
     title: str
     default_itr_form: str | None = None
-    pan_4th_chars: str = ""
+    pan_4th_chars: str = pii_field(default="")
 
 
 class TaxRegimeOut(CatalogueModel):
@@ -189,7 +191,7 @@ class FinanceActVersionOut(CatalogueModel):
 
 class TaxRegistrationOut(CatalogueModel):
     id: uuid.UUID
-    pan: str | None = None
+    pan: str | None = pii_field(default=None)
     tan: str | None = None
     cin: str | None = None
     assessee_class_code: str
@@ -203,7 +205,7 @@ class TaxRegistrationOut(CatalogueModel):
 
 
 class TaxRegistrationUpsert(TaxInModel):
-    pan: str | None = None
+    pan: str | None = pii_field(default=None)
     tan: str | None = None
     cin: str | None = None
     assessee_class_code: str = "Company"
@@ -779,11 +781,11 @@ class TaxLookupsOut(CatalogueModel):
     challan_types: list[TaxOptionOut] = Field(default_factory=list)
     major_heads: list[TaxOptionOut] = Field(default_factory=list)
     minor_heads: list[TaxOptionOut] = Field(default_factory=list)
-    bank_branch_codes: list[TaxOptionOut] = Field(default_factory=list)
+    bank_branch_codes: list[TaxOptionOut] = standard_field(default_factory=list)  # dropdown options
     credit_kinds: list[TaxOptionOut] = Field(default_factory=list)
     deduction_sections: list[TaxOptionOut] = Field(default_factory=list)
     deductors: list[TaxOptionOut] = Field(default_factory=list)
-    bank_accounts: list[TaxOptionOut] = Field(default_factory=list)
+    bank_accounts: list[TaxOptionOut] = standard_field(default_factory=list)  # dropdown options
     tax_payable_accounts: list[TaxOptionOut] = Field(default_factory=list)
     tax_expense_accounts: list[TaxOptionOut] = Field(default_factory=list)
     itr_forms: list[TaxOptionOut] = Field(default_factory=list)
@@ -938,7 +940,7 @@ class TaxStatementOut(CatalogueModel):
     ay_code: str
     previous_ay_code: str | None = None
     entity_label: str
-    pan: str | None = None
+    pan: str | None = pii_field(default=None)
     regime_label: str
     basis_applied: str = "Normal"
     sections: list[TaxStatementSectionOut] = Field(default_factory=list)

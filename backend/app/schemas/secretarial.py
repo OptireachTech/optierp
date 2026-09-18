@@ -11,6 +11,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
+from app.core.sensitivity import pii_field, restricted_field
 from app.schemas.common import DocumentMeta, ORMModel
 
 EntityKind = Literal["company", "llp"]
@@ -45,15 +46,15 @@ class EntityBase(BaseModel):
     entity_class: EntityClass = "private"
     cin: str | None = Field(default=None, max_length=21)
     llpin: str | None = Field(default=None, max_length=8)
-    pan: str | None = Field(default=None, max_length=10)
+    pan: str | None = pii_field(default=None, max_length=10)
     tan: str | None = Field(default=None, max_length=10)
     gstin: str | None = Field(default=None, max_length=15)
     is_listed: bool = False
     incorporated_on: date | None = None
     fy_end_mmdd: str = Field(default="0331", pattern=r"^(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$")
     registered_office: dict[str, Any] | None = None
-    email: str | None = Field(default=None, max_length=140)
-    phone: str | None = Field(default=None, max_length=40)
+    email: str | None = pii_field(default=None, max_length=140)
+    phone: str | None = pii_field(default=None, max_length=40)
     website: str | None = Field(default=None, max_length=200)
     notes: str | None = None
 
@@ -75,15 +76,15 @@ class EntityUpdate(BaseModel):
     entity_class: EntityClass | None = None
     cin: str | None = None
     llpin: str | None = None
-    pan: str | None = None
+    pan: str | None = pii_field(default=None)
     tan: str | None = None
     gstin: str | None = None
     is_listed: bool | None = None
     incorporated_on: date | None = None
     fy_end_mmdd: str | None = Field(default=None, pattern=r"^(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$")
     registered_office: dict[str, Any] | None = None
-    email: str | None = None
-    phone: str | None = None
+    email: str | None = pii_field(default=None)
+    phone: str | None = pii_field(default=None)
     website: str | None = None
     status: EntityStatus | None = None
     notes: str | None = None
@@ -113,21 +114,21 @@ class EntityResponse(DocumentMeta, EntityBase):
 
 class PersonBase(BaseModel):
     full_name: str = Field(min_length=1, max_length=200)
-    din: str | None = Field(default=None, max_length=8)
-    pan: str | None = Field(default=None, max_length=10)
+    din: str | None = restricted_field(default=None, max_length=8)
+    pan: str | None = pii_field(default=None, max_length=10)
     is_body_corporate: bool = False
     fathers_name: str | None = Field(default=None, max_length=200)
-    date_of_birth: date | None = None
+    date_of_birth: date | None = restricted_field(default=None)
     gender: str | None = Field(default=None, max_length=20)
     nationality: str | None = Field(default=None, max_length=60)
     occupation: str | None = Field(default=None, max_length=140)
     qualification: str | None = Field(default=None, max_length=200)
-    email: str | None = Field(default=None, max_length=140)
-    mobile: str | None = Field(default=None, max_length=40)
-    address: dict[str, Any] | None = None
-    kyc_status: Literal["pending", "submitted", "verified", "expired"] = "pending"
-    kyc_verified_on: date | None = None
-    kyc: dict[str, Any] | None = None
+    email: str | None = pii_field(default=None, max_length=140)
+    mobile: str | None = pii_field(default=None, max_length=40)
+    address: dict[str, Any] | None = pii_field(default=None)
+    kyc_status: Literal["pending", "submitted", "verified", "expired"] = restricted_field(default="pending")
+    kyc_verified_on: date | None = restricted_field(default=None)
+    kyc: dict[str, Any] | None = restricted_field(default=None)
     is_disqualified: bool = False
     disqualification_note: str | None = None
     notes: str | None = None
@@ -144,21 +145,21 @@ class PersonCreate(PersonBase):
 
 class PersonUpdate(BaseModel):
     full_name: str | None = Field(default=None, min_length=1, max_length=200)
-    din: str | None = None
-    pan: str | None = None
+    din: str | None = restricted_field(default=None)
+    pan: str | None = pii_field(default=None)
     is_body_corporate: bool | None = None
     fathers_name: str | None = None
-    date_of_birth: date | None = None
+    date_of_birth: date | None = restricted_field(default=None)
     gender: str | None = None
     nationality: str | None = None
     occupation: str | None = None
     qualification: str | None = None
-    email: str | None = None
-    mobile: str | None = None
-    address: dict[str, Any] | None = None
-    kyc_status: Literal["pending", "submitted", "verified", "expired"] | None = None
-    kyc_verified_on: date | None = None
-    kyc: dict[str, Any] | None = None
+    email: str | None = pii_field(default=None)
+    mobile: str | None = pii_field(default=None)
+    address: dict[str, Any] | None = pii_field(default=None)
+    kyc_status: Literal["pending", "submitted", "verified", "expired"] | None = restricted_field(default=None)
+    kyc_verified_on: date | None = restricted_field(default=None)
+    kyc: dict[str, Any] | None = restricted_field(default=None)
     is_disqualified: bool | None = None
     disqualification_note: str | None = None
     notes: str | None = None
@@ -167,11 +168,11 @@ class PersonUpdate(BaseModel):
 class PersonListItem(ORMModel):
     id: uuid.UUID
     full_name: str
-    din: str | None
-    pan: str | None
-    email: str | None
-    mobile: str | None
-    kyc_status: str
+    din: str | None = restricted_field()
+    pan: str | None = pii_field()
+    email: str | None = pii_field()
+    mobile: str | None = pii_field()
+    kyc_status: str = restricted_field()
     is_disqualified: bool
     is_body_corporate: bool
 
@@ -357,10 +358,10 @@ class MemberBase(BaseModel):
         "individual", "body_corporate", "trust", "huf", "nominee", "government"
     ] = "individual"
     person_id: uuid.UUID | None = None
-    pan: str | None = Field(default=None, max_length=10)
-    email: str | None = Field(default=None, max_length=140)
+    pan: str | None = pii_field(default=None, max_length=10)
+    email: str | None = pii_field(default=None, max_length=140)
     nationality: str | None = Field(default=None, max_length=60)
-    address: dict[str, Any] | None = None
+    address: dict[str, Any] | None = pii_field(default=None)
     share_class: str | None = Field(default=None, max_length=60)
     shares_held: Decimal = Field(default=Decimal("0"), ge=0)
     nominal_value: Decimal | None = Field(default=None, ge=0)
@@ -496,7 +497,7 @@ class AuditorBase(BaseModel):
     ceased_on: date | None = None
     cessation_reason: str | None = Field(default=None, max_length=200)
     adt1_filed_on: date | None = None
-    email: str | None = Field(default=None, max_length=140)
+    email: str | None = pii_field(default=None, max_length=140)
     notes: str | None = None
 
 
@@ -551,34 +552,6 @@ class DscCreate(DscBase):
 class DscResponse(DocumentMeta, DscBase):
     company_id: uuid.UUID
     days_to_expiry: int | None = None
-
-
-# --- Files ----------------------------------------------------------------------
-
-
-class FileUploadIn(BaseModel):
-    file_name: str = Field(min_length=1, max_length=255)
-    content_base64: str
-    content_type: str = Field(default="application/octet-stream", max_length=120)
-    entity_id: uuid.UUID | None = None
-    reference_doctype: str | None = Field(default=None, max_length=100)
-    reference_id: uuid.UUID | None = None
-    category: str | None = Field(default=None, max_length=60)
-    description: str | None = None
-
-
-class FileResponse(ORMModel):
-    id: uuid.UUID
-    file_name: str
-    content_type: str
-    file_size: int
-    sha256: str | None
-    entity_id: uuid.UUID | None
-    reference_doctype: str | None
-    reference_id: uuid.UUID | None
-    category: str | None
-    description: str | None
-    creation: datetime
 
 
 # --- Compliance -----------------------------------------------------------------

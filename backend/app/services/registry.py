@@ -22,10 +22,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import DuplicateError, NotFoundError, ValidationError
 from app.core.naming import get_next_name
+from app.core.permissions import get_field_clearance
 from app.core.security import CurrentUser
 from app.registry import FIELDTYPE_TO_UI, DocTypeDescriptor, FieldSpec
 from app.services import tree as tree_service
-from app.services.audit import log_audit, serialize_document
+from app.services.audit import log_audit, log_read, serialize_document
 from app.services.pagination import paginate
 
 # fieldtype -> Python type for the generated Pydantic request models.
@@ -223,10 +224,24 @@ async def _write_children(
         await db.flush()
 
 
+def _sensitivity_map(specs: Any) -> dict[str, str]:
+    return {spec.name: spec.sensitivity for spec in specs}
+
+
+def _has_restricted_field(descriptor: DocTypeDescriptor) -> bool:
+    if any(spec.sensitivity == "restricted" for spec in descriptor.fields):
+        return True
+    return any(spec.sensitivity == "restricted" for child in descriptor.children for spec in child.fields)
+
+
 async def _serialize_with_children(
-    db: AsyncSession, descriptor: DocTypeDescriptor, obj: Any
+    db: AsyncSession,
+    descriptor: DocTypeDescriptor,
+    obj: Any,
+    *,
+    clearance: tuple[bool, bool] | None = None,
 ) -> dict[str, Any]:
-    result = serialize_document(obj)
+    result = serialize_document(obj, sensitivity_map=_sensitivity_map(descriptor.fields), clearance=clearance)
     for child in descriptor.children:
         rows = (
             await db.execute(
@@ -235,7 +250,10 @@ async def _serialize_with_children(
                 .order_by(child.model.idx)
             )
         ).scalars().all()
-        result[child.field] = [serialize_document(r) for r in rows]
+        child_map = _sensitivity_map(child.fields)
+        result[child.field] = [
+            serialize_document(r, sensitivity_map=child_map, clearance=clearance) for r in rows
+        ]
     return result
 
 
@@ -245,6 +263,7 @@ async def _serialize_with_children(
 async def list_documents(
     db: AsyncSession,
     descriptor: DocTypeDescriptor,
+    user: CurrentUser,
     *,
     company_id: uuid.UUID | None,
     page: int,
@@ -263,14 +282,42 @@ async def list_documents(
             stmt = stmt.where(getattr(descriptor.model, key) == value)
     stmt = stmt.order_by(descriptor.model.modified.desc())
     rows, total = await paginate(db, stmt, page, page_size)
-    return [serialize_document(r) for r in rows], total
+    clearance = await get_field_clearance(db, user, descriptor.permission_name)
+    sensitivity_map = _sensitivity_map(descriptor.fields)
+    items = [serialize_document(r, sensitivity_map=sensitivity_map, clearance=clearance) for r in rows]
+    if rows and clearance[1] and _has_restricted_field(descriptor):
+        for r in rows:
+            await log_read(
+                db,
+                doctype=descriptor.name,
+                document_id=r.id,
+                user_id=user.id,
+                company_id=getattr(r, "company_id", None),
+            )
+        # GET requests never commit elsewhere — without this the pending READ
+        # rows are silently dropped when the session closes at request end.
+        await db.commit()
+    return items, total
 
 
 async def get_document(
-    db: AsyncSession, descriptor: DocTypeDescriptor, doc_id: uuid.UUID, company_id: uuid.UUID | None
+    db: AsyncSession, descriptor: DocTypeDescriptor, doc_id: uuid.UUID, company_id: uuid.UUID | None,
+    user: CurrentUser,
 ) -> dict[str, Any]:
     obj = await _get_obj(db, descriptor, doc_id, company_id)
-    return await _serialize_with_children(db, descriptor, obj)
+    clearance = await get_field_clearance(db, user, descriptor.permission_name)
+    if clearance[1] and _has_restricted_field(descriptor):
+        await log_read(
+            db,
+            doctype=descriptor.name,
+            document_id=obj.id,
+            user_id=user.id,
+            company_id=getattr(obj, "company_id", None),
+        )
+        # GET requests never commit elsewhere — without this the pending READ
+        # row is silently dropped when the session closes at request end.
+        await db.commit()
+    return await _serialize_with_children(db, descriptor, obj, clearance=clearance)
 
 
 async def create_document(
@@ -305,7 +352,8 @@ async def create_document(
     )
     await db.commit()
     await db.refresh(obj)
-    return await _serialize_with_children(db, descriptor, obj)
+    clearance = await get_field_clearance(db, user, descriptor.permission_name)
+    return await _serialize_with_children(db, descriptor, obj, clearance=clearance)
 
 
 async def update_document(
@@ -341,7 +389,8 @@ async def update_document(
     )
     await db.commit()
     await db.refresh(obj)
-    return await _serialize_with_children(db, descriptor, obj)
+    clearance = await get_field_clearance(db, user, descriptor.permission_name)
+    return await _serialize_with_children(db, descriptor, obj, clearance=clearance)
 
 
 async def delete_document(

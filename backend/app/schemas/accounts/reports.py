@@ -6,6 +6,8 @@ from decimal import Decimal
 
 from pydantic import BaseModel, EmailStr
 
+from app.core.sensitivity import pii_field
+
 from app.schemas.common import ORMModel
 
 class GLEntryResponse(ORMModel):
@@ -137,7 +139,7 @@ class StatementOfAccounts(BaseModel):
     party_type: str  # Customer | Supplier
     party_id: uuid.UUID
     party_name: str
-    party_email: str | None
+    party_email: str | None = pii_field()
     from_date: date
     to_date: date
     opening_balance: Decimal
@@ -189,7 +191,7 @@ class DunningInvoiceRow(BaseModel):
 class DunningNotice(BaseModel):
     party_id: uuid.UUID
     party_name: str
-    party_email: str | None
+    party_email: str | None = pii_field()
     as_of: date
     dunning_type: str | None  # selected tier name, or None if no tier configured/applies
     letter_intro: str | None

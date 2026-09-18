@@ -52,7 +52,7 @@ _SECRETARIAL_DOCTYPES = (
     "Secretarial Auditor",
     "Secretarial Charge",
     "Secretarial DSC",
-    "Secretarial File",
+    "Attachment",
     "Secretarial Compliance Item",
     # Phases 2-4
     "Secretarial Document",
@@ -90,6 +90,15 @@ _SECRETARIAL_PERMISSIONS: list[tuple[str, str, list[str]]] = [
     # out of `submit` — which POST /secretarial/ctcs requires and `_CS_ASSOCIATE` does
     # not carry. Listing the doctype again with a narrower action list would achieve
     # nothing: `_grant` only ever turns permissions on, never off.
+    #
+    # Privacy Phase 2: `download`/`export` aren't in `_CS_FULL`/`_CS_ASSOCIATE`/
+    # `_CS_TRAINEE` — they're meaningful for Attachment only (no other doctype in this
+    # module has those routes), so granting them via the bulk comprehensions above
+    # would put unused flags on every other secretarial doctype's permission row for
+    # no reason. Export (the bulk-exfiltration path) stays with the Company Secretary;
+    # an associate can hand over one file at a time but not bulk-pull everything.
+    ("Company Secretary", "Attachment", ["download", "export"]),
+    ("CS Associate", "Attachment", ["download"]),
     *[("Compliance Reviewer", dt, ["read", "report"]) for dt in _SECRETARIAL_DOCTYPES],
     # Publishing statutory content and signing off completion is the reviewer's job.
     ("Compliance Reviewer", "Secretarial Compliance Rule", ["read", "write", "submit", "report"]),

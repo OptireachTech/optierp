@@ -79,6 +79,7 @@ from app.core.database import async_session_factory, set_company_context  # noqa
 from app.core.exceptions import ValidationError  # noqa: E402
 from app.core.security import CurrentUser  # noqa: E402
 from app.models.accounts import ShareTransfer, ShareType, Shareholder  # noqa: E402
+from app.models.attachments import Attachment  # noqa: E402
 from app.models.core import Company, User  # noqa: E402
 from app.models.secretarial import (  # noqa: E402
     SecretarialAppointment,
@@ -87,7 +88,6 @@ from app.models.secretarial import (  # noqa: E402
     SecretarialCircular,
     SecretarialCtc,
     SecretarialEntity,
-    SecretarialFile,
     SecretarialFiling,
     SecretarialMeeting,
     SecretarialMember,
@@ -96,12 +96,12 @@ from app.models.secretarial import (  # noqa: E402
     SecretarialShareCertificate,
     SecretarialShareTransferDetail,
 )
-from app.schemas.secretarial import FileUploadIn  # noqa: E402
+from app.schemas.attachments import AttachmentUploadIn  # noqa: E402
+from app.services import attachments as attachment_service  # noqa: E402
 from app.services.secretarial import capital as capital_service  # noqa: E402
 from app.services.secretarial import circular as circular_service  # noqa: E402
 from app.services.secretarial import circulation as circulation_service  # noqa: E402
 from app.services.secretarial import ctc as ctc_service  # noqa: E402
-from app.services.secretarial import files as file_service  # noqa: E402
 from app.services.secretarial import filings as filing_service  # noqa: E402
 from app.services.secretarial import financial_facts as facts_service  # noqa: E402
 from app.services.secretarial import meeting as meeting_service  # noqa: E402
@@ -407,11 +407,12 @@ async def _issue_ctcs(db, actor, entity: SecretarialEntity, meeting: Secretarial
 # --- Evidence: files and filings ---------------------------------------------------
 
 
-async def _challan(db, actor, entity: SecretarialEntity) -> SecretarialFile:
+async def _challan(db, actor, entity: SecretarialEntity) -> Attachment:
     existing = await db.scalar(
-        select(SecretarialFile).where(
-            SecretarialFile.entity_id == entity.id,
-            SecretarialFile.file_name == "mca-challan-F12345678.txt",
+        select(Attachment).where(
+            Attachment.reference_doctype == "Secretarial Entity",
+            Attachment.reference_id == entity.id,
+            Attachment.file_name == "mca-challan-F12345678.txt",
         )
     )
     if existing:
@@ -422,13 +423,14 @@ async def _challan(db, actor, entity: SecretarialEntity) -> SecretarialFile:
         "Form: DIR-12   Fee paid: INR 600.00\r\n"
         "Placeholder challan for the demo tenant - not a real MCA receipt.\r\n"
     )
-    row = await file_service.upload(
+    row = await attachment_service.upload(
         db,
-        FileUploadIn(
+        AttachmentUploadIn(
             file_name="mca-challan-F12345678.txt",
             content_base64=base64.b64encode(body.encode()).decode(),
             content_type="text/plain",
-            entity_id=entity.id,
+            reference_doctype="Secretarial Entity",
+            reference_id=entity.id,
             category="challan",
             description="Fee challan for the DIR-12 filing.",
         ),

@@ -27,6 +27,10 @@ dependencies = [
     # PDF engine for document printing (Section 4.5). Needs native libs (Pango/Cairo/
     # gdk-pixbuf) — installed in the Docker image. MANUAL_REVIEW: WeasyPrint (vs. wkhtmltopdf).
     "weasyprint>=63",
+    # Object storage (Privacy Phase 2 — attachments, app/services/storage.py). S3-compatible;
+    # MinIO locally, any S3-compatible endpoint in production. Async-native, matching this
+    # codebase's async-first design (vs. sync boto3 in a thread pool).
+    "aioboto3>=13.0",
 ]
 
 [project.optional-dependencies]
@@ -35,6 +39,13 @@ dev = [
     "pytest-asyncio>=0.24",
     "pytest-xdist>=3.6",
     "httpx>=0.28",
+    # A real local moto_server process (S3-API-compatible) for app/services/storage.py's
+    # unit tests, via pytest-aioboto3's moto_patch_session fixture — moto's own in-process
+    # mock_aws decorator has a known, unresolved incompatibility with aiobotocore's async
+    # response handling (github.com/getmoto/moto/issues/8694) that a real local HTTP
+    # server sidesteps entirely. No live MinIO/external network needed either way.
+    "moto[s3]>=5.0",
+    "pytest-aioboto3>=0.6",
     # Pinned, not floored: Ruff 0.16 expanded its default rule set from 59 to
     # 413 rules (astral-sh/ruff#27199) — an unpinned floor here would let a
     # fresh `pip install` silently start enforcing hundreds of rules this

@@ -56,6 +56,31 @@ class Settings(BaseSettings):
     auth_rate_limit_attempts: int = 10
     auth_rate_limit_window_seconds: int = 60
 
+    # Privacy Phase 2 — the two rate-limiting surfaces the architecture doc's own
+    # table deferred to "the phase that ships the surface it protects": a single
+    # download is a per-record read, export is the realistic bulk-exfiltration
+    # path, so its cap is meaningfully tighter. Keyed by user id, not IP (these
+    # are authenticated routes) — see app/core/rate_limit.py.
+    attachment_download_rate_limit_attempts: int = 60
+    attachment_download_rate_limit_window_seconds: int = 60
+    attachment_export_rate_limit_attempts: int = 20
+    attachment_export_rate_limit_window_seconds: int = 60
+
+    # --- Object storage (Privacy Phase 2 — attachments) ---
+    # S3-compatible; MinIO locally (docker-compose.yml), any S3-compatible endpoint
+    # in production via these same env vars. Two endpoints on purpose: the backend
+    # talks to `object_storage_endpoint_url` (e.g. the Docker-network "minio"
+    # hostname), but a presigned URL has to be signed for whatever host the
+    # *browser* can actually reach — object_storage_public_endpoint_url. When the
+    # public one is unset, it falls back to the internal one (fine outside Docker,
+    # e.g. a real S3 bucket reachable directly).
+    object_storage_endpoint_url: str | None = None
+    object_storage_public_endpoint_url: str | None = None
+    object_storage_region: str = "us-east-1"
+    object_storage_access_key: str | None = None
+    object_storage_secret_key: str | None = None
+    object_storage_bucket: str = "optireach-attachments"
+
     # --- CORS ---
     allowed_origins: str = "http://localhost:5173"
 
@@ -92,6 +117,10 @@ class Settings(BaseSettings):
     @property
     def alembic_url(self) -> str:
         return self.migrations_database_url or self.database_url
+
+    @property
+    def object_storage_public_url(self) -> str | None:
+        return self.object_storage_public_endpoint_url or self.object_storage_endpoint_url
 
 
 @lru_cache

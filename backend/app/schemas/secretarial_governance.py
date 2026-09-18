@@ -11,6 +11,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from app.core.sensitivity import pii_field, restricted_field, standard_field
+
 from app.schemas.common import ORMModel
 
 # --- Documents (Phase 2) ----------------------------------------------------------
@@ -200,7 +202,7 @@ class CircularCirculateIn(BaseModel):
     expires_at: datetime | None = None
     override_rule5: bool = False
     override_reason: str | None = None
-    send_email: bool = True
+    send_email: bool = standard_field(default=True)  # a toggle, not PII
 
 
 class CircularListItem(ORMModel):
@@ -270,14 +272,14 @@ class CirculateIn(BaseModel):
     person_ids: list[uuid.UUID] | None = None
     subject: str | None = Field(default=None, max_length=300)
     message: str | None = None
-    send_email: bool = True
+    send_email: bool = standard_field(default=True)  # a toggle, not PII
 
 
 class CirculationRecipientOut(ORMModel):
     id: uuid.UUID
     person_id: uuid.UUID
     person_name: str | None = None
-    email: str | None
+    email: str | None = pii_field()
     status: str
     sent_at: datetime | None
     viewed_at: datetime | None
@@ -303,7 +305,7 @@ PassageMode = Literal["board", "circular", "agm", "egm", "committee", "other"]
 class CtcSignatory(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     designation: str | None = Field(default=None, max_length=140)
-    din: str | None = Field(default=None, max_length=8)
+    din: str | None = restricted_field(default=None, max_length=8)
 
 
 class CtcIssueIn(BaseModel):

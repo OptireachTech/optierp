@@ -1,23 +1,78 @@
 """Audit trail (Section 4.7) — service-layer interceptor, not a DB trigger,
-so the acting user, company and client IP are captured with each entry."""
+so the acting user, company and client IP are captured with each entry.
+
+Privacy Phase 1 (docs/DATA_PRIVACY_ARCHITECTURE.md §4) adds two things here:
+
+- ``serialize_document`` can mask Tier-2/3 columns for a viewer without
+  ``can_read_pii``/``can_read_restricted`` clearance — the single choke point
+  both API responses (``app/services/registry.py``) and audit snapshots pass
+  through, so masking is applied once rather than at every call site.
+- ``redact_for_audit`` strips Tier-2/3 values before they reach
+  ``audit_logs.data_before``/``data_after`` — an unencrypted, permanent,
+  append-only copy is exactly the kind of second copy the tiering model exists
+  to avoid. ``log_audit`` calls it automatically, so none of its ~140 existing
+  call sites across the service layer needed to change.
+"""
 
 import contextvars
 import uuid
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Any
+from typing import Any, Mapping
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import object_mapper
 
+from app.core.sensitivity import Sensitivity, classify_field_name
 from app.models.core import AuditLog
 
 # Set by the request middleware in app.main
 request_ip_var: contextvars.ContextVar[str | None] = contextvars.ContextVar("request_ip", default=None)
 
+# Placeholder written into audit_logs in place of a Tier-2/3 value. Distinct from
+# None/null so "redacted" is never confused with "field was actually empty".
+REDACTED = "[REDACTED]"
 
-def serialize_document(obj: Any) -> dict[str, Any]:
-    """JSON-safe snapshot of an ORM row's column values."""
+
+def _sensitivity_by_doctype_name() -> dict[str, dict[str, Sensitivity]]:
+    """{descriptor.name: {field_name: sensitivity}} for every registry-served
+    DocType — lazily built (REGISTRY is only guaranteed populated once
+    ``app.registry`` has been imported) and cached for the process lifetime."""
+    if not hasattr(_sensitivity_by_doctype_name, "_cache"):
+        from app.registry import REGISTRY
+
+        _sensitivity_by_doctype_name._cache = {
+            d.name: {name: spec.sensitivity for name, spec in d.field_map().items()}
+            for d in REGISTRY.values()
+        }
+    return _sensitivity_by_doctype_name._cache
+
+
+def _field_sensitivity(key: str, declared: Mapping[str, Sensitivity]) -> Sensitivity:
+    """A registry FieldSpec's tier is the source of truth when one exists (a human
+    decided it, deliberately, at registration time); classify_field_name is the
+    fallback for every column outside the metadata engine."""
+    return declared.get(key) or classify_field_name(key)
+
+
+def serialize_document(
+    obj: Any,
+    *,
+    sensitivity_map: Mapping[str, Sensitivity] | None = None,
+    clearance: tuple[bool, bool] | None = None,
+) -> dict[str, Any]:
+    """JSON-safe snapshot of an ORM row's column values.
+
+    With ``clearance`` omitted, every column is returned as-is — the shape every
+    existing caller (audit before/after snapshots, internal service logic) relies
+    on; ``log_audit`` redacts separately before persisting (see
+    ``redact_for_audit``). Pass ``clearance`` (from
+    ``app.core.permissions.get_field_clearance``) together with
+    ``sensitivity_map`` (e.g. a registry ``DocTypeDescriptor.field_map()``, reduced
+    to its ``sensitivity`` values) to mask Tier-2/3 columns the viewer isn't
+    cleared for — the API-response path (``app/services/registry.py``). A column
+    with no entry in ``sensitivity_map`` falls back to ``classify_field_name``.
+    """
     data: dict[str, Any] = {}
     for column in object_mapper(obj).columns:
         value = getattr(obj, column.key)
@@ -26,7 +81,33 @@ def serialize_document(obj: Any) -> dict[str, Any]:
         elif isinstance(value, (datetime, date)):
             value = value.isoformat()
         data[column.key] = value
+
+    if clearance is not None:
+        can_read_pii, can_read_restricted = clearance
+        declared = sensitivity_map or {}
+        for key, value in data.items():
+            if value is None:
+                continue
+            tier = _field_sensitivity(key, declared)
+            if tier == "pii" and not can_read_pii:
+                data[key] = None
+            elif tier == "restricted" and not can_read_restricted:
+                data[key] = None
+
     return data
+
+
+def redact_for_audit(data: dict[str, Any], *, doctype: str | None = None) -> dict[str, Any]:
+    """Replace Tier-2/3 values with ``REDACTED`` before they're written into
+    ``audit_logs`` — called automatically by ``log_audit``, not by its callers."""
+    declared = _sensitivity_by_doctype_name().get(doctype or "", {})
+    out = dict(data)
+    for key, value in data.items():
+        if value is None:
+            continue
+        if _field_sensitivity(key, declared) in ("pii", "restricted"):
+            out[key] = REDACTED
+    return out
 
 
 async def log_audit(
@@ -47,8 +128,30 @@ async def log_audit(
             action=action,
             user_id=user_id,
             company_id=company_id,
-            data_before=data_before,
-            data_after=data_after,
+            data_before=redact_for_audit(data_before, doctype=doctype) if data_before is not None else None,
+            data_after=redact_for_audit(data_after, doctype=doctype) if data_after is not None else None,
             ip_address=request_ip_var.get(),
+        )
+    )
+
+
+async def log_read(
+    db: AsyncSession,
+    *,
+    doctype: str,
+    document_id: uuid.UUID | None,
+    user_id: uuid.UUID | None,
+    company_id: uuid.UUID | None,
+) -> None:
+    """Mandatory Tier-3 read audit (architecture §4: "every read audited"). No
+    payload: this records *that* restricted data was viewed, not what it was — the
+    value itself lives in the response, not in a second permanent copy."""
+    db.add(
+        AuditLog(
+            doctype=doctype,
+            document_id=document_id,
+            action="READ",
+            user_id=user_id,
+            company_id=company_id,
         )
     )

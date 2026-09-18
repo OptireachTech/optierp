@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter
 
-from app.api.v1 import auth
+from app.api.v1 import attachments, auth
 from app.api.v1.assets import assets as assets_module, reports as assets_reports
 from app.api.v1.compliance import (
     e_documents as compliance_e_documents,
@@ -63,7 +63,6 @@ from app.api.v1.secretarial import (
     meetings as secretarial_meetings,
     engagements as secretarial_engagements,
     entities as secretarial_entities,
-    files as secretarial_files,
     persons as secretarial_persons,
     registers as secretarial_registers,
     workspace as secretarial_workspace,
@@ -106,6 +105,7 @@ api_v1_router = APIRouter()
 
 # Module 01 — Core / Setup
 api_v1_router.include_router(auth.router)
+api_v1_router.include_router(attachments.router)
 api_v1_router.include_router(companies.router)
 api_v1_router.include_router(users.router)
 api_v1_router.include_router(roles.router)
@@ -215,7 +215,6 @@ api_v1_router.include_router(secretarial_filings.router)
 # Unauthenticated by design: directors hold capability tokens, not accounts.
 api_v1_router.include_router(secretarial_portal.router)
 api_v1_router.include_router(secretarial_compliance.router)
-api_v1_router.include_router(secretarial_files.router)
 api_v1_router.include_router(secretarial_engagements.router)
 api_v1_router.include_router(secretarial_persons.router)
 api_v1_router.include_router(secretarial_workspace.router)

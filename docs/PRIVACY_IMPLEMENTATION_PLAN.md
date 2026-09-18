@@ -34,8 +34,8 @@ depends on team capacity, which this plan doesn't guess at.
 |---|---|---|---|---|
 | Foundation ✅ | CI pipeline | every PR runs lint + full test suite; merge blocked on red | `.github/workflows/ci.yml` | S |
 | 0 ✅ | Isolation & session integrity | all 22 gap tables carry a policy + `FORCE RLS` (148 tables total now forced); refresh tokens revocable; `/auth/login`+`/auth/refresh` rate-limited | `test_rls_coverage.py` | M |
-| 1 | Classification & field-level RBAC | every field touching known-sensitive data carries a tier; `can_read_pii`/`can_read_restricted` enforced; audit snapshot redacted | `test_sensitivity_coverage.py`, `test_audit_redaction.py` | M |
-| 2 | Document storage | `Document` model generalized off `SecretarialFile`; bytes in object storage; view/download/export are separate permissions | manual review — no automated guard for storage-migration correctness | L |
+| 1 ✅ | Classification & field-level RBAC | every field touching known-sensitive data carries a tier; `can_read_pii`/`can_read_restricted` enforced; audit snapshot redacted | `test_sensitivity_coverage.py`, `test_audit_redaction.py` | M |
+| 2 ✅ | Document storage | `Attachment` model generalized off `SecretarialFile`; bytes in object storage; view/download/export are separate, rate-limited permissions | manual review — no automated guard for storage-migration correctness | L |
 | 3 | OCR/AI pipeline on stored documents | upload → store → extract → review → evidence-linked; Tier-3 document types refuse at the gateway, not a flag | `test_ai_call_sites.py` | M |
 | 4 | Service identity, credentials, AI gateway | background jobs use a scoped system-actor role; vendor keys in a secret manager; `ai_gateway.py` is the only outbound AI call site | `test_ai_call_sites.py` | L |
 | 5 | CA/CS delegation, generalized | `Engagement` (scope: secretarial/accounting/both) replaces the secretarial-only model with no loss of ladder guarantees | reuses existing engagement test suite, extended | M |
@@ -101,6 +101,159 @@ The real already-covered count dropped from 133 to 129; the 22-table gap itself 
 via `Base.metadata.create_all`, which doesn't run Alembic's `CREATE POLICY` SQL — so RLS enforcement
 itself still has no live-database test proving a second tenant is actually blocked. `test_rls_coverage.py`
 proves configuration, not runtime enforcement. Flagged, not scheduled to a phase yet.
+
+### Phase 1 — completion report (2026-09-17)
+
+**Changed:**
+
+- `backend/app/core/sensitivity.py` — new. The three-tier `Sensitivity` type, `classify_field_name()`
+  (the name-pattern fallback both the Pydantic-schema guard and audit redaction use), and
+  `pii_field()` / `restricted_field()` / `standard_field()` — `Field()` wrappers that tag a Pydantic
+  field's tier via `json_schema_extra`.
+- `backend/app/registry/base.py` — `FieldSpec.sensitivity: Sensitivity`, **no default**: every one of
+  the 262 existing `FieldSpec(...)` call sites in `descriptors.py` had to declare a tier to keep
+  importing. 12 came back `"pii"` (email/phone/address-line/pincode/bank-name/account-number/
+  iban/swift fields on Address, Bank, Bank Account, Contact, Customer, Supplier); the rest are
+  `"standard"` — no registry-served master currently carries a `"restricted"` field.
+- `backend/migrations/versions/0106_field_sensitivity_rbac.py` — new. `can_read_pii`,
+  `can_read_restricted` booleans on `role_permissions`, both default false.
+- `backend/app/models/core.py` — `RolePermission.can_read_pii` / `can_read_restricted`.
+- `backend/app/schemas/core.py` — same two flags added to `RolePermissionUpsert` (inherited by
+  `RolePermissionResponse`) — without this, nothing could actually grant the new flags through the
+  existing role-permission management endpoint.
+- `backend/app/core/permissions.py` — new `get_field_clearance()`: `(can_read_pii, can_read_restricted)`
+  for a user × doctype, OR'd across matching role rows, superuser always `(True, True)` — the same
+  shape as the existing `has_permission()`.
+- `backend/app/services/audit.py` — `serialize_document()` gained optional `sensitivity_map` +
+  `clearance` params (masks Tier-2/3 columns to `None` when given; unmasked when omitted, so every
+  existing caller keeps its current behaviour); new `redact_for_audit()` (Tier-2/3 values →
+  `"[REDACTED]"`, registry `FieldSpec` as the source of truth, `classify_field_name` as the fallback
+  for the ~140 doctypes outside the registry); `log_audit()` now calls `redact_for_audit()`
+  internally on `data_before`/`data_after`, so none of its ~140 existing call sites needed to
+  change; new `log_read()` for the Tier-3 mandatory-read-audit row.
+- `backend/app/services/registry.py`, `backend/app/api/v1/registry.py` — `list_documents()` /
+  `get_document()` (and the create/update response path) now compute the caller's clearance and
+  mask the response through `serialize_document()`; a GET that would expose a restricted field logs
+  a `READ` audit row and commits it explicitly (a GET request has no other commit point in this
+  code path).
+- Eight `app/schemas/*.py` files (`accounts/masters.py`, `accounts/payments.py`, `accounts/reports.py`,
+  `auth.py`, `compliance.py`, `core.py`, `printing.py`, `secretarial.py`, `secretarial_governance.py`,
+  `taxation.py`) — every bespoke Pydantic field matching the known-sensitive vocabulary
+  (email/phone/pan/bank/iban/din/dob/kyc/address/...) tagged explicitly, ~90 real Tier-2/3 fields
+  and ~10 heuristic false positives (`send_email: bool`, `can_email: bool`, a `bank: BankDetails`
+  container, dropdown-option lists, address *labels* like `address_title`) deliberately tagged
+  `"standard"` rather than left silently untagged.
+- `backend/tests/unit/test_sensitivity_coverage.py`, `backend/tests/unit/test_audit_redaction.py` —
+  new guard tests (introspection-only, no DB).
+- `backend/tests/integration/test_field_sensitivity_masking.py` — new. Two non-superuser roles
+  (`can_read_pii` false/true) against a real Contact record over the actual HTTP API.
+
+**Tests run:** full suite against a real Postgres + Redis (`docker compose up -d postgres redis`,
+then `pip install -e ".[dev]"` fresh, matching CI's own install step) — **731 passed, 3 skipped, 0
+failed**, unit and integration together; `ruff check .` clean under the pinned 0.15.22; `alembic
+upgrade head` applied cleanly end to end. The unit-only subset alone is 478 passed (455 pre-existing
++ 23 new).
+
+**Correction, found while running the above:** the first pass at this verification (unit tests only,
+no DB) reported all green — but that was a false negative, not proof of coverage. Running the full
+suite against a real Postgres surfaced two failures in the *existing* `test_rls_coverage.py`
+(unrelated to this phase's own changes): `quality_inspections` — a `CompanyScopedMixin` table added
+by migration `0075_quality_inspection` — had **no RLS policy at all**, a live cross-tenant gap that
+had gone undetected since that migration shipped. Root cause: `app/models/__init__.py` (the module
+`migrations/env.py` and the guard tests rely on to fully populate `Base.metadata`/
+`Base.registry.mappers`) never imported `app.models.quality`, so `test_rls_coverage.py`'s
+`_scoped_tables()` never saw the table — meaning the guard test only catches a coverage gap when the
+*entire* model graph has actually been imported into the process, which unit-only runs don't
+guarantee (a self-skipping integration fixture bails out of its `pytest.skip()` before reaching the
+`from app.main import app` line that would otherwise pull everything in). Fixed in two places:
+`app/models/__init__.py` now imports `quality` (closes the blind spot for every future run, not just
+this table), and `backend/migrations/versions/0105_quality_inspection_rls.py` (new) grants
+`quality_inspections` the same `company_isolation` policy + `FORCE ROW LEVEL SECURITY` every other
+scoped table carries. Re-ran the full suite after the fix: clean, 731 passed / 3 skipped / 0 failed.
+**Practical takeaway:** a green unit-only run of `test_rls_coverage.py` is not sufficient evidence of
+RLS coverage — only a run where the full app has actually been imported (i.e. an integration run, or
+CI) is. Worth keeping in mind for any future guard test built the same way.
+
+**Deliberately out of scope for this phase, carried forward:**
+
+- **Tier-3 enforcement has no live example yet.** No registry-served master currently declares a
+  `"restricted"` field (DIN/DOB/KYC live on the hand-written secretarial routes, not the generic
+  engine — see below), so `get_field_clearance`'s restricted half and `log_read()` are exercised by
+  the unit tests but not by any real request today. The mechanism is in place for the next
+  registry-served doctype — or a future secretarial migration — that needs it.
+- **The secretarial module's DIN/DOB/KYC fields are tagged but not yet masked.** `PersonBase` and
+  friends (`backend/app/schemas/secretarial.py`) now carry explicit `restricted_field()`/`pii_field()`
+  tags — satisfying the classification guard — but the secretarial API routes are hand-written, not
+  registry-served, so they don't yet call `serialize_document(..., clearance=...)` the way
+  `app/services/registry.py` does. Masking these is Phase 2/3 work (`SecretarialFile` generalization
+  and the OCR/AI pipeline already touch this code) rather than a Phase 1 retrofit of every bespoke
+  route.
+- **`redact_for_audit`'s fallback is a name heuristic**, not a full audit of all ~140 `log_audit()`
+  call sites' doctype strings against every field they might carry. It's deliberately conservative
+  (matches the architecture's own §4 vocabulary) — a doctype/field combination it misses fails open
+  (stored unredacted), so this is a coverage floor, not a guarantee for every possible field name.
+
+### Phase 2 — completion report (2026-09-18)
+
+**Changed:**
+
+- `backend/app/services/storage.py` — new. Thin async `aioboto3` wrapper: `put_object`,
+  `delete_object`, `presigned_get_url` (signed against a separate public-facing endpoint from the
+  one the backend itself uses, so a browser outside the Docker network can actually reach it),
+  `ensure_bucket`. Path-style S3 addressing — a custom endpoint like MinIO's Docker-network hostname
+  has no DNS entry for virtual-hosted-style URLs.
+- `backend/app/models/attachments.py` — new `Attachment(Base, DocumentMixin, CompanyScopedMixin)`,
+  replacing `SecretarialFile`. `entity_id` folded into the already-generic
+  `reference_doctype`/`reference_id` pair rather than carried forward as a secretarial-specific FK.
+- `backend/migrations/versions/0107_attachments.py` — new. Renames `secretarial_files` →
+  `attachments` (RLS policy + `FORCE ROW LEVEL SECURITY` carry over automatically across a rename),
+  migrates `entity_id` data into `reference_doctype`/`reference_id`, adds `role_permissions.can_download`/
+  `can_export`.
+- `backend/app/core/permissions.py`, `backend/app/schemas/core.py` — `ACTIONS` and
+  `RolePermissionUpsert` gain `download`/`export`, splitting the single `read` permission the old
+  download route used into three (view metadata / download bytes / bulk-export bytes).
+- `backend/app/core/rate_limit.py`, `backend/app/core/config.py` — `rate_limit_attachment_download`/
+  `_export`, keyed by user id (authenticated routes, not anonymous traffic). Export capped
+  meaningfully tighter than download (20/60s vs. 60/60s) — closes two of the four rate-limiting gaps
+  `docs/DATA_PRIVACY_ARCHITECTURE.md` §5's own table explicitly deferred to "the phase that ships
+  the surface it protects".
+- `backend/app/services/attachments.py`, `backend/app/api/v1/attachments.py`,
+  `backend/app/schemas/attachments.py` — new CRUD + download + export routes. Upload stays
+  base64-in-JSON-body (unchanged UX); bytes go to object storage, never a DB column, for new
+  uploads. `/download` and `/export` return short-lived (5 min) presigned URLs, never a durable
+  bucket URL — `/export` hard-caps at 100 items per call regardless of role grants, bounding the
+  blast radius of one request.
+- `docker-compose.yml`, `.github/workflows/ci.yml` — new `minio` service (`quay.io/minio/minio` —
+  removed from Docker Hub Oct 2025, a real gotcha hit live) for local dev and CI.
+- `frontend/src/views/core/AttachmentsView.vue`, `frontend/src/types/attachments.ts` — new page
+  (`/attachments`): upload/view/download/export/delete, a live presigned-URL countdown, a
+  "delete then re-check the same link" demo proving storage revokes access immediately rather than
+  waiting for the signature's natural expiry, and a live rate-limit tester that fires real
+  concurrent requests and shows the pass/429 split.
+- `backend/scripts/seed.py` — fixed a real gap found during manual verification: the new
+  `Attachment` doctype had never been seeded any role permissions (its predecessor,
+  `Secretarial File`, had been); a non-superuser role got a 403 that looked like a bug until traced
+  to the seed script, not the permission check itself.
+
+**Tests run:** full suite against real Postgres + Redis + MinIO (`docker compose up -d`, fresh
+`pip install -e ".[dev]"`) — **740 passed, 3 skipped, 0 failed**. `ruff check .` clean. Manual
+verification: upload → download (presigned URL fetched the real bytes back, confirmed via `curl`
+independent of the browser) → delete → confirmed both the DB row (404) and the MinIO object
+(`AccessDenied`/404 on the old presigned URL) were actually gone, plus the natural 5-minute expiry
+and the per-user rate limits, all exercised live through the new frontend page.
+
+**Correction, found during manual verification:** a presigned URL fetched from inside my own
+`docker compose run` verification container failed with `httpx.ConnectError`, that looked like a
+bug in `presigned_get_url` itself. Root cause: `docker-compose.yml`'s `backend` service already sets
+`OBJECT_STORAGE_PUBLIC_ENDPOINT_URL=http://localhost:9000` for the real use case (a browser on the
+host) — inside my own verification container, "localhost" resolves to the container itself, not the
+host. Not a code bug; fixed by overriding that one env var for verification commands specifically.
+
+**Deliberately out of scope, carried forward:** presigned **PUT** (direct browser→S3 upload —
+upload stays proxied through the backend, unchanged UX); bulk-migrating existing `db`-backend rows
+into object storage (a data migration shouldn't need live object storage reachable *during*
+`alembic upgrade head`; `storage_backend` stays a real discriminator the read path branches on, so
+this is a clean follow-up, not a blocker).
 
 ## 3. The enforcement layer
 

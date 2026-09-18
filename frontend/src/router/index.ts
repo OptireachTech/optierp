@@ -68,6 +68,11 @@ const routes: RouteRecordRaw[] = [
         component: () => import("@/views/core/CompanyFormView.vue"),
         props: true,
       },
+      {
+        path: "attachments",
+        name: "attachments",
+        component: () => import("@/views/core/AttachmentsView.vue"),
+      },
       { path: "users", name: "users", component: () => import("@/views/core/UserListView.vue") },
       { path: "users/new", name: "user-new", component: () => import("@/views/core/UserFormView.vue") },
       { path: "roles", name: "roles", component: () => import("@/views/core/RoleListView.vue") },

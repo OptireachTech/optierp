@@ -9,6 +9,7 @@ which both rely on all models being registered.
 from app.models import (  # noqa: F401
     accounts,
     assets,
+    attachments,
     buying,
     cm_planning,
     compliance,
@@ -31,6 +32,7 @@ from app.models import (  # noqa: F401
 __all__ = [
     "accounts",
     "assets",
+    "attachments",
     "buying",
     "cm_planning",
     "compliance",

@@ -481,7 +481,7 @@ class SecretarialFiling(Base, DocumentMixin, CompanyScopedMixin):
         UUID(as_uuid=True), ForeignKey("secretarial_documents.id", ondelete="SET NULL")
     )
     challan_file_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("secretarial_files.id", ondelete="SET NULL")
+        UUID(as_uuid=True), ForeignKey("attachments.id", ondelete="SET NULL")
     )
     filed_by: Mapped[str | None] = mapped_column(String(200))
     notes: Mapped[str | None] = mapped_column(Text)
