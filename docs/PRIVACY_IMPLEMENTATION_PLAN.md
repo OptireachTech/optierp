@@ -37,7 +37,7 @@ depends on team capacity, which this plan doesn't guess at.
 | 1 ✅ | Classification & field-level RBAC | every field touching known-sensitive data carries a tier; `can_read_pii`/`can_read_restricted` enforced; audit snapshot redacted | `test_sensitivity_coverage.py`, `test_audit_redaction.py` | M |
 | 2 ✅ | Document storage | `Attachment` model generalized off `SecretarialFile`; bytes in object storage; view/download/export are separate, rate-limited permissions | manual review — no automated guard for storage-migration correctness | L |
 | 3 🟡 | OCR/AI pipeline on stored documents | **Deferred, interface only** — `ai_gateway.py`'s Tier-3 hard-block + vendor gate ship now; the actual `upload → store → extract → review → evidence-linked` flow waits on a separate, externally-owned OCR module | `test_ai_call_sites.py` | M |
-| 4 | Service identity, credentials, AI gateway | background jobs use a scoped system-actor role; vendor keys in a secret manager; `ai_gateway.py` is the only outbound AI call site | `test_ai_call_sites.py` | L |
+| 4 🟡 | Service identity, credentials, AI gateway | **Service identity done**: background jobs use a scoped, seeded system-actor account, not a borrowed human. **Vendor keys in a secret manager: not started** — a deployment-target decision (which secret manager) this plan doesn't guess at. `ai_gateway.py` module itself seeded in Phase 3 | `test_ai_call_sites.py` | L |
 | 5 | CA/CS delegation, generalized | `Engagement` (scope: secretarial/accounting/both) replaces the secretarial-only model with no loss of ladder guarantees | reuses existing engagement test suite, extended | M |
 | 6 | Envelope encryption, Tier 2/3 | per-tenant KMS-wrapped keys live; blind-index search works for exact-match fields; crypto-shred verified end-to-end | integration test — key rotation + shred against a real KMS sandbox | L |
 | **7 — new** | Data principal rights | a verified requester can retrieve, correct, or request erasure of their own data footprint (§4) | manual review — identity-verification policy is a prerequisite, not a test | L |
@@ -312,6 +312,92 @@ right one, matching `test_rls_coverage.py`/`test_sensitivity_coverage.py`'s own 
 - Vendor-approval paperwork (no-training terms, DPA, retention confirmation) — a legal/procurement
   sign-off, not an engineering default; tracked as "pending" in the exceptions register, not blocked
   on by the technical control, which is already live.
+
+### Phase 4 — completion report (2026-09-18) — service identity done, secret manager not started
+
+**Why partial:** "vendor keys in a secret manager" is a deployment-target decision (AWS Secrets
+Manager, Vault, Azure Key Vault, or something else entirely) this plan doesn't have visibility into
+and shouldn't guess at — out of scope until that's decided. Service identity for background jobs had
+no such dependency and turned out to hide a second, more serious bug once actually inspected —
+both are done.
+
+**What was found, not just what was built:** inspecting `app/jobs/assets.py` (nightly depreciation)
+and `app/jobs/subscription.py` (nightly billing) for the "borrowed superuser identity" gap the
+architecture doc names surfaced something worse. Both jobs open their DB session directly
+(`async_session_factory()`), never calling `set_company_context()` — the only place that arms the
+RLS tenant GUC (`app.company_id`), otherwise armed exclusively by `get_tenant_db()` for interactive
+requests. Verified live against the real, RLS-enforced Postgres (not the integration-test fixture —
+see below): with no company context set, a company-scoped SELECT silently returns **zero rows** and
+an INSERT is flatly rejected (`InsufficientPrivilegeError: new row violates row-level security
+policy`). Since both jobs' first query scans for due work *across all companies* with no context set
+at all, **`process_depreciation()` and `process_subscriptions()` were silently processing zero items
+on every scheduled run** — not erroring, not alerting, just quietly doing nothing while logging
+`posted: 0` / `generated: 0`, indistinguishable from "nothing was due today." Confirmed against real
+data: after the fix, one live run of `process_depreciation()` posted **168** real, previously-stuck
+depreciation entries across existing companies in this environment.
+
+**Changed:**
+
+- `backend/app/services/system_actor.py` — new. `resolve_system_actor(db, company_id)`: a
+  `CurrentUser` for one seeded, dedicated account (`system@optireach.internal`, "System (Scheduled
+  Jobs)"), scoped to whichever company is asking. Replaces the old `_resolve_actor_user()` (company
+  owner → any user with a role in the company → **any System Manager in the entire database, no
+  company filter** as a last resort) — that fallback was a live cross-tenant identity-leak path, not
+  just an audit-honesty problem.
+- `backend/scripts/seed.py` — `seed_system_actor()`: idempotent creation of that account (unguessable
+  random password, `is_active=False`, global `System Manager` grant — same shape as `seed_admin`'s
+  own grant), wired into `main()` so it self-heals on every container start like the rest of
+  bootstrap.
+- `backend/app/jobs/assets.py`, `backend/app/jobs/subscription.py` — restructured from "one
+  cross-company query, then resolve an actor per company" to "list companies (not itself RLS-scoped,
+  so safe to query first), then per company: `set_company_context()`, query *that* company's due
+  items, resolve the system actor, process." Deleted the duplicated `_resolve_actor_user()` from
+  both files.
+- Both files' exception handlers now log the id captured *before* the call (a plain UUID) instead of
+  re-reading `asset.id`/`sub.id` off the ORM object afterward — found live, while running the
+  verification above: `depreciate_due()`'s own internal handler does exactly the latter, and a
+  failure that leaves the session's connection unusable turns a routine "log and skip this one bad
+  row" into an unhandled crash that takes the rest of the batch down with it (`MissingGreenlet` from
+  an implicit lazy-reload attempted on a broken connection, while handling the *original* exception).
+  This is a real, separate, pre-existing bug in `app/services/asset.py`'s own error path
+  (`_post_journal`/`depreciate_due`, not touched here) — flagged below, not fixed, since it's outside
+  this phase and outside a file this work has reason to change; fixing it only in the two call sites
+  this phase already touches is what makes the batch actually resilient to it today.
+- `backend/tests/unit/test_system_actor.py` — new. `resolve_system_actor` against a fake session:
+  scoped correctly, returns `None` (not a raised error) when the account is missing.
+
+**Tests run:** `ruff check .` clean. `pytest tests/unit -q` (same `test_storage.py` exclusion as
+Phase 3, same pre-existing/unrelated reason) — **488 passed, 0 failed** (2 new). **Live verification
+against the real Postgres** (not the integration-test fixture — see below for why that matters):
+seeded the system actor for real; created a throwaway company + submitted asset with due schedule
+rows via the real running API; ran `process_depreciation()` directly; confirmed posted rows went
+from 0 → 5, and the resulting Journal Entry's `owner` exactly matched the seeded system actor's user
+id (not a human). The one genuinely bad asset the run also encountered (a leftover, unrelated
+fiscal-year mismatch from an earlier verification attempt) was caught and logged without crashing
+the batch — confirming the exception-handling fix above, live, not just in theory. Cleanup removed
+the throwaway company where possible; one is left in place (`Phase4 RLS Verify Co 2`) because it now
+holds real, posted GL entries — `gl_entries` is append-only by design (a trigger rejects any DELETE),
+correctly refusing to let a throwaway test silently erase a posted ledger row.
+
+**Correction, why the standard integration-test fixture couldn't have caught this:**
+`tests/integration/conftest.py`'s `ctx` fixture builds its schema via `Base.metadata.create_all` for
+speed (~230 tests share it) — this creates tables, not RLS policies, since `CREATE POLICY` is raw
+SQL inside Alembic migrations that `create_all` never runs. This is the exact "known limitation
+carried forward, not fixed here" the Foundation+Phase 0 report already flagged: RLS coverage is
+proven at the configuration level (`test_rls_coverage.py`), never at the runtime-enforcement level,
+by anything in the standard suite. Not fixed here either — a genuine fix (running real migrations
+against a scratch schema) is a bigger, separate change to shared test infrastructure ~230 tests
+depend on, not something to bolt onto this phase. This is exactly why the verification above ran
+against the real, migrated database directly instead of trusting a green `pytest` run.
+
+**Deliberately out of scope, carried forward:**
+
+- Vendor keys in a secret manager — needs a deployment-target decision first (§ above).
+- `app/services/asset.py`'s own exception-logging bug (`depreciate_due`, around its `except
+  Exception:` block) — real, found live, not fixed: outside this phase's two files, and worth its
+  own look rather than a drive-by edit to a shared service module.
+- RLS runtime enforcement still has no automated regression test (the pre-existing gap above) — this
+  phase's live verification proved the fix by hand, once, not as a guard future changes benefit from.
 
 ## 3. The enforcement layer
 

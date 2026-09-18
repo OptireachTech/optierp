@@ -11,6 +11,7 @@ import asyncio
 import json
 import os
 import sys
+import uuid
 from pathlib import Path
 
 from sqlalchemy import select
@@ -31,6 +32,7 @@ from app.models.core import (  # noqa: E402
     UserRole,
 )
 from app.registry import REGISTRY  # noqa: E402 — descriptor-declared default permissions
+from app.services.system_actor import SYSTEM_ACTOR_EMAIL, SYSTEM_ACTOR_FULL_NAME  # noqa: E402
 
 SEED_DIR = Path(__file__).resolve().parent.parent / "data" / "seeds"
 
@@ -457,6 +459,35 @@ async def seed_admin(db: AsyncSession, email: str, password: str) -> None:
         print(f"Admin user {email} already exists — skipped")
 
 
+async def seed_system_actor(db: AsyncSession) -> None:
+    """The one account scheduled jobs (depreciation, subscription billing) act as —
+    Privacy Phase 4 (app/services/system_actor.py's own docstring has the full
+    story). Global "System Manager" grant, same shape as seed_admin's own admin
+    grant — a job scopes each request's *company* itself via the CurrentUser it
+    forges, so this account doesn't need a separate per-company grant.
+
+    An unguessable, never-shared random password: this account is never meant
+    to log in through the normal auth flow, only to be looked up by email and
+    impersonated in-process by trusted job code.
+    """
+    user = await db.scalar(select(User).where(User.email == SYSTEM_ACTOR_EMAIL))
+    if user is None:
+        first_name, _, last_name = SYSTEM_ACTOR_FULL_NAME.partition(" ")
+        user = User(
+            email=SYSTEM_ACTOR_EMAIL,
+            first_name=first_name,
+            last_name=last_name or None,
+            hashed_password=hash_password(uuid.uuid4().hex),
+            is_active=False,
+        )
+        db.add(user)
+        await db.flush()
+        db.add(UserRole(user_id=user.id, role="System Manager", company_id=None))
+        print(f"Created system-actor user {SYSTEM_ACTOR_EMAIL}")
+    else:
+        print(f"System-actor user {SYSTEM_ACTOR_EMAIL} already exists — skipped")
+
+
 async def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--admin-email", default=os.environ.get("ADMIN_EMAIL"))
@@ -466,6 +497,7 @@ async def main() -> None:
     async with async_session_factory() as db:
         await seed_masters(db)
         await seed_permissions(db)
+        await seed_system_actor(db)
         if args.admin_email and args.admin_password:
             await seed_admin(db, args.admin_email, args.admin_password)
         else:
