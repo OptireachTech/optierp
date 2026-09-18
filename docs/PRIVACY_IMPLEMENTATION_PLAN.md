@@ -36,7 +36,7 @@ depends on team capacity, which this plan doesn't guess at.
 | 0 ✅ | Isolation & session integrity | all 22 gap tables carry a policy + `FORCE RLS` (148 tables total now forced); refresh tokens revocable; `/auth/login`+`/auth/refresh` rate-limited | `test_rls_coverage.py` | M |
 | 1 ✅ | Classification & field-level RBAC | every field touching known-sensitive data carries a tier; `can_read_pii`/`can_read_restricted` enforced; audit snapshot redacted | `test_sensitivity_coverage.py`, `test_audit_redaction.py` | M |
 | 2 ✅ | Document storage | `Attachment` model generalized off `SecretarialFile`; bytes in object storage; view/download/export are separate, rate-limited permissions | manual review — no automated guard for storage-migration correctness | L |
-| 3 | OCR/AI pipeline on stored documents | upload → store → extract → review → evidence-linked; Tier-3 document types refuse at the gateway, not a flag | `test_ai_call_sites.py` | M |
+| 3 🟡 | OCR/AI pipeline on stored documents | **Deferred, interface only** — `ai_gateway.py`'s Tier-3 hard-block + vendor gate ship now; the actual `upload → store → extract → review → evidence-linked` flow waits on a separate, externally-owned OCR module | `test_ai_call_sites.py` | M |
 | 4 | Service identity, credentials, AI gateway | background jobs use a scoped system-actor role; vendor keys in a secret manager; `ai_gateway.py` is the only outbound AI call site | `test_ai_call_sites.py` | L |
 | 5 | CA/CS delegation, generalized | `Engagement` (scope: secretarial/accounting/both) replaces the secretarial-only model with no loss of ladder guarantees | reuses existing engagement test suite, extended | M |
 | 6 | Envelope encryption, Tier 2/3 | per-tenant KMS-wrapped keys live; blind-index search works for exact-match fields; crypto-shred verified end-to-end | integration test — key rotation + shred against a real KMS sandbox | L |
@@ -254,6 +254,64 @@ upload stays proxied through the backend, unchanged UX); bulk-migrating existing
 into object storage (a data migration shouldn't need live object storage reachable *during*
 `alembic upgrade head`; `storage_backend` stays a real discriminator the read path branches on, so
 this is a clean follow-up, not a blocker).
+
+### Phase 3 — completion report (2026-09-18) — deferred, interface only
+
+**Why deferred:** the OCR feature this phase gates (`backend/app/services/ocr.py`, invoice
+line-item extraction via a vision API) is owned and actively developed by another engineer, outside
+this privacy work's scope. Reimplementing or refactoring it here would collide with in-flight work
+that isn't this plan's to change. Rather than block on that or silently skip the phase, what ships
+now is the extension point the architecture doc already calls for, so integration later is a
+call-site change in `ocr.py`, not a redesign of either module.
+
+**Changed:**
+
+- `backend/app/services/ai_gateway.py` — new. `gated(complete, *, vendor, sensitivity, ...)` wraps
+  a `ChatComplete`-shaped completer (structurally identical to `ocr.py`'s own protocol of the same
+  shape, duplicated rather than imported — the dependency direction is `ocr.py` → this module, once
+  wired up, not the reverse) with: an approved-vendor gate (`APPROVED_AI_VENDORS`, matching this
+  codebase's existing `ocr_provider` vocabulary), and a hard Tier-3 block — `sensitivity="restricted"`
+  refuses unconditionally regardless of vendor, and the refusal itself is logged via the Phase 1
+  `log_read()` primitive as a Tier-3 access *attempt*, not only a successful read. Tier-1/2 document
+  calls are the architecture's own named-exception carve-out (a scanned page can't be aliased the
+  way a structured field can) and pass through once the vendor check clears. The **structured-call**
+  path (allow-list/alias real fields before they leave — architecture §6) has no consumer yet and
+  isn't built here; a separate extension point for whenever one exists, not implied by this module's
+  current shape.
+- `backend/tests/unit/test_ai_call_sites.py` — new guard. Static scan (introspection only, same
+  idiom as `test_rls_coverage.py`): any module besides `ai_gateway.py` that imports `httpx` and
+  looks AI-shaped (vendor-name/API-shape heuristics) fails the build — with `ocr.py` as one tracked,
+  named, dated exception, not a silent gap. Verified live: a probe file mimicking a new direct AI
+  call was added and confirmed the test fails and correctly names the offending file, then removed.
+- `backend/tests/unit/test_ai_gateway.py` — new. Tier-1/2 pass-through, Tier-3 hard block
+  (regardless of vendor), the refusal's audit-log call, and unapproved-vendor refusal — all against
+  a fake completer and a fake session, no DB or network.
+- `docs/AI_EXCEPTIONS_REGISTER.md` — new. The one new artifact §5 calls for: a short, living log of
+  deliberate deviations from "every AI call goes through the gateway". One row today (`ocr.py`),
+  with why it's excepted, since when, and what removes it.
+
+**Tests run:** `ruff check .` clean. `pytest tests/unit -q` (excluding `test_storage.py`, which
+needs `aioboto3` not installed in this host Python — a pre-existing Phase 2 environment gap,
+unrelated to today's change and already verified passing inside Docker) — **486 passed, 0 failed**,
+including the 8 new tests above. Not run against the full Docker integration suite: this phase adds
+no DB, migration, route, or model — the introspection/unit tier these guards already live in is the
+right one, matching `test_rls_coverage.py`/`test_sensitivity_coverage.py`'s own stated scope.
+
+**Deliberately out of scope, carried forward — the actual Phase 3 work:**
+
+- The `upload → store → extract → review → evidence-linked` flow itself: a real OCR-extraction
+  request against a stored `Attachment`, a human-review step, and evidence-linking the reviewed
+  result back to the attachment record. Needs the external OCR module to land first.
+- Wiring `ocr.py`'s `extract_document()` to actually call through `ai_gateway.gated(...)` instead of
+  `openai_complete` directly — the one-line integration this phase's design is built around, but
+  still a change to a file this work isn't touching today.
+- A real sensitivity source for document calls: today's gateway takes `sensitivity` as a caller-
+  supplied argument: whoever wires the integration decides how a given attachment's tier is derived
+  (its `category`, a future document-type classification, or otherwise) — deliberately left open
+  rather than guessed at here.
+- Vendor-approval paperwork (no-training terms, DPA, retention confirmation) — a legal/procurement
+  sign-off, not an engineering default; tracked as "pending" in the exceptions register, not blocked
+  on by the technical control, which is already live.
 
 ## 3. The enforcement layer
 
