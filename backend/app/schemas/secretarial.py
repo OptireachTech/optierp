@@ -19,8 +19,12 @@ EntityClass = Literal["private", "public", "opc", "section8", "nidhi", "producer
 EntityStatus = Literal["active", "dormant", "struck_off", "amalgamated", "closed"]
 RoleType = Literal["director", "designated_partner", "partner", "kmp", "auditor", "secretary"]
 TenantProfile = Literal["practice", "business"]
-FinancialAccess = Literal["none", "derived_only", "reports_read", "ledger_read"]
+FinancialAccess = Literal["none", "derived_only", "reports_read", "ledger_read", "ledger_write"]
 SecretarialAccess = Literal["read", "write"]
+# Privacy Phase 5: which professional relationship a grant represents. "ledger_write"
+# is only valid on "accounting"/"both" — enforced in the service layer and, as the
+# real guarantee, by migration 0108's ck_engagement_ledger_write_scope constraint.
+EngagementScope = Literal["secretarial", "accounting", "both"]
 EngagementStatus = Literal["pending", "active", "suspended", "ended"]
 Relationship = Literal["own", "managed", "delegated"]
 OnboardingState = Literal["prospect", "onboarding", "active", "dormant", "exited"]
@@ -261,6 +265,7 @@ class EngagementCreate(BaseModel):
 
     entity_id: uuid.UUID
     firm_company_id: uuid.UUID
+    scope: EngagementScope = "secretarial"
     secretarial_access: SecretarialAccess = "write"
     financial_access: FinancialAccess = "ledger_read"
     include_banking: bool = False
@@ -271,6 +276,7 @@ class EngagementCreate(BaseModel):
 
 
 class EngagementUpdate(BaseModel):
+    scope: EngagementScope | None = None
     secretarial_access: SecretarialAccess | None = None
     financial_access: FinancialAccess | None = None
     include_banking: bool | None = None
@@ -287,6 +293,7 @@ class EngagementResponse(DocumentMeta):
     client_company_id: uuid.UUID
     firm_company_id: uuid.UUID
     entity_id: uuid.UUID
+    scope: str
     secretarial_access: str
     financial_access: str
     include_banking: bool

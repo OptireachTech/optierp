@@ -1,4 +1,5 @@
-"""Delegation: granting a CS practice access to one entity, and taking it back.
+"""Delegation: granting a firm — a CS practice, a Chartered Accountant, or both
+(``scope``) — access to one entity, and taking it back.
 
 Read the module docstring of ``services.secretarial.engagement`` before changing
 anything here — the authorization rules are load-bearing.
@@ -27,14 +28,14 @@ from app.services.secretarial import roster as roster_service
 
 router = APIRouter(prefix="/secretarial", tags=["secretarial: delegation"])
 
-DOCTYPE = "Secretarial Engagement"
+DOCTYPE = "Engagement"
 
 
 @router.post(
     "/engagements",
     response_model=EngagementResponse,
     status_code=201,
-    summary="Grant a CS firm access to one of your entities",
+    summary="Grant a firm access to one of your entities",
     description=(
         "Issued by the **client**. Creates the grant in `pending` state — no access is "
         "given until it is activated. Scoped to a single entity; engaging a firm for one "

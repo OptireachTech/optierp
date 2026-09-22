@@ -22,7 +22,7 @@ from app.core.logging import get_logger
 from app.models.secretarial import (
     PracticeClientIndex,
     SecretarialComplianceItem,
-    SecretarialEngagement,
+    Engagement,
     SecretarialEntity,
     SecretarialSettings,
 )
@@ -125,8 +125,8 @@ async def refresh_practice_rosters(*, on_date: date | None = None) -> int:
         engagements = list(
             (
                 await db.execute(
-                    select(SecretarialEngagement).where(
-                        SecretarialEngagement.status == "active"
+                    select(Engagement).where(
+                        Engagement.status == "active"
                     )
                 )
             )

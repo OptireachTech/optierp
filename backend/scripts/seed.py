@@ -113,8 +113,8 @@ _SECRETARIAL_PERMISSIONS: list[tuple[str, str, list[str]]] = [
     ("CS Associate", "Secretarial Compliance Rule", ["read", "report"]),
     ("CS Trainee", "Secretarial Compliance Rule", ["read", "report"]),
     # Delegation is granted and revoked by whoever owns the data, not by the firm.
-    ("Company Secretary", "Secretarial Engagement", ["read", "report"]),
-    ("Accounts Manager", "Secretarial Engagement", _CS_FULL),
+    ("Company Secretary", "Engagement", ["read", "report"]),
+    ("Accounts Manager", "Engagement", _CS_FULL),
     ("Accounts Manager", "Secretarial Entity", ["read", "report"]),
     # --- Engagement projections (read-only, never assigned manually) --------------
     *[("Delegated CS Secretarial", dt, _CS_ASSOCIATE) for dt in _SECRETARIAL_DOCTYPES],
@@ -124,6 +124,15 @@ _SECRETARIAL_PERMISSIONS: list[tuple[str, str, list[str]]] = [
     *[("Delegated CS Reports", dt, ["read", "report"]) for dt in _REPORT_DOCTYPES],
     *[("Delegated CS Ledger", dt, ["read", "report"]) for dt in _LEDGER_DOCTYPES],
     *[("Delegated CS Banking", dt, ["read", "report"]) for dt in _BANKING_DOCTYPES],
+    # Privacy Phase 5: the one write-capable rung in the whole ladder — an
+    # accounting-scoped engagement's "ledger_write" financial_access, gated to
+    # only be reachable that way (migration 0108's ck_engagement_ledger_write_scope).
+    # No cancel/amend: a delegated external party can post and correct going
+    # forward, but reversing an already-posted entry stays with the client's
+    # own team — a deliberately more conservative grant than an in-house
+    # Accounts User gets, consistent with every other rung on this ladder only
+    # ever granting the minimum the relationship actually needs.
+    *[("Delegated CA Bookkeeping", dt, ["read", "write", "create", "submit", "report"]) for dt in _LEDGER_DOCTYPES],
 ]
 
 DEFAULT_PERMISSIONS: list[tuple[str, str, list[str]]] = [

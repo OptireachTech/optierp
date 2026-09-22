@@ -67,9 +67,10 @@ from app.models.secretarial.content import (
     SecretarialContentPack,
 )
 from app.models.secretarial.engagement import (
+    ENGAGEMENT_SCOPES,
     FINANCIAL_ACCESS_LEVELS,
+    Engagement,
     PracticeClientIndex,
-    SecretarialEngagement,
 )
 from app.models.secretarial.entity import (
     ENTITY_CLASSES,
@@ -141,6 +142,7 @@ __all__ = [
     "BO_CLASSIFICATIONS",
     "CLOSED_STATUSES",
     "DEFAULT_REMINDER_OFFSETS",
+    "ENGAGEMENT_SCOPES",
     "ENTITY_CLASSES",
     "ENTITY_KINDS",
     "ENTITY_STATUSES",
@@ -152,6 +154,7 @@ __all__ = [
     "REVIEW_STATUSES",
     "ROLE_TYPES",
     "RULE_BASES",
+    "Engagement",
     "PracticeClientIndex",
     "SecretarialAppointment",
     "SecretarialAuditor",
@@ -164,7 +167,6 @@ __all__ = [
     "SecretarialComplianceRule",
     "SecretarialContentPack",
     "SecretarialDsc",
-    "SecretarialEngagement",
     "SecretarialEntity",
     "SecretarialGroupLink",
     "SecretarialMember",

@@ -43,6 +43,7 @@ from app.core.database import async_session_factory, set_company_context  # noqa
 from app.core.security import CurrentUser  # noqa: E402
 from app.models.core import Company, User  # noqa: E402
 from app.models.secretarial import (  # noqa: E402
+    Engagement,
     SecretarialAppointment,
     SecretarialAuditor,
     SecretarialBeneficialOwner,
@@ -53,7 +54,6 @@ from app.models.secretarial import (  # noqa: E402
     SecretarialContentPack,
     SecretarialDocument,
     SecretarialDsc,
-    SecretarialEngagement,
     SecretarialEntity,
     SecretarialFiling,
     SecretarialGroupLink,
@@ -473,10 +473,10 @@ async def _seed_business(db, mango: Company, admin: User, firm: Company, cs: Use
         print("  filing: DIR-12 filed (SRN F12345678)")
 
     live = await db.scalar(
-        select(SecretarialEngagement.id).where(
-            SecretarialEngagement.entity_id == entity.id,
-            SecretarialEngagement.firm_company_id == firm.id,
-            SecretarialEngagement.status.in_(("pending", "active")),
+        select(Engagement.id).where(
+            Engagement.entity_id == entity.id,
+            Engagement.firm_company_id == firm.id,
+            Engagement.status.in_(("pending", "active")),
         )
     )
     if live is None:
