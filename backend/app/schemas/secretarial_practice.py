@@ -13,6 +13,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from app.core.sensitivity import pii_field, restricted_field
 from app.schemas.common import DocumentMeta
 
 TaskStatus = Literal["open", "in_progress", "blocked", "done", "cancelled"]
@@ -182,7 +183,7 @@ class McaImportIn(BaseModel):
     # Set when the file is about one entity. A Director Data export names many, so
     # it belongs to the tenant rather than to any one of them.
     entity_id: uuid.UUID | None = None
-    din: str | None = Field(default=None, max_length=12)
+    din: str | None = restricted_field(default=None, max_length=12)
     note: str | None = None
 
 
@@ -195,7 +196,7 @@ class McaManualCompanyIn(BaseModel):
     entity_name: str | None = Field(default=None, max_length=200)
     incorporated_on: date | None = None
     registered_office: str | None = None
-    email: str | None = Field(default=None, max_length=140)
+    email: str | None = pii_field(default=None, max_length=140)
     entity_class: str | None = Field(default=None, max_length=60)
     status: str | None = Field(default=None, max_length=60)
     note: str | None = None
@@ -220,7 +221,7 @@ class McaSnapshotOut(DocumentMeta):
     kind: str
     source: str
     cin: str | None
-    din: str | None
+    din: str | None = restricted_field(default=None)
     row_count: int
     file_name: str | None
     note: str | None
@@ -238,7 +239,7 @@ class McaSnapshotOut(DocumentMeta):
 
 class ClientPortalInviteIn(BaseModel):
     entity_id: uuid.UUID
-    email: str = Field(min_length=3, max_length=140)
+    email: str = pii_field(min_length=3, max_length=140)
     full_name: str | None = Field(default=None, max_length=200)
     # Display only. It confers nothing — every portal user sees exactly the same
     # read-only view, and a label that looked like a permission would be a lie.
@@ -248,7 +249,7 @@ class ClientPortalInviteIn(BaseModel):
 
 class ClientPortalUserOut(DocumentMeta):
     entity_id: uuid.UUID
-    email: str
+    email: str = pii_field()
     full_name: str | None
     role_label: str | None
     is_active: bool

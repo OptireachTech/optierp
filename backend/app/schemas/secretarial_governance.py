@@ -507,7 +507,10 @@ class PortalClientFilingOut(BaseModel):
 
 class PortalClientOfficerOut(BaseModel):
     name: str
-    din: str | None
+    # A DIN is Tier 3 like every other one in this module. It is genuinely on the
+    # page here — a client looking at their own board sees their own directors'
+    # numbers — but the tag is what stops it leaking into an audit snapshot.
+    din: str | None = restricted_field(default=None)
     designation: str | None
     appointed_on: date | None
 
