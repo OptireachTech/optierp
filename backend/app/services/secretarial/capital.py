@@ -45,7 +45,7 @@ from app.models.secretarial import (
 )
 from app.services.audit import log_audit
 from app.services.pagination import paginate
-from app.services.secretarial.common import get_entity
+from app.services.secretarial.common import get_entity, scope_entities
 
 TRANSFER_DOCTYPE = "Secretarial Share Transfer"
 CERTIFICATE_DOCTYPE = "Secretarial Share Certificate"
@@ -386,6 +386,8 @@ async def list_certificates(
     )
     if entity_id:
         stmt = stmt.where(SecretarialShareCertificate.entity_id == entity_id)
+    # Plan §8.1: a delegated user sees only the entities their grant named.
+    stmt = await scope_entities(db, stmt, SecretarialShareCertificate.entity_id, company_id)
     if member_id:
         stmt = stmt.where(SecretarialShareCertificate.member_id == member_id)
     if status:
@@ -887,6 +889,8 @@ async def list_transfers(
     )
     if entity_id:
         stmt = stmt.where(SecretarialShareTransferDetail.entity_id == entity_id)
+    # Plan §8.1: a delegated user sees only the entities their grant named.
+    stmt = await scope_entities(db, stmt, SecretarialShareTransferDetail.entity_id, company_id)
     if status:
         stmt = stmt.where(SecretarialShareTransferDetail.status == status)
     stmt = stmt.order_by(SecretarialShareTransferDetail.instrument_no.desc())
@@ -1110,6 +1114,8 @@ async def list_events(
     stmt = select(SecretarialCapitalEvent).where(SecretarialCapitalEvent.company_id == company_id)
     if entity_id:
         stmt = stmt.where(SecretarialCapitalEvent.entity_id == entity_id)
+    # Plan §8.1: a delegated user sees only the entities their grant named.
+    stmt = await scope_entities(db, stmt, SecretarialCapitalEvent.entity_id, company_id)
     if event_type:
         stmt = stmt.where(SecretarialCapitalEvent.event_type == event_type)
     if status:

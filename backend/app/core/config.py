@@ -65,6 +65,17 @@ class Settings(BaseSettings):
     attachment_download_rate_limit_window_seconds: int = 60
     attachment_export_rate_limit_attempts: int = 20
     attachment_export_rate_limit_window_seconds: int = 60
+    # The director portal — the only unauthenticated surface (plan §2.9). Generous
+    # per token, because one director reading a board pack legitimately makes a
+    # handful of requests in a minute; much tighter per IP, because nothing
+    # legitimate drives many different tokens from one address.
+    portal_rate_limit_attempts: int = 30
+    portal_ip_rate_limit_attempts: int = 60
+    portal_rate_limit_window_seconds: int = 60
+    # Invitation codes are short enough to be typed, so the guessing budget is
+    # capped rather than left to entropy alone.
+    invitation_redeem_rate_limit_attempts: int = 10
+    invitation_redeem_rate_limit_window_seconds: int = 300
 
     # --- Object storage (Privacy Phase 2 — attachments) ---
     # S3-compatible; MinIO locally (docker-compose.yml), any S3-compatible endpoint
@@ -109,6 +120,10 @@ class Settings(BaseSettings):
     ocr_model: str = "gpt-4o-mini"
     ocr_timeout_seconds: float = 90
     ocr_max_bytes: int = 10 * 1024 * 1024
+    # Log the model's raw reply before parsing/matching, to tell "the model read it
+    # wrong" apart from "we matched it wrong". Off by default: the reply contains
+    # the document's contents, so keep it to local debugging.
+    ocr_log_raw_response: bool = False
 
     @property
     def cors_origins(self) -> list[str]:

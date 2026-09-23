@@ -67,10 +67,15 @@ from app.models.secretarial.content import (
     SecretarialContentPack,
 )
 from app.models.secretarial.engagement import (
+    ACCESS_SOURCES,
     ENGAGEMENT_SCOPES,
     FINANCIAL_ACCESS_LEVELS,
+    INVITATION_SIDES,
+    INVITATION_STATUSES,
     Engagement,
+    EngagementInvitation,
     PracticeClientIndex,
+    UserEntityAccess,
 )
 from app.models.secretarial.entity import (
     ENTITY_CLASSES,
@@ -101,6 +106,7 @@ from app.models.secretarial.persons import (
 )
 
 __all__ = [
+    "ACCESS_SOURCES",
     "CAPITAL_EVENT_STATUSES",
     "CAPITAL_EVENT_TYPES",
     "CERTIFICATE_ISSUE_TYPES",
@@ -143,6 +149,8 @@ __all__ = [
     "CLOSED_STATUSES",
     "DEFAULT_REMINDER_OFFSETS",
     "ENGAGEMENT_SCOPES",
+    "INVITATION_SIDES",
+    "INVITATION_STATUSES",
     "ENTITY_CLASSES",
     "ENTITY_KINDS",
     "ENTITY_STATUSES",
@@ -155,6 +163,7 @@ __all__ = [
     "ROLE_TYPES",
     "RULE_BASES",
     "Engagement",
+    "EngagementInvitation",
     "PracticeClientIndex",
     "SecretarialAppointment",
     "SecretarialAuditor",
@@ -173,4 +182,5 @@ __all__ = [
     "SecretarialPerson",
     "SecretarialRelatedParty",
     "SecretarialSettings",
+    "UserEntityAccess",
 ]

@@ -32,7 +32,7 @@ from app.models.secretarial import (
 )
 from app.services.audit import log_audit
 from app.services.pagination import paginate
-from app.services.secretarial.common import get_entity
+from app.services.secretarial.common import get_entity, scope_entities
 
 _DOCTYPE = "Secretarial Filing"
 
@@ -221,6 +221,8 @@ async def list_filings(
     stmt = select(SecretarialFiling).where(SecretarialFiling.company_id == company_id)
     if entity_id:
         stmt = stmt.where(SecretarialFiling.entity_id == entity_id)
+    # Plan §8.1: a delegated user sees only the entities their grant named.
+    stmt = await scope_entities(db, stmt, SecretarialFiling.entity_id, company_id)
     if fy:
         stmt = stmt.where(SecretarialFiling.fy == fy)
     if form_code:

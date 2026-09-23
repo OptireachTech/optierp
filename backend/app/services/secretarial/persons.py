@@ -33,7 +33,7 @@ from app.schemas.secretarial import (
 )
 from app.services.audit import log_audit, serialize_document
 from app.services.pagination import paginate
-from app.services.secretarial.common import get_entity
+from app.services.secretarial.common import accessible_entity_ids, get_entity
 
 _PERSON_DOCTYPE = "Secretarial Person"
 _APPOINTMENT_DOCTYPE = "Secretarial Appointment"
@@ -130,6 +130,22 @@ async def list_persons(
     active_only: bool = False,
 ) -> tuple[list[SecretarialPerson], int]:
     stmt = select(SecretarialPerson).where(SecretarialPerson.company_id == company_id)
+
+    # Plan §8.1. A person is tenant-scoped, not entity-scoped (§2.4), so scoping is
+    # indirect: a restricted caller sees only people actually appointed to an entity
+    # their grant named. Without this, a firm engaged for one subsidiary would get
+    # the client's whole DIN graph — which is exactly the cross-entity view §2.4
+    # built the person record to enable, and exactly what a narrow grant withholds.
+    allowed = await accessible_entity_ids(db, company_id)
+    if allowed is not None:
+        stmt = stmt.where(
+            SecretarialPerson.id.in_(
+                select(SecretarialAppointment.person_id).where(
+                    SecretarialAppointment.company_id == company_id,
+                    SecretarialAppointment.entity_id.in_(allowed),
+                )
+            )
+        )
 
     if entity_id or role_type or active_only:
         sub = select(SecretarialAppointment.person_id).where(

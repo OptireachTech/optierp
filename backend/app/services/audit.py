@@ -29,6 +29,20 @@ from app.models.core import AuditLog
 # Set by the request middleware in app.main
 request_ip_var: contextvars.ContextVar[str | None] = contextvars.ContextVar("request_ip", default=None)
 
+# The firm a delegated user is acting *from*, as distinct from the tenant they are
+# acting *in* (``company_id``). Set by ``get_tenant_db`` off the access token's
+# ``acting_company_id`` claim, which ``POST /auth/switch-company`` mints when the
+# target tenant is reached through an engagement rather than owned outright.
+#
+# A contextvar rather than a ``log_audit`` parameter on purpose: plan §2.2 wants
+# *three* facts on every entry — who acted, from which firm, on whose data — and
+# threading a new argument through ~140 existing call sites would mean the one that
+# got missed is silently the one that matters. Null for every ordinary in-house
+# session, which is why an entry with it set reads as "an outside firm did this".
+acting_company_var: contextvars.ContextVar[uuid.UUID | None] = contextvars.ContextVar(
+    "acting_company_id", default=None
+)
+
 # Placeholder written into audit_logs in place of a Tier-2/3 value. Distinct from
 # None/null so "redacted" is never confused with "field was actually empty".
 REDACTED = "[REDACTED]"
@@ -131,6 +145,7 @@ async def log_audit(
             data_before=redact_for_audit(data_before, doctype=doctype) if data_before is not None else None,
             data_after=redact_for_audit(data_after, doctype=doctype) if data_after is not None else None,
             ip_address=request_ip_var.get(),
+            acting_company_id=acting_company_var.get(),
         )
     )
 
@@ -145,7 +160,13 @@ async def log_read(
 ) -> None:
     """Mandatory Tier-3 read audit (architecture §4: "every read audited"). No
     payload: this records *that* restricted data was viewed, not what it was — the
-    value itself lives in the response, not in a second permanent copy."""
+    value itself lives in the response, not in a second permanent copy.
+
+    Also carries the delegated-access obligation of plan §2.2.1: a firm reading a
+    client's reports or ledger is recorded coarsely (report opened, ledger queried)
+    with the firm on the row, which is what lets a client answer "what did they
+    look at" without the log drowning in row-level noise.
+    """
     db.add(
         AuditLog(
             doctype=doctype,
@@ -153,5 +174,7 @@ async def log_read(
             action="READ",
             user_id=user_id,
             company_id=company_id,
+            ip_address=request_ip_var.get(),
+            acting_company_id=acting_company_var.get(),
         )
     )

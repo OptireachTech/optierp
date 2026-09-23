@@ -41,7 +41,7 @@ from app.models.secretarial import (
 from app.services.audit import log_audit
 from app.services.pagination import paginate
 from app.services.secretarial import eligibility
-from app.services.secretarial.common import current_fy, get_entity
+from app.services.secretarial.common import current_fy, get_entity, scope_entities
 
 _DOCTYPE = "Secretarial Circular Resolution"
 
@@ -567,6 +567,8 @@ async def list_circulars(
     stmt = select(SecretarialCircular).where(SecretarialCircular.company_id == company_id)
     if entity_id:
         stmt = stmt.where(SecretarialCircular.entity_id == entity_id)
+    # Plan §8.1: a delegated user sees only the entities their grant named.
+    stmt = await scope_entities(db, stmt, SecretarialCircular.entity_id, company_id)
     if status:
         stmt = stmt.where(SecretarialCircular.status == status)
     if fy:

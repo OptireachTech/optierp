@@ -11,24 +11,39 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.database import get_db
 from app.core.permissions import require_permission
+from app.core.rate_limit import rate_limit_invitation_redeem
 from app.core.security import CurrentUser, get_tenant_db
 from app.schemas.common import ListResponse
 from app.schemas.secretarial import (
     AccessSummary,
     EngagementCreate,
     EngagementEndIn,
+    EngagementInvitationCreate,
+    EngagementInvitationIssued,
+    EngagementInvitationPreview,
+    EngagementInvitationResponse,
+    EngagementRedeemIn,
     EngagementResponse,
+    EngagementSuspendIn,
     EngagementUpdate,
     PracticeClientRow,
     PracticeClientUpdate,
 )
 from app.services.secretarial import engagement as service
+from app.services.secretarial import invitations as invitation_service
 from app.services.secretarial import roster as roster_service
 
 router = APIRouter(prefix="/secretarial", tags=["secretarial: delegation"])
 
 DOCTYPE = "Engagement"
+# A separate doctype on purpose. "Company Secretary" deliberately holds only read on
+# Engagement — delegation is granted and revoked by whoever owns the data, never by
+# the firm — so reusing it here would make the firm side of the handshake
+# unreachable by exactly the role that needs it. Issuing an invitation is not
+# granting access: the client still has to redeem, or to have issued it themselves.
+INVITATION_DOCTYPE = "Engagement Invitation"
 
 
 @router.post(
@@ -152,6 +167,169 @@ async def update_engagement(
 ) -> EngagementResponse:
     return EngagementResponse.model_validate(
         await service.update_engagement(db, engagement_id, payload, current_user)
+    )
+
+
+@router.post(
+    "/engagements/{engagement_id}/suspend",
+    response_model=EngagementResponse,
+    summary="Pause a grant without ending it",
+    description=(
+        "Access is withdrawn exactly as it is on revoke, but the relationship, its "
+        "history and its roster row survive, and resuming is one click. The middle "
+        "state a fee dispute or a change of partner actually calls for."
+    ),
+)
+async def suspend_engagement(
+    engagement_id: uuid.UUID,
+    payload: EngagementSuspendIn,
+    current_user: Annotated[CurrentUser, Depends(require_permission(DOCTYPE, "submit"))],
+    db: Annotated[AsyncSession, Depends(get_tenant_db)],
+) -> EngagementResponse:
+    return EngagementResponse.model_validate(
+        await service.suspend_engagement(db, engagement_id, payload, current_user)
+    )
+
+
+@router.post(
+    "/engagements/{engagement_id}/resume",
+    response_model=EngagementResponse,
+    summary="Restore a suspended grant",
+    description="Re-projects the same roles on the same terms. Client side only, like every "
+    "other change to a grant.",
+)
+async def resume_engagement(
+    engagement_id: uuid.UUID,
+    current_user: Annotated[CurrentUser, Depends(require_permission(DOCTYPE, "submit"))],
+    db: Annotated[AsyncSession, Depends(get_tenant_db)],
+) -> EngagementResponse:
+    return EngagementResponse.model_validate(
+        await service.resume_engagement(db, engagement_id, current_user)
+    )
+
+
+# --- Invitations: the two-sided handshake -----------------------------------------
+
+
+@router.post(
+    "/engagement-invitations",
+    response_model=EngagementInvitationIssued,
+    status_code=201,
+    summary="Issue an invitation code",
+    description=(
+        "`side=client` — you own the records and are inviting a firm in; name the "
+        "entity and the access ladder, and redeeming activates the grant. "
+        "`side=firm` — you are the practice asking a prospective client for access; "
+        "you cannot name their entity, so they choose one when they redeem.\n\n"
+        "**The code is returned once.** Only its SHA-256 is stored, so if it is lost "
+        "the invitation must be reissued."
+    ),
+)
+async def issue_invitation(
+    payload: EngagementInvitationCreate,
+    current_user: Annotated[CurrentUser, Depends(require_permission(INVITATION_DOCTYPE, "create"))],
+    db: Annotated[AsyncSession, Depends(get_tenant_db)],
+) -> EngagementInvitationIssued:
+    invitation, code = await invitation_service.issue(db, payload, current_user)
+    return EngagementInvitationIssued(
+        invitation=EngagementInvitationResponse.model_validate(invitation),
+        code=code,
+        access_summary=service.access_summary(invitation),
+    )
+
+
+@router.get(
+    "/engagement-invitations",
+    response_model=ListResponse[EngagementInvitationResponse],
+    summary="Invitations you issued or redeemed",
+)
+async def list_invitations(
+    current_user: Annotated[CurrentUser, Depends(require_permission(INVITATION_DOCTYPE, "read"))],
+    db: Annotated[AsyncSession, Depends(get_tenant_db)],
+    status: str | None = None,
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=200)] = 50,
+) -> ListResponse[EngagementInvitationResponse]:
+    assert current_user.company_id is not None
+    items, total = await invitation_service.list_invitations(
+        db, current_user.company_id, status=status, page=page, page_size=page_size
+    )
+    return ListResponse(
+        items=[EngagementInvitationResponse.model_validate(i) for i in items],
+        total=total,
+        page=page,
+        page_size=page_size,
+    )
+
+
+@router.post(
+    "/engagement-invitations/preview",
+    response_model=EngagementInvitationPreview,
+    summary="See what a code offers before accepting it",
+    description=(
+        "Deliberately a separate step from redeeming. The plain-language access "
+        "summary — 'read-only access to your books… they can look at anything but "
+        "change nothing' — has to be readable *before* the grant goes live, not "
+        "after."
+    ),
+    dependencies=[Depends(rate_limit_invitation_redeem)],
+)
+async def preview_invitation(
+    payload: EngagementRedeemIn,
+    current_user: Annotated[CurrentUser, Depends(require_permission(INVITATION_DOCTYPE, "read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> EngagementInvitationPreview:
+    invitation = await invitation_service.resolve(db, payload.code)
+    return EngagementInvitationPreview(
+        side=invitation.side,
+        issued_by_name=invitation.issued_by_name,
+        entity_name=invitation.entity_name,
+        scope=invitation.scope,
+        expires_at=invitation.expires_at,
+        message=invitation.message,
+        needs_entity_choice=invitation.side == "firm",
+        access_summary=service.access_summary(invitation),
+    )
+
+
+@router.post(
+    "/engagement-invitations/redeem",
+    response_model=EngagementResponse,
+    summary="Accept an invitation",
+    description=(
+        "Creates the engagement **and activates it** — a pending step would ask the "
+        "client to consent twice for no added protection, since on a client-issued "
+        "invitation they consented by issuing it and on a firm-issued one by "
+        "redeeming it."
+    ),
+    dependencies=[Depends(rate_limit_invitation_redeem)],
+)
+async def redeem_invitation(
+    payload: EngagementRedeemIn,
+    current_user: Annotated[CurrentUser, Depends(require_permission(INVITATION_DOCTYPE, "create"))],
+    # Deliberately the unscoped session: a pending invitation carries neither the
+    # redeemer's company nor, yet, any relationship to it, so an RLS-scoped session
+    # cannot see the row. The service sets tenant context itself once it knows which
+    # side is redeeming. See services.secretarial.invitations' module docstring.
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> EngagementResponse:
+    return EngagementResponse.model_validate(
+        await invitation_service.redeem(db, payload, current_user)
+    )
+
+
+@router.post(
+    "/engagement-invitations/{invitation_id}/withdraw",
+    response_model=EngagementInvitationResponse,
+    summary="Cancel an invitation you issued",
+)
+async def withdraw_invitation(
+    invitation_id: uuid.UUID,
+    current_user: Annotated[CurrentUser, Depends(require_permission(INVITATION_DOCTYPE, "cancel"))],
+    db: Annotated[AsyncSession, Depends(get_tenant_db)],
+) -> EngagementInvitationResponse:
+    return EngagementInvitationResponse.model_validate(
+        await invitation_service.withdraw(db, invitation_id, current_user)
     )
 
 

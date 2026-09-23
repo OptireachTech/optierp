@@ -39,7 +39,7 @@ from app.services.pagination import paginate
 from app.services.secretarial import blocks as block_lib
 from app.services.secretarial import documents as document_service
 from app.services.secretarial import ss_dates
-from app.services.secretarial.common import current_fy, get_entity
+from app.services.secretarial.common import current_fy, get_entity, scope_entities
 
 _DOCTYPE = "Secretarial Meeting"
 
@@ -703,6 +703,8 @@ async def list_meetings(
     stmt = select(SecretarialMeeting).where(SecretarialMeeting.company_id == company_id)
     if entity_id:
         stmt = stmt.where(SecretarialMeeting.entity_id == entity_id)
+    # Plan §8.1: a delegated user sees only the entities their grant named.
+    stmt = await scope_entities(db, stmt, SecretarialMeeting.entity_id, company_id)
     if fy:
         stmt = stmt.where(SecretarialMeeting.fy == fy)
     if meeting_type:

@@ -115,12 +115,39 @@ _SECRETARIAL_PERMISSIONS: list[tuple[str, str, list[str]]] = [
     # Delegation is granted and revoked by whoever owns the data, not by the firm.
     ("Company Secretary", "Engagement", ["read", "report"]),
     ("Accounts Manager", "Engagement", _CS_FULL),
+    # A practice has to be able to *ask* a prospective client for access — issuing and
+    # withdrawing an invitation is the firm side of the handshake, and without create
+    # and cancel here the CS role can see engagements but never start one.
+    ("Company Secretary", "Engagement Invitation", _CS_FULL),
+    ("Accounts Manager", "Engagement Invitation", _CS_FULL),
+    ("CS Associate", "Engagement Invitation", ["read", "report"]),
     ("Accounts Manager", "Secretarial Entity", ["read", "report"]),
     # --- Engagement projections (read-only, never assigned manually) --------------
     *[("Delegated CS Secretarial", dt, _CS_ASSOCIATE) for dt in _SECRETARIAL_DOCTYPES],
     *[("Delegated CS Observer", dt, _CS_TRAINEE) for dt in _SECRETARIAL_DOCTYPES],
     ("Delegated CS Secretarial", "Secretarial Compliance Rule", ["read", "report"]),
     ("Delegated CS Observer", "Secretarial Compliance Rule", ["read", "report"]),
+    # --- Financial facts: turnover, net profit, net worth, paid-up capital --------
+    #
+    # Deliberately NOT in _SECRETARIAL_DOCTYPES, and that is the whole point of the
+    # ladder's bottom rung. Until migration 0109 the figures were gated on
+    # Secretarial Compliance Item, so every secretarial grant read them by accident
+    # while "Delegated CS Facts" — the rung whose entire job is "summary figures and
+    # nothing else" — held no RolePermission row at all and granted less than
+    # nothing. Giving the figures their own doctype makes `derived_only` mean
+    # something and stops `scope='secretarial'` from quietly implying it.
+    #
+    # A client's own people get them as part of ordinary secretarial work; an
+    # outside firm gets them only when the grant says so.
+    ("Company Secretary", "Secretarial Financial Facts", _CS_FULL),
+    ("CS Associate", "Secretarial Financial Facts", _CS_ASSOCIATE),
+    ("CS Trainee", "Secretarial Financial Facts", _CS_TRAINEE),
+    ("Compliance Reviewer", "Secretarial Financial Facts", ["read", "report"]),
+    ("Accounts Manager", "Secretarial Financial Facts", _CS_FULL),
+    # Every rung from derived_only upward, cumulative like the rest of the ladder.
+    ("Delegated CS Facts", "Secretarial Financial Facts", ["read", "report"]),
+    ("Delegated CS Reports", "Secretarial Financial Facts", ["read", "report"]),
+    ("Delegated CS Ledger", "Secretarial Financial Facts", ["read", "report"]),
     *[("Delegated CS Reports", dt, ["read", "report"]) for dt in _REPORT_DOCTYPES],
     *[("Delegated CS Ledger", dt, ["read", "report"]) for dt in _LEDGER_DOCTYPES],
     *[("Delegated CS Banking", dt, ["read", "report"]) for dt in _BANKING_DOCTYPES],

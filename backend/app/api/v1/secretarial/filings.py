@@ -28,6 +28,12 @@ router = APIRouter(prefix="/secretarial", tags=["secretarial: filings"])
 
 FILING_DOCTYPE = "Secretarial Filing"
 ITEM_DOCTYPE = "Secretarial Compliance Item"
+# Its own doctype since migration 0109. Gating the figures on the compliance-item
+# permission made the delegation ladder's "derived_only" rung meaningless: that rung
+# exists to say "summary figures, nothing more", but the role it projects held no
+# grant at all while every *secretarial* grant already carried the item permission —
+# so the narrow rung gave nothing and the broad one gave the figures by accident.
+FACTS_DOCTYPE = "Secretarial Financial Facts"
 
 
 @router.get(
@@ -43,7 +49,7 @@ ITEM_DOCTYPE = "Secretarial Compliance Item"
 async def get_facts(
     entity_id: uuid.UUID,
     fy: Annotated[str, Query(pattern=r"^\d{4}-\d{2}$")],
-    current_user: Annotated[CurrentUser, Depends(require_permission(ITEM_DOCTYPE, "read"))],
+    current_user: Annotated[CurrentUser, Depends(require_permission(FACTS_DOCTYPE, "read"))],
     db: Annotated[AsyncSession, Depends(get_tenant_db)],
     refresh: bool = False,
 ) -> FinancialFactsOut:
@@ -64,7 +70,7 @@ async def get_facts(
 async def set_facts(
     entity_id: uuid.UUID,
     payload: FinancialFactsIn,
-    current_user: Annotated[CurrentUser, Depends(require_permission(ITEM_DOCTYPE, "write"))],
+    current_user: Annotated[CurrentUser, Depends(require_permission(FACTS_DOCTYPE, "write"))],
     db: Annotated[AsyncSession, Depends(get_tenant_db)],
 ) -> FinancialFactsOut:
     assert current_user.company_id is not None
@@ -91,7 +97,7 @@ async def set_facts(
 async def applicability(
     entity_id: uuid.UUID,
     fy: Annotated[str, Query(pattern=r"^\d{4}-\d{2}$")],
-    current_user: Annotated[CurrentUser, Depends(require_permission(ITEM_DOCTYPE, "read"))],
+    current_user: Annotated[CurrentUser, Depends(require_permission(FACTS_DOCTYPE, "read"))],
     db: Annotated[AsyncSession, Depends(get_tenant_db)],
 ) -> list[ApplicabilityCheckOut]:
     assert current_user.company_id is not None

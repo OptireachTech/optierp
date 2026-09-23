@@ -33,6 +33,17 @@ _DELEGATED_ROLES = (
 )
 
 
+# Doctypes the secretarial rung needs a real grant on, for the tests that drive the
+# delegated session through actual endpoints rather than only inspecting
+# projected_roles. Kept small on purpose — these mirror scripts/seed.py's own
+# _SECRETARIAL_DOCTYPES entries, not the whole catalogue.
+_SECRETARIAL_GRANTS = (
+    "Secretarial Entity",
+    "Secretarial Compliance Item",
+    "Engagement Invitation",
+)
+
+
 @pytest_asyncio.fixture(autouse=True)
 async def _delegated_roles_seeded(ctx):  # noqa: ARG001 — depended on only for ordering: it builds the schema
     from sqlalchemy import select
@@ -59,6 +70,29 @@ async def _delegated_roles_seeded(ctx):  # noqa: ARG001 — depended on only for
                 can_write=True,
                 can_create=True,
                 can_submit=True,
+                can_report=True,
+            )
+        )
+        for doctype in _SECRETARIAL_GRANTS:
+            db.add(
+                RolePermission(
+                    role="Delegated CS Secretarial",
+                    doctype=doctype,
+                    company_id=None,
+                    can_read=True,
+                    can_write=True,
+                    can_create=True,
+                    can_report=True,
+                )
+            )
+        # The bottom rung of the ladder: summary figures and nothing else. Its own
+        # doctype since migration 0109 — before that this role held no grant at all.
+        db.add(
+            RolePermission(
+                role="Delegated CS Facts",
+                doctype="Secretarial Financial Facts",
+                company_id=None,
+                can_read=True,
                 can_report=True,
             )
         )
@@ -115,6 +149,43 @@ async def _client_entity_id(client, headers) -> str:
     items = resp.json()["items"]
     assert items, "bootstrap should have created a self-entity"
     return items[0]["id"]
+
+
+async def _extra_entity(client, headers, name: str, cin: str) -> str:
+    """A second entity in the client's tenant — the sibling a narrow grant must not reach."""
+    resp = await client.post(
+        f"{API}/secretarial/entities",
+        json={"entity_name": name, "kind": "company", "entity_class": "private", "cin": cin},
+        headers=headers,
+    )
+    assert resp.status_code == 201, resp.text
+    return resp.json()["id"]
+
+
+async def _grant(client, admin_headers, *, entity_id, firm_id, user_ids, **terms) -> dict:
+    """Create and activate one engagement. Returns the activated engagement."""
+    body = {
+        "entity_id": entity_id,
+        "firm_company_id": firm_id,
+        "grant_to_user_ids": user_ids,
+        **terms,
+    }
+    resp = await client.post(f"{API}/secretarial/engagements", json=body, headers=admin_headers)
+    assert resp.status_code == 201, resp.text
+    engagement_id = resp.json()["id"]
+    resp = await client.post(
+        f"{API}/secretarial/engagements/{engagement_id}/activate", headers=admin_headers
+    )
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+async def _switch(client, firm_headers, company_id) -> dict:
+    resp = await client.post(
+        f"{API}/auth/switch-company", json={"company_id": company_id}, headers=firm_headers
+    )
+    assert resp.status_code == 200, resp.text
+    return {"Authorization": f"Bearer {resp.json()['access_token']}"}
 
 
 async def test_accounting_scope_grants_bookkeeping_and_nothing_secretarial(ctx):
@@ -265,3 +336,483 @@ async def test_both_scope_grants_secretarial_and_financial_roles(ctx):
     assert activate.status_code == 200, activate.text
     projected = set(activate.json()["projected_roles"])
     assert projected == {"Delegated CS Observer", "Delegated CS Facts", "Delegated CS Reports"}
+
+
+# --- Entity scoping: the grant is over ONE entity ----------------------------------
+
+
+async def test_a_grant_over_one_entity_does_not_expose_the_others(ctx):
+    """The headline claim of plan §2.2 — "scoped to a single entity, never to a whole
+    tenant" — which was true of the design and not of the code until migration 0109.
+
+    Roles are company-scoped, so activating a grant used to hand the firm every
+    entity in the client's group. Here the client owns two and delegates one.
+    """
+    client, client_company, admin_headers = ctx
+    firm = await _second_company(client, admin_headers, "Scoped CS", "SCCS")
+    granted_entity = await _client_entity_id(client, admin_headers)
+    other_entity = await _extra_entity(
+        client, admin_headers, "Sibling Holdings", "U11111MH2020PTC000001"
+    )
+    firm_user, firm_headers = await _new_login(client, admin_headers, "scoped@example.com", firm["id"])
+
+    await _grant(
+        client,
+        admin_headers,
+        entity_id=granted_entity,
+        firm_id=firm["id"],
+        user_ids=[firm_user["id"]],
+        secretarial_access="write",
+        financial_access="none",
+    )
+    delegate = await _switch(client, firm_headers, client_company["id"])
+
+    # The list is narrowed, not merely the detail route: an entity switcher that
+    # offered the sibling and only failed on opening it would still have disclosed
+    # that the sibling exists.
+    resp = await client.get(f"{API}/secretarial/entities", headers=delegate)
+    assert resp.status_code == 200, resp.text
+    visible = {e["id"] for e in resp.json()["items"]}
+    assert visible == {granted_entity}, visible
+
+    # And the sibling reads as absent rather than forbidden — a 403 would confirm
+    # that something is there to be forbidden.
+    resp = await client.get(f"{API}/secretarial/entities/{other_entity}", headers=delegate)
+    assert resp.status_code == 404, resp.text
+
+    resp = await client.get(f"{API}/secretarial/entities/{granted_entity}", headers=delegate)
+    assert resp.status_code == 200, resp.text
+
+    # The client's own people are unrestricted — they hold no access rows at all,
+    # which is the asymmetry that makes this safe to switch on for a live database.
+    resp = await client.get(f"{API}/secretarial/entities", headers=admin_headers)
+    assert resp.status_code == 200, resp.text
+    assert {e["id"] for e in resp.json()["items"]} == {granted_entity, other_entity}
+
+
+async def test_compliance_list_is_scoped_too_not_just_the_entity_route(ctx):
+    """A list endpoint with no entity filter names no entity, so get_entity cannot
+    defend it. This is the case that needed scope_entities()."""
+    client, client_company, admin_headers = ctx
+    firm = await _second_company(client, admin_headers, "List Scope CS", "LSCS")
+    granted_entity = await _client_entity_id(client, admin_headers)
+    await _extra_entity(client, admin_headers, "Unseen Sibling", "U11111MH2020PTC000002")
+    firm_user, firm_headers = await _new_login(
+        client, admin_headers, "listscope@example.com", firm["id"]
+    )
+
+    await _grant(
+        client,
+        admin_headers,
+        entity_id=granted_entity,
+        firm_id=firm["id"],
+        user_ids=[firm_user["id"]],
+        financial_access="none",
+    )
+    delegate = await _switch(client, firm_headers, client_company["id"])
+
+    resp = await client.get(f"{API}/secretarial/compliance/items", headers=delegate)
+    assert resp.status_code == 200, resp.text
+    for item in resp.json()["items"]:
+        assert item["entity_id"] == granted_entity, item
+
+
+# --- Revocation must not take a sibling grant down with it -------------------------
+
+
+async def test_ending_one_engagement_leaves_a_sibling_grant_working(ctx):
+    """Two entities of one client, both delegated to the same firm and the same user.
+
+    Roles are company-scoped, so both grants project into the same ``user_roles``
+    rows, and revoking by (user, company, role) used to delete the survivor's access
+    while its own record still read ``active`` — access and the record disagreeing is
+    the worst of the available failures.
+    """
+    client, client_company, admin_headers = ctx
+    firm = await _second_company(client, admin_headers, "Two Client CS", "TCCS")
+    first_entity = await _client_entity_id(client, admin_headers)
+    second_entity = await _extra_entity(
+        client, admin_headers, "Second Sub", "U11111MH2020PTC000003"
+    )
+    firm_user, firm_headers = await _new_login(client, admin_headers, "sibling@example.com", firm["id"])
+
+    first = await _grant(
+        client, admin_headers, entity_id=first_entity, firm_id=firm["id"],
+        user_ids=[firm_user["id"]], financial_access="none",
+    )
+    await _grant(
+        client, admin_headers, entity_id=second_entity, firm_id=firm["id"],
+        user_ids=[firm_user["id"]], financial_access="none",
+    )
+
+    delegate = await _switch(client, firm_headers, client_company["id"])
+    listed = await client.get(f"{API}/secretarial/entities", headers=delegate)
+    assert {e["id"] for e in listed.json()["items"]} == {first_entity, second_entity}
+
+    resp = await client.post(
+        f"{API}/secretarial/engagements/{first['id']}/end",
+        json={"ended_reason": "first engagement complete"},
+        headers=admin_headers,
+    )
+    assert resp.status_code == 200, resp.text
+
+    # Still has access — through the surviving grant, and to its entity only.
+    delegate = await _switch(client, firm_headers, client_company["id"])
+    listed = await client.get(f"{API}/secretarial/entities", headers=delegate)
+    assert {e["id"] for e in listed.json()["items"]} == {second_entity}
+
+
+# --- Suspend and resume ------------------------------------------------------------
+
+
+async def test_suspend_withdraws_access_and_resume_restores_it(ctx):
+    """``suspended`` was in the status CHECK constraint from migration 0094 with
+    nothing able to reach it. A client pausing a firm should not have to choose
+    between leaving access live and tearing the relationship down."""
+    client, client_company, admin_headers = ctx
+    firm = await _second_company(client, admin_headers, "Pausable CS", "PSCS")
+    entity_id = await _client_entity_id(client, admin_headers)
+    firm_user, firm_headers = await _new_login(client, admin_headers, "pause@example.com", firm["id"])
+
+    engagement = await _grant(
+        client, admin_headers, entity_id=entity_id, firm_id=firm["id"],
+        user_ids=[firm_user["id"]], financial_access="none",
+    )
+    await _switch(client, firm_headers, client_company["id"])  # works while active
+
+    resp = await client.post(
+        f"{API}/secretarial/engagements/{engagement['id']}/suspend",
+        json={"reason": "fee dispute"},
+        headers=admin_headers,
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["status"] == "suspended"
+    assert resp.json()["projected_roles"] == []
+
+    # Access is gone as completely as on a revoke.
+    resp = await client.post(
+        f"{API}/auth/switch-company", json={"company_id": client_company["id"]}, headers=firm_headers
+    )
+    assert resp.status_code == 403, resp.text
+
+    resp = await client.post(
+        f"{API}/secretarial/engagements/{engagement['id']}/resume", headers=admin_headers
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["status"] == "active"
+    assert resp.json()["suspended_at"] is None
+
+    delegate = await _switch(client, firm_headers, client_company["id"])
+    resp = await client.get(f"{API}/secretarial/entities", headers=delegate)
+    assert resp.status_code == 200, resp.text
+
+
+async def test_a_firm_cannot_suspend_or_resume_its_own_engagement(ctx):
+    """Invariant 1: every change to a grant belongs to the side that owns the data."""
+    client, client_company, admin_headers = ctx
+    firm = await _second_company(client, admin_headers, "Cannot Pause Self", "CPSF")
+    entity_id = await _client_entity_id(client, admin_headers)
+    firm_user, firm_headers = await _new_login(client, admin_headers, "nopause@example.com", firm["id"])
+    engagement = await _grant(
+        client, admin_headers, entity_id=entity_id, firm_id=firm["id"],
+        user_ids=[firm_user["id"]], financial_access="none",
+    )
+    delegate = await _switch(client, firm_headers, client_company["id"])
+    resp = await client.post(
+        f"{API}/secretarial/engagements/{engagement['id']}/suspend", json={}, headers=delegate
+    )
+    # Refused for want of the permission atom, or refused as not-theirs. Never 200.
+    assert resp.status_code in (403, 404), resp.text
+
+
+# --- Invitations: either side may start the relationship ---------------------------
+
+
+async def test_client_issues_an_invitation_and_the_firm_redeems_it(ctx):
+    """The client already had a way to grant access. This is the same outcome reached
+    by handing over a code instead of knowing the firm's company id."""
+    client, client_company, admin_headers = ctx
+    firm = await _second_company(client, admin_headers, "Redeeming CS", "RDCS")
+    entity_id = await _client_entity_id(client, admin_headers)
+    firm_user, firm_headers = await _new_login(client, admin_headers, "redeem@example.com", firm["id"])
+
+    issued = await client.post(
+        f"{API}/secretarial/engagement-invitations",
+        json={
+            "side": "client",
+            "entity_id": entity_id,
+            "secretarial_access": "write",
+            "financial_access": "none",
+        },
+        headers=admin_headers,
+    )
+    assert issued.status_code == 201, issued.text
+    code = issued.json()["code"]
+    assert len(code.split("-")) == 3, code
+    # The plain-language summary travels with the code, not after the fact.
+    assert "statutory records" in issued.json()["access_summary"]["secretarial"]
+
+    preview = await client.post(
+        f"{API}/secretarial/engagement-invitations/preview",
+        json={"code": code},
+        headers=firm_headers,
+    )
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["side"] == "client"
+    assert preview.json()["needs_entity_choice"] is False
+    assert preview.json()["entity_name"]
+
+    redeemed = await client.post(
+        f"{API}/secretarial/engagement-invitations/redeem",
+        json={"code": code, "grant_to_user_ids": [firm_user["id"]]},
+        headers=firm_headers,
+    )
+    assert redeemed.status_code == 200, redeemed.text
+    engagement = redeemed.json()
+    assert engagement["status"] == "active", engagement
+    assert engagement["initiated_by"] == "client"
+
+    # The firm can now actually get in, and only to the named entity.
+    delegate = await _switch(client, firm_headers, client_company["id"])
+    listed = await client.get(f"{API}/secretarial/entities", headers=delegate)
+    assert listed.status_code == 200, listed.text
+    assert {e["id"] for e in listed.json()["items"]} == {entity_id}
+
+    # Single use.
+    again = await client.post(
+        f"{API}/secretarial/engagement-invitations/redeem",
+        json={"code": code, "grant_to_user_ids": [firm_user["id"]]},
+        headers=firm_headers,
+    )
+    assert again.status_code == 404, again.text
+
+
+async def test_a_firm_can_request_access_and_the_client_chooses_the_entity(ctx):
+    """The direction that did not exist before. A practice cannot see a prospective
+    client's entities at all — RLS hides the tenant — so it proposes terms and the
+    client picks which entity they apply to when they accept."""
+    client, client_company, admin_headers = ctx
+    firm = await _second_company(client, admin_headers, "Asking CS", "ASCS")
+    entity_id = await _client_entity_id(client, admin_headers)
+    firm_user, firm_headers = await _new_login(client, admin_headers, "asking@example.com", firm["id"])
+
+    # Issued from inside the firm's own tenant, naming no entity.
+    firm_ctx = await _switch(client, firm_headers, firm["id"])
+    issued = await client.post(
+        f"{API}/secretarial/engagement-invitations",
+        json={"side": "firm", "financial_access": "none", "message": "Please appoint us as your CS"},
+        headers=firm_ctx,
+    )
+    assert issued.status_code == 201, issued.text
+    code = issued.json()["code"]
+
+    # Naming an entity from the firm side is refused — it could only ever be a guess.
+    bad = await client.post(
+        f"{API}/secretarial/engagement-invitations",
+        json={"side": "firm", "entity_id": entity_id},
+        headers=firm_ctx,
+    )
+    assert bad.status_code == 422, bad.text
+
+    preview = await client.post(
+        f"{API}/secretarial/engagement-invitations/preview",
+        json={"code": code},
+        headers=admin_headers,
+    )
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["needs_entity_choice"] is True
+    assert preview.json()["message"] == "Please appoint us as your CS"
+
+    # Redeeming without choosing an entity cannot succeed.
+    nochoice = await client.post(
+        f"{API}/secretarial/engagement-invitations/redeem",
+        json={"code": code, "grant_to_user_ids": [firm_user["id"]]},
+        headers=admin_headers,
+    )
+    assert nochoice.status_code == 422, nochoice.text
+
+    redeemed = await client.post(
+        f"{API}/secretarial/engagement-invitations/redeem",
+        json={"code": code, "entity_id": entity_id, "grant_to_user_ids": [firm_user["id"]]},
+        headers=admin_headers,
+    )
+    assert redeemed.status_code == 200, redeemed.text
+    assert redeemed.json()["status"] == "active"
+    # Recorded as the firm's approach, not the client's — two situations that read
+    # very differently in an audit and used to be indistinguishable.
+    assert redeemed.json()["initiated_by"] == "firm"
+    assert redeemed.json()["client_company_id"] == client_company["id"]
+    assert redeemed.json()["firm_company_id"] == firm["id"]
+
+
+async def test_an_issuer_cannot_redeem_its_own_invitation(ctx):
+    """Otherwise a firm could issue a request and accept it itself, which would make
+    the whole handshake decorative."""
+    client, _client_company, admin_headers = ctx
+    firm = await _second_company(client, admin_headers, "Self Redeem", "SLRD")
+    entity_id = await _client_entity_id(client, admin_headers)
+    issued = await client.post(
+        f"{API}/secretarial/engagement-invitations",
+        json={"side": "client", "entity_id": entity_id, "financial_access": "none"},
+        headers=admin_headers,
+    )
+    assert issued.status_code == 201, issued.text
+    resp = await client.post(
+        f"{API}/secretarial/engagement-invitations/redeem",
+        json={"code": issued.json()["code"]},
+        headers=admin_headers,
+    )
+    assert resp.status_code == 422, resp.text
+    assert firm  # the firm plays no part here; kept so the fixture reads the same
+
+
+async def test_a_withdrawn_invitation_cannot_be_redeemed(ctx):
+    client, _client_company, admin_headers = ctx
+    firm = await _second_company(client, admin_headers, "Withdrawn CS", "WDCS")
+    entity_id = await _client_entity_id(client, admin_headers)
+    _firm_user, firm_headers = await _new_login(
+        client, admin_headers, "withdrawn@example.com", firm["id"]
+    )
+    issued = await client.post(
+        f"{API}/secretarial/engagement-invitations",
+        json={"side": "client", "entity_id": entity_id, "financial_access": "none"},
+        headers=admin_headers,
+    )
+    assert issued.status_code == 201, issued.text
+    code = issued.json()["code"]
+
+    resp = await client.post(
+        f"{API}/secretarial/engagement-invitations/{issued.json()['invitation']['id']}/withdraw",
+        headers=admin_headers,
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["status"] == "withdrawn"
+
+    resp = await client.post(
+        f"{API}/secretarial/engagement-invitations/preview",
+        json={"code": code},
+        headers=firm_headers,
+    )
+    assert resp.status_code == 404, resp.text
+
+
+# --- The audit trail names the firm, not just the user -----------------------------
+
+
+async def test_a_delegated_action_is_logged_against_the_firm(ctx):
+    """Plan §2.2 wants three facts on every entry: who acted, from which firm, on
+    whose data. ``audit_logs.acting_company_id`` existed from migration 0094 and was
+    never written, so the UI's "everything you do here is logged against your firm"
+    was, until now, not true.
+    """
+    from sqlalchemy import select
+
+    from app.core.database import async_session_factory, set_company_context
+    from app.models.core import AuditLog
+
+    client, client_company, admin_headers = ctx
+    firm = await _second_company(client, admin_headers, "Audited CS", "AUCS")
+    entity_id = await _client_entity_id(client, admin_headers)
+    firm_user, firm_headers = await _new_login(client, admin_headers, "audited@example.com", firm["id"])
+
+    await _grant(
+        client, admin_headers, entity_id=entity_id, firm_id=firm["id"],
+        user_ids=[firm_user["id"]], financial_access="none",
+    )
+    delegate = await _switch(client, firm_headers, client_company["id"])
+
+    resp = await client.patch(
+        f"{API}/secretarial/entities/{entity_id}",
+        json={"notes": "Reviewed by the delegated firm"},
+        headers=delegate,
+    )
+    assert resp.status_code == 200, resp.text
+
+    async with async_session_factory() as db:
+        await set_company_context(db, client_company["id"])
+        rows = (
+            await db.execute(
+                select(AuditLog).where(
+                    AuditLog.doctype == "Secretarial Entity",
+                    AuditLog.action == "UPDATE",
+                    AuditLog.user_id == firm_user["id"],
+                )
+            )
+        ).scalars().all()
+    assert rows, "the delegated update should have been audited at all"
+    entry = rows[-1]
+    # On whose data...
+    assert str(entry.company_id) == client_company["id"]
+    # ...and from which firm. This is the assertion that was impossible before.
+    assert str(entry.acting_company_id) == firm["id"]
+
+
+async def test_an_in_house_action_records_no_acting_firm(ctx):
+    """The corollary, and the reason the column is nullable: a row with
+    acting_company_id set means an outside firm did this. It has to stay null for
+    everyone else or it says nothing."""
+    from sqlalchemy import select
+
+    from app.core.database import async_session_factory, set_company_context
+    from app.models.core import AuditLog
+
+    client, client_company, admin_headers = ctx
+    entity_id = await _client_entity_id(client, admin_headers)
+
+    resp = await client.patch(
+        f"{API}/secretarial/entities/{entity_id}",
+        json={"notes": "Updated by the company's own staff"},
+        headers=admin_headers,
+    )
+    assert resp.status_code == 200, resp.text
+
+    async with async_session_factory() as db:
+        await set_company_context(db, client_company["id"])
+        rows = (
+            await db.execute(
+                select(AuditLog).where(
+                    AuditLog.doctype == "Secretarial Entity", AuditLog.action == "UPDATE"
+                )
+            )
+        ).scalars().all()
+    assert rows
+    assert all(r.acting_company_id is None for r in rows), [r.acting_company_id for r in rows]
+
+
+# --- The bottom rung of the ladder now grants something ----------------------------
+
+
+async def test_derived_only_grants_the_figures_and_nothing_else(ctx):
+    """``derived_only`` projected "Delegated CS Facts", a role with no permission rows
+    at all, while the figures themselves were gated on the compliance-item
+    permission that every secretarial grant already carried. The rung gave nothing
+    and a neighbouring one gave the figures by accident; migration 0109 gives them
+    their own doctype."""
+    client, client_company, admin_headers = ctx
+    firm = await _second_company(client, admin_headers, "Facts Only CA", "FOCA")
+    entity_id = await _client_entity_id(client, admin_headers)
+    firm_user, firm_headers = await _new_login(client, admin_headers, "facts@example.com", firm["id"])
+
+    activated = await _grant(
+        client, admin_headers, entity_id=entity_id, firm_id=firm["id"],
+        user_ids=[firm_user["id"]], scope="accounting", financial_access="derived_only",
+    )
+    assert activated["projected_roles"] == ["Delegated CS Facts"]
+
+    delegate = await _switch(client, firm_headers, client_company["id"])
+
+    resp = await client.get(
+        f"{API}/secretarial/entities/{entity_id}/facts?fy=2025-26", headers=delegate
+    )
+    assert resp.status_code == 200, resp.text
+
+    # The rung is read-only, and it is *only* the figures — no secretarial records.
+    resp = await client.put(
+        f"{API}/secretarial/entities/{entity_id}/facts",
+        json={"fy": "2025-26", "turnover": "1000000"},
+        headers=delegate,
+    )
+    assert resp.status_code == 403, resp.text
+
+    resp = await client.get(f"{API}/secretarial/entities", headers=delegate)
+    assert resp.status_code == 403, resp.text

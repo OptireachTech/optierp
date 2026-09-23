@@ -33,6 +33,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db, set_company_context
 from app.core.exceptions import AppError
+from app.core.rate_limit import rate_limit_portal
 from app.models.secretarial import SecretarialPortalEvent, SecretarialPortalToken
 
 # Long enough that guessing is hopeless, short enough to survive an email client's
@@ -146,6 +147,11 @@ def portal_session(purpose: str | None = None):
         request: Request,
         db: Annotated[AsyncSession, Depends(get_db)],
     ) -> PortalSession:
+        # Step 0: throttle, before the database is touched at all. Plan §2.9 lists
+        # rate limiting among the portal's non-negotiables and it was the one that
+        # had never been wired up. Doing it here rather than per-endpoint means the
+        # next portal route added inherits it instead of having to remember it.
+        await rate_limit_portal(request, token)
         # Step 1: unscoped lookup. portal_tokens carries an RLS policy for authenticated
         # use, but this session has no tenant yet — the query runs as the app role with
         # no app.company_id set, which the policy treats as matching nothing. So the

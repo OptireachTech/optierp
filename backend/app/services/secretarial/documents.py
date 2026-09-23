@@ -35,7 +35,7 @@ from app.services.pagination import paginate
 from app.services.secretarial import blocks as block_lib
 from app.services.secretarial import content as content_service
 from app.services.secretarial import render_html
-from app.services.secretarial.common import get_entity
+from app.services.secretarial.common import get_entity, scope_entities
 
 _DOCTYPE = "Secretarial Document"
 
@@ -431,6 +431,8 @@ async def list_documents(
     stmt = select(SecretarialDocument).where(SecretarialDocument.company_id == company_id)
     if entity_id:
         stmt = stmt.where(SecretarialDocument.entity_id == entity_id)
+    # Plan §8.1: a delegated user sees only the entities their grant named.
+    stmt = await scope_entities(db, stmt, SecretarialDocument.entity_id, company_id)
     if document_type:
         stmt = stmt.where(SecretarialDocument.document_type == document_type)
     if status:

@@ -35,7 +35,7 @@ from app.models.secretarial import (
 from app.services.audit import log_audit
 from app.services.pagination import paginate
 from app.services.secretarial import financial_facts as facts_service
-from app.services.secretarial.common import current_fy, get_entity
+from app.services.secretarial.common import current_fy, get_entity, scope_entities
 
 ENTRY_DOCTYPE = "Secretarial s.186 Entry"
 LIMIT_DOCTYPE = "Secretarial s.186 Entry"
@@ -422,6 +422,8 @@ async def list_entries(
     stmt = select(SecretarialS186Entry).where(SecretarialS186Entry.company_id == company_id)
     if entity_id:
         stmt = stmt.where(SecretarialS186Entry.entity_id == entity_id)
+    # Plan §8.1: a delegated user sees only the entities their grant named.
+    stmt = await scope_entities(db, stmt, SecretarialS186Entry.entity_id, company_id)
     if entry_type:
         stmt = stmt.where(SecretarialS186Entry.entry_type == entry_type)
     if status:

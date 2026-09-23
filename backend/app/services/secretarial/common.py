@@ -11,20 +11,82 @@ from __future__ import annotations
 import calendar
 import uuid
 from datetime import date, timedelta
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import NotFoundError, ValidationError
-from app.models.secretarial import SecretarialEntity
+from app.core.security import current_user_var
+from app.models.secretarial import SecretarialEntity, UserEntityAccess
+
+
+# --- Entity-level access (plan §8.1) --------------------------------------------
+#
+# Roles are company-scoped, so an engagement over one subsidiary would otherwise
+# expose the client's whole group. `user_entity_access` narrows that, and these two
+# helpers are the only places the narrowing is applied:
+#
+#   get_entity()     — the single-record path. 37 call sites across the module all
+#                      funnel through it, so enforcement here cannot be forgotten by
+#                      a new caller.
+#   scope_entities() — the list path, which get_entity cannot cover because a list
+#                      with no entity filter never names one. One line per list
+#                      query, deliberately explicit so it is greppable in review.
+#
+# Both read the acting user from a contextvar set by `get_tenant_db`, rather than
+# taking it as an argument, because a signature change across 37 call sites is a
+# change where the one that gets missed is silently the one that matters.
+
+
+async def accessible_entity_ids(
+    db: AsyncSession, company_id: uuid.UUID
+) -> frozenset[uuid.UUID] | None:
+    """The entities the current user may see in this tenant, or ``None`` for "all".
+
+    ``None`` rather than "every id" on purpose: the common case is an unrestricted
+    in-house user, and returning a set there would mean materialising every entity
+    id on every request to express "no restriction at all".
+    """
+    user = current_user_var.get()
+    if user is None:
+        # No request context: a background job, a seed script, or a service called
+        # directly from a test. Those run as the system and are not narrowed.
+        return None
+    rows = (
+        await db.execute(
+            select(UserEntityAccess.entity_id).where(
+                UserEntityAccess.user_id == user.id,
+                UserEntityAccess.company_id == company_id,
+            )
+        )
+    ).scalars().all()
+    return frozenset(rows) if rows else None
+
+
+async def scope_entities(db: AsyncSession, stmt: Any, column: Any, company_id: uuid.UUID) -> Any:
+    """Narrow a list query to the caller's permitted entities. No-op when unrestricted."""
+    allowed = await accessible_entity_ids(db, company_id)
+    if allowed is None:
+        return stmt
+    return stmt.where(column.in_(allowed))
 
 
 async def get_entity(
     db: AsyncSession, entity_id: uuid.UUID, company_id: uuid.UUID
 ) -> SecretarialEntity:
-    """Fetch an entity, enforcing tenant ownership explicitly as well as via RLS."""
+    """Fetch an entity, enforcing tenant ownership explicitly as well as via RLS,
+    and then entity-level access on top (plan §8.1).
+
+    An entity the caller is not granted reads as **not found** rather than
+    forbidden: to a delegated firm engaged for one subsidiary, the existence of the
+    others is itself information the client did not share.
+    """
     entity = await db.get(SecretarialEntity, entity_id)
     if entity is None or entity.company_id != company_id:
+        raise NotFoundError("Secretarial entity not found")
+    allowed = await accessible_entity_ids(db, company_id)
+    if allowed is not None and entity_id not in allowed:
         raise NotFoundError("Secretarial entity not found")
     return entity
 
@@ -34,6 +96,7 @@ async def list_entity_ids(db: AsyncSession, company_id: uuid.UUID) -> list[uuid.
         SecretarialEntity.company_id == company_id,
         SecretarialEntity.status == "active",
     )
+    stmt = await scope_entities(db, stmt, SecretarialEntity.id, company_id)
     return list((await db.execute(stmt)).scalars().all())
 
 

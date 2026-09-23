@@ -39,6 +39,7 @@ from app.services.secretarial.common import (
     fy_period,
     get_entity,
     parse_fy,
+    scope_entities,
 )
 
 logger = get_logger(__name__)
@@ -250,6 +251,8 @@ async def list_items(
     )
     if entity_id:
         stmt = stmt.where(SecretarialComplianceItem.entity_id == entity_id)
+    # Plan §8.1: a delegated user sees only the entities their grant named.
+    stmt = await scope_entities(db, stmt, SecretarialComplianceItem.entity_id, company_id)
     if fy:
         stmt = stmt.where(SecretarialComplianceItem.fy == fy)
     if status:
@@ -339,6 +342,8 @@ async def summary(
     )
     if entity_id:
         stmt = stmt.where(SecretarialComplianceItem.entity_id == entity_id)
+    # Plan §8.1: the dashboard counts must not total entities the caller cannot open.
+    stmt = await scope_entities(db, stmt, SecretarialComplianceItem.entity_id, company_id)
     rows = (await db.execute(stmt.group_by(SecretarialComplianceItem.status))).all()
     return {status: int(count) for status, count in rows}
 

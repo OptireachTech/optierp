@@ -130,6 +130,18 @@ class Engagement(Base, DocumentMixin):
     accepted_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
     ended_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
     ended_reason: Mapped[str | None] = mapped_column(Text)
+    # Suspension is the middle state the status enum always named but nothing could
+    # reach until migration 0109. Cleared on resume, so a row carrying these has
+    # either been suspended or is suspended now — never both readings at once.
+    suspended_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
+    suspended_reason: Mapped[str | None] = mapped_column(Text)
+    # Which side proposed the relationship. Access still only ever goes live through
+    # a client action (see the service's invariant 1) — this records who asked, which
+    # is the difference between a practice onboarding a client and a client hiring a
+    # practice, and the two read very differently in an audit.
+    initiated_by: Mapped[str] = mapped_column(
+        String(10), nullable=False, server_default=text("'client'")
+    )
 
     # Users in the firm this grant was projected onto, so revoke removes exactly
     # what activation added — no guessing, no orphaned role rows.
@@ -138,6 +150,126 @@ class Engagement(Base, DocumentMixin):
     projected_roles: Mapped[list[str] | None] = mapped_column(JSONB)
 
     notes: Mapped[str | None] = mapped_column(Text)
+
+
+INVITATION_SIDES = ("client", "firm")
+INVITATION_STATUSES = ("pending", "redeemed", "withdrawn", "expired")
+
+
+class EngagementInvitation(Base, DocumentMixin):
+    """A proposal for an engagement, redeemable once by the other side.
+
+    This is what makes delegation two-sided. A firm genuinely cannot see a
+    prospective client's ``entity_id`` — RLS hides the whole tenant until a grant
+    exists — so "the CS firm sets up the client" had no way to be expressed. A code
+    passed out of band (email, a phone call) is the only thing that can cross that
+    boundary, and it is the same shape the rest of this module already uses for
+    directors (``SecretarialPortalToken``).
+
+    Either side may issue:
+
+    * **client-issued** — the client names the entity and the terms up front, so
+      redeeming activates immediately. Issuing *is* the consent.
+    * **firm-issued** — the firm proposes terms but cannot name an entity; the
+      client picks one when redeeming, and redeeming is the consent.
+
+    Both paths therefore keep the service's invariant 1 intact: access only ever
+    goes live through an act of the client. What changes is who does the paperwork.
+
+    Like a portal token, only the SHA-256 of the code is stored. Being able to read
+    the row confers nothing; finding it requires already holding the secret.
+    """
+
+    __tablename__ = "engagement_invitations"
+    __table_args__ = (
+        Index("uq_engagement_invitation_code", "code_hash", unique=True),
+        Index("ix_engagement_invitations_issuer", "issued_by_company_id", "status"),
+    )
+
+    issued_by_company_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("companies.id", ondelete="CASCADE"), nullable=False
+    )
+    # Which side issued it, and therefore which side redeems.
+    side: Mapped[str] = mapped_column(String(10), nullable=False)
+    # Set only on a client-issued invitation; null on a firm's request, because the
+    # firm cannot see the client's entities before a grant exists.
+    entity_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("secretarial_entities.id", ondelete="CASCADE")
+    )
+    entity_name: Mapped[str | None] = mapped_column(String(200))
+    issued_by_name: Mapped[str | None] = mapped_column(String(200))
+
+    # Proposed terms — copied onto the Engagement on redemption, never re-derived,
+    # so what the other side accepted is what they were shown.
+    scope: Mapped[str] = mapped_column(String(20), nullable=False, server_default=text("'secretarial'"))
+    secretarial_access: Mapped[str] = mapped_column(
+        String(10), nullable=False, server_default=text("'write'")
+    )
+    financial_access: Mapped[str] = mapped_column(
+        String(20), nullable=False, server_default=text("'ledger_read'")
+    )
+    include_banking: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
+
+    code_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, server_default=text("'pending'"))
+    redeemed_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
+    redeemed_by_company_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("companies.id", ondelete="SET NULL")
+    )
+    engagement_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("engagements.id", ondelete="SET NULL")
+    )
+    message: Mapped[str | None] = mapped_column(Text)
+
+
+class UserEntityAccess(Base, DocumentMixin, CompanyScopedMixin):
+    """Which entities a user may touch *inside one tenant* (plan §8.1).
+
+    Roles are company-scoped, so without this table a grant over one subsidiary
+    hands the firm every entity in the client's group — the opposite of what
+    ``Engagement`` says it does ("scoped to a single entity, never to a whole
+    tenant"). This is the row that makes the scope real.
+
+    The enforcement rule lives in ``services.secretarial.common``: **a user with no
+    rows here is unrestricted; a user with any row is confined to those entities.**
+    That asymmetry is deliberate — it means every in-house user and every firm
+    working its own book behaves exactly as before, and the restriction only exists
+    where someone actually created it. An empty allow-list can therefore never
+    accidentally lock a tenant out of its own records.
+
+    ``source`` separates the two ways a row appears: ``engagement`` rows are a
+    projection of a grant and share its lifecycle exactly (written by
+    ``_project_roles``, deleted by ``_clear_roles``); ``manual`` rows are a practice
+    assigning its own associates to particular clients, which nothing else
+    manages.
+    """
+
+    __tablename__ = "user_entity_access"
+    __table_args__ = (
+        # One row per (user, entity). Re-granting updates rather than duplicating,
+        # which is what keeps revocation's DELETE exact.
+        Index("uq_user_entity_access", "user_id", "entity_id", unique=True),
+        Index("ix_user_entity_access_lookup", "user_id", "company_id"),
+    )
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    entity_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("secretarial_entities.id", ondelete="CASCADE"), nullable=False
+    )
+    engagement_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("engagements.id", ondelete="CASCADE")
+    )
+    source: Mapped[str] = mapped_column(
+        String(20), nullable=False, server_default=text("'engagement'")
+    )
+
+
+ACCESS_SOURCES = ("engagement", "manual")
 
 
 class PracticeClientIndex(Base, DocumentMixin, CompanyScopedMixin):

@@ -26,6 +26,8 @@ SecretarialAccess = Literal["read", "write"]
 # real guarantee, by migration 0108's ck_engagement_ledger_write_scope constraint.
 EngagementScope = Literal["secretarial", "accounting", "both"]
 EngagementStatus = Literal["pending", "active", "suspended", "ended"]
+InvitationSide = Literal["client", "firm"]
+InvitationStatus = Literal["pending", "redeemed", "withdrawn", "expired"]
 Relationship = Literal["own", "managed", "delegated"]
 OnboardingState = Literal["prospect", "onboarding", "active", "dormant", "exited"]
 ItemStatus = Literal[
@@ -289,6 +291,80 @@ class EngagementEndIn(BaseModel):
     ended_reason: str = Field(min_length=1)
 
 
+class EngagementSuspendIn(BaseModel):
+    """Pausing is not ending, so the reason is optional here where it is mandatory on
+    ``EngagementEndIn``: a client stopping access for a fortnight owes nobody an
+    explanation, whereas a terminated relationship is a record someone will read
+    back later."""
+
+    reason: str | None = None
+
+
+class EngagementInvitationCreate(BaseModel):
+    """``side`` says who is issuing, and decides what else is required:
+    a client must name the entity; a firm must not, because it cannot see one."""
+
+    side: InvitationSide
+    entity_id: uuid.UUID | None = None
+    scope: EngagementScope = "secretarial"
+    secretarial_access: SecretarialAccess = "write"
+    financial_access: FinancialAccess = "ledger_read"
+    include_banking: bool = False
+    expires_in_days: int | None = Field(default=None, ge=1, le=90)
+    message: str | None = None
+
+
+class EngagementInvitationResponse(DocumentMeta):
+    issued_by_company_id: uuid.UUID
+    issued_by_name: str | None
+    side: str
+    entity_id: uuid.UUID | None
+    entity_name: str | None
+    scope: str
+    secretarial_access: str
+    financial_access: str
+    include_banking: bool
+    status: str
+    expires_at: datetime
+    redeemed_at: datetime | None
+    redeemed_by_company_id: uuid.UUID | None
+    engagement_id: uuid.UUID | None
+    message: str | None
+
+
+class EngagementInvitationIssued(BaseModel):
+    """The only response that ever carries the code. Stored hashed, so this is the
+    one and only chance to copy it."""
+
+    invitation: EngagementInvitationResponse
+    code: str
+    access_summary: "AccessSummary"
+
+
+class EngagementInvitationPreview(BaseModel):
+    """What a redeemer sees before committing — deliberately the same plain-language
+    summary the client gets on the engagement screen, because 'read-only access to
+    your books' is the sentence that matters and it should not first appear after
+    the grant is live."""
+
+    side: str
+    issued_by_name: str | None
+    entity_name: str | None
+    scope: str
+    expires_at: datetime
+    message: str | None
+    needs_entity_choice: bool
+    access_summary: "AccessSummary"
+
+
+class EngagementRedeemIn(BaseModel):
+    code: str = Field(min_length=1, max_length=64)
+    # Required only when redeeming a firm's request: the client chooses which of
+    # their entities the firm gets.
+    entity_id: uuid.UUID | None = None
+    grant_to_user_ids: list[uuid.UUID] = Field(default_factory=list)
+
+
 class EngagementResponse(DocumentMeta):
     client_company_id: uuid.UUID
     firm_company_id: uuid.UUID
@@ -303,6 +379,9 @@ class EngagementResponse(DocumentMeta):
     accepted_at: datetime | None
     ended_at: datetime | None
     ended_reason: str | None
+    suspended_at: datetime | None = None
+    suspended_reason: str | None = None
+    initiated_by: str = "client"
     granted_user_ids: list[str] | None
     projected_roles: list[str] | None
     notes: str | None
