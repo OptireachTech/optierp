@@ -44,7 +44,7 @@ from app.models.secretarial.practice import TASK_CLOSED_STATUSES
 from app.schemas.secretarial_practice import TaskCreate, TaskUpdate
 from app.services.audit import log_audit, serialize_document
 from app.services.pagination import paginate
-from app.services.secretarial.common import accessible_entity_ids, get_entity, scope_entities
+from app.services.secretarial.common import accessible_entity_ids, enforce_entity_access, get_entity, scope_entities
 
 _DOCTYPE = "Secretarial Task"
 
@@ -108,6 +108,7 @@ async def get_task(db: AsyncSession, task_id: uuid.UUID, company_id: uuid.UUID) 
     task = await db.get(SecretarialTask, task_id)
     if task is None or task.company_id != company_id:
         raise NotFoundError("Task not found")
+    await enforce_entity_access(db, task.entity_id, company_id, "Task")
     return task
 
 

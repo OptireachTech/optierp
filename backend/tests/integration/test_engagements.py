@@ -43,6 +43,12 @@ _SECRETARIAL_GRANTS = (
     "Secretarial Entity",
     "Secretarial Compliance Item",
     "Engagement Invitation",
+    # The record-level tests fetch individual rows by id, which needs the read grant
+    # on each doctype. The point they make is about entity scoping, not permissions.
+    "Secretarial Meeting",
+    "Secretarial Document",
+    "Secretarial Task",
+    "Secretarial Person",
 )
 
 
@@ -1014,3 +1020,173 @@ async def test_the_clients_own_staff_reading_their_books_is_not_recorded(ctx):
             await db.execute(select(AuditLog).where(AuditLog.action == "READ"))
         ).scalars().all()
     assert rows == [], [(r.doctype, r.acting_company_id) for r in rows]
+
+
+# --- Record-level scoping: a row fetched by its OWN id ------------------------------
+#
+# get_entity covers a request that names an entity, and scope_entities covers a list.
+# Neither covers `GET /meetings/{id}`, which fetches the row directly and used to check
+# only the tenant, so a delegate confined to one subsidiary could read a sibling's
+# minutes if they had the id. UUIDs are hard to guess, but that is not an access
+# control, and ids leak through logs, emails and shared links.
+
+
+async def _confined_delegate(ctx, name: str, abbr: str, email: str):
+    """A firm user confined to ONE of the client's two entities.
+
+    Returns (client, client_company, admin_headers, delegate_headers, granted, sibling).
+    """
+    client, client_company, admin_headers = ctx
+    firm = await _second_company(client, admin_headers, name, abbr)
+    granted = await _client_entity_id(client, admin_headers)
+    sibling = await _extra_entity(client, admin_headers, f"{name} Sibling", "U11111MH2020PTC000099")
+    firm_user, firm_headers = await _new_login(client, admin_headers, email, firm["id"])
+    await _grant(
+        client, admin_headers, entity_id=granted, firm_id=firm["id"],
+        user_ids=[firm_user["id"]], financial_access="none",
+    )
+    delegate = await _switch(client, firm_headers, client_company["id"])
+    return client, client_company, admin_headers, delegate, granted, sibling
+
+
+async def test_a_meeting_of_another_entity_is_not_found_by_its_id(ctx):
+    from datetime import date
+
+    from app.core.database import async_session_factory, set_company_context
+    from app.models.secretarial import SecretarialMeeting
+
+    client, company, admin, delegate, granted, sibling = await _confined_delegate(
+        ctx, "Meeting Scope CS", "MSCS", "meetingscope@example.com"
+    )
+
+    async def meeting(entity_id: str, title: str) -> str:
+        async with async_session_factory() as db:
+            await set_company_context(db, company["id"])
+            row = SecretarialMeeting(
+                company_id=uuid.UUID(company["id"]),
+                entity_id=uuid.UUID(entity_id),
+                meeting_type="board",
+                title=title,
+                fy="2025-26",
+                scheduled_at=date(2026, 6, 1),
+                status="draft",
+            )
+            db.add(row)
+            await db.commit()
+            return str(row.id)
+
+    mine = await meeting(granted, "Granted entity board meeting")
+    theirs = await meeting(sibling, "Sibling board meeting")
+
+    assert (await client.get(f"{API}/secretarial/meetings/{mine}", headers=delegate)).status_code == 200
+    resp = await client.get(f"{API}/secretarial/meetings/{theirs}", headers=delegate)
+    # Not found rather than forbidden: that the sibling has a board at all is not this
+    # firm's business either.
+    assert resp.status_code == 404, resp.text
+
+    # The client's own people see both, the asymmetry that makes this safe to switch on.
+    assert (await client.get(f"{API}/secretarial/meetings/{theirs}", headers=admin)).status_code == 200
+
+
+async def test_a_document_of_another_entity_is_not_found_by_its_id(ctx):
+    from app.core.database import async_session_factory, set_company_context
+    from app.models.secretarial import SecretarialDocument
+
+    client, company, admin, delegate, granted, sibling = await _confined_delegate(
+        ctx, "Doc Scope CS", "DSCS", "docscope@example.com"
+    )
+
+    async def document(entity_id: str, title: str) -> str:
+        async with async_session_factory() as db:
+            await set_company_context(db, company["id"])
+            row = SecretarialDocument(
+                company_id=uuid.UUID(company["id"]),
+                entity_id=uuid.UUID(entity_id),
+                title=title,
+                document_type="minutes",
+                fragment="minutes_narration",
+                status="issued",
+                version=1,
+                is_current=True,
+                resolved_blocks=[{"type": "paragraph", "text": "Body."}],
+            )
+            db.add(row)
+            await db.commit()
+            return str(row.id)
+
+    mine = await document(granted, "Granted minutes")
+    theirs = await document(sibling, "Sibling minutes")
+
+    assert (await client.get(f"{API}/secretarial/documents/{mine}", headers=delegate)).status_code == 200
+    assert (await client.get(f"{API}/secretarial/documents/{theirs}", headers=delegate)).status_code == 404
+    assert (await client.get(f"{API}/secretarial/documents/{theirs}", headers=admin)).status_code == 200
+
+
+async def test_a_task_of_another_entity_is_hidden_but_practice_level_work_is_not(ctx):
+    """A task with no entity names no client's records, so there is nothing for a
+    grant to withhold. Hiding it would just make the board useless to a delegate."""
+    client, _company, admin, delegate, granted, sibling = await _confined_delegate(
+        ctx, "Task Scope CS", "TSCS", "taskscope@example.com"
+    )
+
+    async def task(title: str, entity_id: str | None) -> str:
+        resp = await client.post(
+            f"{API}/secretarial/tasks",
+            json={"title": title, "entity_id": entity_id},
+            headers=admin,
+        )
+        assert resp.status_code == 201, resp.text
+        return resp.json()["id"]
+
+    mine = await task("Granted entity task", granted)
+    theirs = await task("Sibling task", sibling)
+    general = await task("Collect all DSCs", None)
+
+    assert (await client.get(f"{API}/secretarial/tasks/{mine}", headers=delegate)).status_code == 200
+    assert (await client.get(f"{API}/secretarial/tasks/{theirs}", headers=delegate)).status_code == 404
+    assert (await client.get(f"{API}/secretarial/tasks/{general}", headers=delegate)).status_code == 200
+
+    listed = await client.get(f"{API}/secretarial/tasks", headers=delegate)
+    assert listed.status_code == 200, listed.text
+    titles = {t["title"] for t in listed.json()["items"]}
+    assert titles == {"Granted entity task", "Collect all DSCs"}, titles
+
+
+async def test_a_person_only_appointed_elsewhere_is_hidden_but_a_new_one_is_reachable(ctx):
+    """Persons are tenant-scoped, so scoping is indirect. The subtle half is the last
+    assertion: a brand-new person with no appointments must stay reachable, or a
+    delegated CS could create a director and then never be able to appoint them."""
+    from datetime import date
+
+    from app.core.database import async_session_factory, set_company_context
+    from app.models.secretarial import SecretarialAppointment, SecretarialPerson
+
+    client, company, _admin, delegate, granted, sibling = await _confined_delegate(
+        ctx, "Person Scope CS", "PSCS", "personscope@example.com"
+    )
+
+    async with async_session_factory() as db:
+        await set_company_context(db, company["id"])
+        cid = uuid.UUID(company["id"])
+        elsewhere = SecretarialPerson(company_id=cid, full_name="Only At The Sibling", din="11111111")
+        shared = SecretarialPerson(company_id=cid, full_name="At Both", din="22222222")
+        fresh = SecretarialPerson(company_id=cid, full_name="Brand New", din="33333333")
+        db.add_all([elsewhere, shared, fresh])
+        await db.flush()
+        for person, entity in ((elsewhere, sibling), (shared, sibling), (shared, granted)):
+            db.add(
+                SecretarialAppointment(
+                    company_id=cid,
+                    entity_id=uuid.UUID(entity),
+                    person_id=person.id,
+                    role_type="director",
+                    appointed_on=date(2020, 1, 1),
+                )
+            )
+        await db.commit()
+        ids = {"elsewhere": str(elsewhere.id), "shared": str(shared.id), "fresh": str(fresh.id)}
+
+    hidden = await client.get(f"{API}/secretarial/persons/{ids['elsewhere']}", headers=delegate)
+    assert hidden.status_code == 404, hidden.text
+    assert (await client.get(f"{API}/secretarial/persons/{ids['shared']}", headers=delegate)).status_code == 200
+    assert (await client.get(f"{API}/secretarial/persons/{ids['fresh']}", headers=delegate)).status_code == 200

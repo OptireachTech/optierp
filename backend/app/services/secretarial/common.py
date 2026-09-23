@@ -72,6 +72,31 @@ async def scope_entities(db: AsyncSession, stmt: Any, column: Any, company_id: u
     return stmt.where(column.in_(allowed))
 
 
+async def enforce_entity_access(
+    db: AsyncSession, entity_id: uuid.UUID | None, company_id: uuid.UUID, what: str = "Record"
+) -> None:
+    """The record-level half of plan §8.1: refuse a row that belongs to an entity the
+    caller was not granted.
+
+    ``get_entity`` covers a request that names an *entity*, and ``scope_entities``
+    covers a *list*. Neither covers a request that names a **row by its own id** —
+    ``GET /meetings/{id}``, ``/documents/{id}``, ``/filings/{id}`` — which fetches the
+    row directly and would otherwise check only the tenant. A delegated user confined
+    to one subsidiary could then read a sibling's minutes by id. UUIDs are hard to
+    guess, but "hard to guess" is not an access control, and ids leak through logs,
+    emails and shared links.
+
+    Reads as *not found*, matching ``get_entity``: to a firm engaged for one
+    subsidiary, the existence of the others is itself undisclosed. A row with no
+    entity (practice-level work) names no client's records and is always visible.
+    """
+    if entity_id is None:
+        return
+    allowed = await accessible_entity_ids(db, company_id)
+    if allowed is not None and entity_id not in allowed:
+        raise NotFoundError(f"{what} not found")
+
+
 async def get_entity(
     db: AsyncSession, entity_id: uuid.UUID, company_id: uuid.UUID
 ) -> SecretarialEntity:

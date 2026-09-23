@@ -50,6 +50,7 @@ from app.models.secretarial import (
     SecretarialEntity,
 )
 from app.services.audit import log_audit, serialize_document
+from app.services.secretarial import approvals
 from app.services.secretarial import engagement as engagement_service
 
 _DOCTYPE = "Secretarial Entity"
@@ -145,6 +146,20 @@ async def transfer_entity_ownership(
             "End the existing engagement on this entity before transferring it — "
             "otherwise the new owner inherits a grant they never made"
         )
+
+    # The one action in the module with no undo, so the one most worth a second
+    # signature. After every validation and before the first row moves.
+    await approvals.guard(
+        db,
+        action="entity.transfer_ownership",
+        doctype=_DOCTYPE,
+        # Bound to the destination as well as the entity: an approval to hand this
+        # client to *their* new account must not be spendable on any other account.
+        document_id=approvals.target_for(entity_id, to_company_id=str(to_company_id)),
+        entity_id=entity_id,
+        user=user,
+        summary=f"Hand {entity.entity_name} to {destination.company_name}",
+    )
 
     before = serialize_document(entity)
     moved: dict[str, int] = {}

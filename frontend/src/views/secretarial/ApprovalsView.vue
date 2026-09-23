@@ -16,6 +16,7 @@ import type { SecretarialApproval } from "@/types/secretarial";
 
 const auth = useAuthStore();
 const pending = ref<SecretarialApproval[]>([]);
+const granted = ref<SecretarialApproval[]>([]);
 const history = ref<SecretarialApproval[]>([]);
 const gated = ref<string[]>([]);
 const loading = ref(false);
@@ -73,10 +74,18 @@ async function load(): Promise<void> {
         params: { status: "pending", page_size: 100 },
       })
     ).data.items;
+    // Approved but not yet relied on: the maker has been told yes and now has to go
+    // and repeat the action. Approving does not replay it for them — see
+    // services/secretarial/approvals.py for why.
+    granted.value = (
+      await api.get<ListResponse<SecretarialApproval>>("/secretarial/approvals", {
+        params: { status: "approved", page_size: 100 },
+      })
+    ).data.items;
     history.value = [
       ...(
         await api.get<ListResponse<SecretarialApproval>>("/secretarial/approvals", {
-          params: { status: "approved", page_size: 25 },
+          params: { status: "used", page_size: 25 },
         })
       ).data.items,
       ...(
@@ -215,6 +224,29 @@ async function toggleGate(action: string): Promise<void> {
       </div>
     </div>
 
+    <template v-if="granted.length">
+      <h2 class="mb-2 text-sm font-semibold text-gray-900">Approved — ready to go ahead</h2>
+      <div class="mb-6 space-y-2">
+        <div
+          v-for="a in granted"
+          :key="a.id"
+          class="rounded-lg border border-green-200 bg-white p-3 shadow-sm"
+        >
+          <p class="text-sm font-medium text-gray-900">{{ ACTION_LABEL[a.action] ?? a.action }}</p>
+          <p v-if="a.summary" class="text-sm text-gray-600">{{ a.summary }}</p>
+          <p v-if="a.decision_note" class="mt-1 text-xs italic text-gray-500">
+            “{{ a.decision_note }}”
+          </p>
+          <p class="mt-2 text-sm text-green-800">
+            <template v-if="isMine(a)">
+              You have the go-ahead. Repeat the action and it will go through — once.
+            </template>
+            <template v-else>Approved. The person who asked for it can now repeat the action.</template>
+          </p>
+        </div>
+      </div>
+    </template>
+
     <h2 class="mb-2 text-sm font-semibold text-gray-900">Which actions need approval</h2>
     <div class="mb-6 overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm">
       <label
@@ -251,12 +283,12 @@ async function toggleGate(action: string): Promise<void> {
                 <span
                   class="rounded px-1.5 py-0.5 text-xs"
                   :class="
-                    a.status === 'approved'
+                    a.status === 'used' || a.status === 'approved'
                       ? 'bg-green-100 text-green-800'
                       : 'bg-red-100 text-red-800'
                   "
                 >
-                  {{ a.status }}
+                  {{ a.status === "used" ? "approved · done" : a.status }}
                 </span>
               </td>
               <td class="px-3 py-2 text-xs text-gray-500">{{ a.decision_note }}</td>

@@ -233,7 +233,8 @@ export interface SecretarialApproval {
   doctype: string;
   document_id: string;
   entity_id: string | null;
-  status: "pending" | "approved" | "rejected" | "withdrawn";
+  // `approved` = granted and not yet relied on; `used` = granted, then relied on.
+  status: "pending" | "approved" | "used" | "rejected" | "withdrawn";
   requested_by: string | null;
   requested_reason: string | null;
   decided_by: string | null;

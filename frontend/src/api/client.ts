@@ -38,7 +38,27 @@ async function refreshAccessToken(): Promise<string> {
 }
 
 api.interceptors.response.use(
-  (resp) => resp,
+  (resp) => {
+    // A guarded action that needs a second signature comes back as 202, not an error:
+    // it was *filed*, not refused (see app/main.py's ApprovalRequired handler). Left as
+    // a plain success, every caller would carry on as though the action had happened —
+    // the calendar row would still read "upcoming" with no explanation. So it is
+    // surfaced through the one channel every view already renders (the error
+    // envelope's `detail`), which reads correctly here because the server wrote it as
+    // "Submitted for approval…", and broadcast so a shell-level toast can say it too.
+    if (resp.status === 202 && (resp.data as { code?: string } | undefined)?.code === "ERR_APPROVAL_REQUIRED") {
+      const data = resp.data as { detail: string; code: string; approval_id?: string; action?: string };
+      window.dispatchEvent(new CustomEvent("secretarial:approval-required", { detail: data }));
+      return Promise.reject({
+        detail: data.detail,
+        code: data.code,
+        field: null,
+        approval_id: data.approval_id,
+        action: data.action,
+      } as ErrorEnvelope);
+    }
+    return resp;
+  },
   async (error: AxiosError<ErrorEnvelope>) => {
     const original = error.config as (InternalAxiosRequestConfig & { _retried?: boolean }) | undefined;
     const isAuthCall = original?.url?.includes("/auth/");

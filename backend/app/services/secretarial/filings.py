@@ -32,7 +32,8 @@ from app.models.secretarial import (
 )
 from app.services.audit import log_audit
 from app.services.pagination import paginate
-from app.services.secretarial.common import get_entity, scope_entities
+from app.services.secretarial import approvals
+from app.services.secretarial.common import enforce_entity_access, get_entity, scope_entities
 
 _DOCTYPE = "Secretarial Filing"
 
@@ -45,6 +46,7 @@ async def get_filing(
     row = await db.get(SecretarialFiling, filing_id)
     if row is None or row.company_id != company_id:
         raise NotFoundError("Filing not found")
+    await enforce_entity_access(db, row.entity_id, company_id, "Filing")
     return row
 
 
@@ -89,6 +91,24 @@ async def record(
 
     # Cross-references must belong to the same entity, or the chain is a fiction.
     await _assert_same_entity(db, entity_id, meeting_id, circular_id, document_id)
+
+    # Recording a *submitted* filing is what closes a statutory obligation on the
+    # record, so it is gated where a firm has asked for a second signature. A
+    # `prepared` row is only a reminder and stays free — which is also what lets the
+    # capital path raise PAS-3 drafts without every allotment needing an approval.
+    # Bound to the SRN and date, so an approval cannot be spent on a different filing.
+    if status != "prepared":
+        await approvals.guard(
+            db,
+            action="filing.record",
+            doctype=_DOCTYPE,
+            document_id=approvals.target_for(
+                entity_id, form_code=form_code, fy=fy, srn=srn, filed_on=filed_on
+            ),
+            entity_id=entity_id,
+            user=user,
+            summary=f"Record {form_code} {fy or ''} as filed, SRN {srn}".replace("  ", " "),
+        )
 
     filing = SecretarialFiling(
         company_id=user.company_id,

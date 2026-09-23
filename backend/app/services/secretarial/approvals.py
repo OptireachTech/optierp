@@ -15,9 +15,15 @@ Three rules, and the middle one is the whole feature:
 2. **The checker is never the maker.** Enforced here regardless of permissions,
    because a partner who holds every atom in the system would otherwise satisfy
    the control by approving their own request, which is not a control.
-3. The request carries the **payload**, so approving replays the action rather than
-   telling the maker to come back and press the button again. A gate people have
-   to remember to re-cross is one they stop crossing.
+3. **An approval is bound to what was asked.** Approving does *not* replay the
+   action — the maker repeats it, and the repeat is let through once. (An earlier
+   version of this docstring claimed replay; it was never implemented, and
+   replaying arbitrary actions would need a per-action executor that has to stay
+   in step with every service it calls.) What the approval *is* bound to is the
+   request: for an action on an existing row that is the row; for one that creates
+   something (a CTC, a filing) it is a fingerprint of the content, via
+   ``target_for``. Approving "certify this resolution for Mango" therefore cannot
+   be spent on certifying a different resolution for Mango.
 
 What this deliberately does not do is model a chain of approvers or thresholds.
 One checker, one decision; a rejected request is not reopened, the maker asks
@@ -26,6 +32,7 @@ again, which keeps "approved" and "approved on the third attempt" distinguishabl
 
 from __future__ import annotations
 
+import json
 import uuid
 from datetime import UTC, datetime
 from typing import Any
@@ -41,6 +48,27 @@ from app.services.audit import log_audit, serialize_document
 from app.services.pagination import paginate
 
 _DOCTYPE = "Secretarial Approval"
+
+
+# Fixed, arbitrary namespace so the same request always fingerprints to the same id.
+_TARGET_NS = uuid.UUID("6f0d1c2e-3b4a-4c5d-8e9f-0a1b2c3d4e5f")
+
+
+def target_for(entity_id: uuid.UUID, **fields: Any) -> uuid.UUID:
+    """A stable id for an action that has no row yet.
+
+    A CTC or a filing is *created* by the action being approved, so there is no
+    document to key the approval on. Keying it on the entity alone would let one
+    approval be spent on any CTC for that entity; keying on a fingerprint of the
+    content binds it to the request that was actually reviewed.
+
+    Deterministic (uuid5), so the maker's retry after approval computes the same
+    id and finds the approval; different content computes a different id and is a
+    new request — which also means two different pending requests for one entity
+    no longer collide on the one-live-request-per-target index.
+    """
+    canonical = json.dumps(fields, sort_keys=True, default=str)
+    return uuid.uuid5(_TARGET_NS, f"{entity_id}:{canonical}")
 
 
 class ApprovalRequired(Exception):
@@ -111,9 +139,12 @@ async def guard(
     )
     if approved is not None:
         # Spend it, so one approval authorises one act. Leaving it standing would
-        # turn a second signature into a standing permission.
-        approved.status = "withdrawn"
-        approved.decision_note = "Used"
+        # turn a second signature into a standing permission. `used` rather than
+        # `withdrawn` (and the checker's note left alone): who approved what is the
+        # audit trail, and a trail that erases itself the moment it is relied on is
+        # not one.
+        approved.status = "used"
+        approved.modified_by = user.id
         await db.flush()
         return
 

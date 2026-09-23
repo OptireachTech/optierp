@@ -26,7 +26,7 @@ ApprovalAction = Literal[
     "capital.approve",
     "entity.transfer_ownership",
 ]
-ApprovalStatus = Literal["pending", "approved", "rejected", "withdrawn"]
+ApprovalStatus = Literal["pending", "approved", "used", "rejected", "withdrawn"]
 
 
 # --- Tasks -------------------------------------------------------------------------

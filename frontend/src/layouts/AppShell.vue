@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { brand } from "@/brand";
+import ApprovalToast from "@/components/secretarial/ApprovalToast.vue";
 import DelegatedBanner from "@/components/secretarial/DelegatedBanner.vue";
 import EntitySwitcher from "@/components/secretarial/EntitySwitcher.vue";
 import { WORKSPACES, type WsNavGroup } from "@/config/workspaces";
@@ -265,6 +266,7 @@ async function logout(): Promise<void> {
       <p v-if="secretarial.switchingTenant" class="p-6 text-sm text-gray-500">Switching company…</p>
       <RouterView v-else :key="`${auth.companyId ?? 'none'}:${route.path}`" />
     </main>
+    <ApprovalToast />
   </div>
 </template>
 

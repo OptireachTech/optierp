@@ -39,7 +39,7 @@ from app.services.pagination import paginate
 from app.services.secretarial import blocks as block_lib
 from app.services.secretarial import documents as document_service
 from app.services.secretarial import ss_dates
-from app.services.secretarial.common import current_fy, get_entity, scope_entities
+from app.services.secretarial.common import current_fy, enforce_entity_access, get_entity, scope_entities
 
 _DOCTYPE = "Secretarial Meeting"
 
@@ -71,6 +71,7 @@ async def get_meeting(
     meeting = await db.get(SecretarialMeeting, meeting_id)
     if meeting is None or meeting.company_id != company_id:
         raise NotFoundError("Meeting not found")
+    await enforce_entity_access(db, meeting.entity_id, company_id, "Meeting")
     return meeting
 
 

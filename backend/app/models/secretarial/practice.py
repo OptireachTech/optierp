@@ -42,7 +42,11 @@ TASK_CLOSED_STATUSES = frozenset({"done", "cancelled"})
 
 TASK_PRIORITIES = ("low", "normal", "high", "urgent")
 
-APPROVAL_STATUSES = ("pending", "approved", "rejected", "withdrawn")
+# `used` is an approval that was granted and then relied on. Distinct from
+# `approved` (granted, still waiting to be used) so the queue can tell "go ahead"
+# from "already done", and distinct from `withdrawn` so the checker's decision
+# survives being spent.
+APPROVAL_STATUSES = ("pending", "approved", "used", "rejected", "withdrawn")
 
 # The actions that need a second pair of eyes. Each maps to a permission atom the
 # checker must hold; the service refuses an approval from the same user who asked

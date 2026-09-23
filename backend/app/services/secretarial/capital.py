@@ -46,7 +46,8 @@ from app.models.secretarial import (
 )
 from app.services.audit import log_audit
 from app.services.pagination import paginate
-from app.services.secretarial.common import current_fy, get_entity, scope_entities
+from app.services.secretarial import approvals
+from app.services.secretarial.common import current_fy, enforce_entity_access, get_entity, scope_entities
 
 TRANSFER_DOCTYPE = "Secretarial Share Transfer"
 CERTIFICATE_DOCTYPE = "Secretarial Share Certificate"
@@ -167,6 +168,7 @@ async def get_certificate(
     row = await db.get(SecretarialShareCertificate, certificate_id)
     if row is None or row.company_id != company_id:
         raise NotFoundError("Share certificate not found")
+    await enforce_entity_access(db, row.entity_id, company_id, "Share certificate")
     return row
 
 
@@ -525,6 +527,7 @@ async def get_transfer(
     row = await db.get(SecretarialShareTransferDetail, transfer_id)
     if row is None or row.company_id != company_id:
         raise NotFoundError("Share transfer not found")
+    await enforce_entity_access(db, row.entity_id, company_id, "Share transfer")
     return row
 
 
@@ -933,6 +936,20 @@ async def revert_transfer(
     if not reason or not reason.strip():
         raise ValidationError("A reversal has to say why", field="reason")
 
+    # Maker-checker, if this firm has switched it on. A reversal realigns the register
+    # of members after the fact, so it is one of the actions worth a second pair of
+    # eyes. After validation and before any write, so a checker reviews a request that
+    # would actually have succeeded.
+    await approvals.guard(
+        db,
+        action="transfer.revert",
+        doctype=TRANSFER_DOCTYPE,
+        document_id=transfer.id,
+        entity_id=transfer.entity_id,
+        user=user,
+        summary=f"Revert SH-4/{transfer.instrument_no}: {reason.strip()[:120]}",
+    )
+
     when = reverted_on or date.today()
 
     if transfer.issued_certificate_id:
@@ -1027,6 +1044,7 @@ async def get_event(
     row = await db.get(SecretarialCapitalEvent, event_id)
     if row is None or row.company_id != company_id:
         raise NotFoundError("Capital event not found")
+    await enforce_entity_access(db, row.entity_id, company_id, "Capital event")
     return row
 
 
@@ -1091,6 +1109,19 @@ async def approve_event(
             "Name the meeting or circular resolution that authorised this — an offer "
             "with no resolution behind it is not an offer"
         )
+
+    # Allotments and dividends follow from this, so it is gated like the other actions
+    # whose consequences are hard to walk back. Placed after the resolution check so a
+    # checker is never asked to approve something that could not have been approved.
+    await approvals.guard(
+        db,
+        action="capital.approve",
+        doctype=EVENT_DOCTYPE,
+        document_id=event.id,
+        entity_id=event.entity_id,
+        user=user,
+        summary=f"Approve {event.title}",
+    )
 
     if event.event_type == "dividend":
         from app.services.secretarial import s186 as s186_service

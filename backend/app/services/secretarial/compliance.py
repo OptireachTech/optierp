@@ -41,6 +41,7 @@ from app.services.secretarial.common import (
     get_entity,
     parse_fy,
     scope_entities,
+    enforce_entity_access,
 )
 
 logger = get_logger(__name__)
@@ -279,6 +280,7 @@ async def get_item(
     item = await db.get(SecretarialComplianceItem, item_id)
     if item is None or item.company_id != company_id:
         raise NotFoundError("Compliance item not found")
+    await enforce_entity_access(db, item.entity_id, company_id, "Compliance item")
     return item
 
 

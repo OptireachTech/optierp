@@ -35,7 +35,7 @@ from app.services.pagination import paginate
 from app.services.secretarial import blocks as block_lib
 from app.services.secretarial import content as content_service
 from app.services.secretarial import render_docx, render_html
-from app.services.secretarial.common import get_entity, scope_entities
+from app.services.secretarial.common import enforce_entity_access, get_entity, scope_entities
 
 _DOCTYPE = "Secretarial Document"
 
@@ -363,6 +363,7 @@ async def get_document(
     doc = await db.get(SecretarialDocument, document_id)
     if doc is None or doc.company_id != company_id:
         raise NotFoundError("Document not found")
+    await enforce_entity_access(db, doc.entity_id, company_id, "Document")
     return doc
 
 

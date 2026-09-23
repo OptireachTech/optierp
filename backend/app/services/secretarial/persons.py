@@ -33,7 +33,7 @@ from app.schemas.secretarial import (
 )
 from app.services.audit import log_audit, serialize_document
 from app.services.pagination import paginate
-from app.services.secretarial.common import accessible_entity_ids, get_entity
+from app.services.secretarial.common import accessible_entity_ids, enforce_entity_access, get_entity
 
 _PERSON_DOCTYPE = "Secretarial Person"
 _APPOINTMENT_DOCTYPE = "Secretarial Appointment"
@@ -45,6 +45,24 @@ async def get_person(
     person = await db.get(SecretarialPerson, person_id)
     if person is None or person.company_id != company_id:
         raise NotFoundError("Person not found")
+
+    # Plan §8.1. A person is tenant-scoped (§2.4), so entity scoping is indirect:
+    # a confined user may open a person who holds an appointment in a granted entity,
+    # or who holds none at all. That second case is not a loophole — it is what lets a
+    # delegated CS add a brand-new director and then appoint them; without it the
+    # person could be created but never reached again. What stays hidden is someone
+    # whose every appointment is in an entity the grant did not name.
+    allowed = await accessible_entity_ids(db, company_id)
+    if allowed is not None:
+        rows = (
+            await db.execute(
+                select(SecretarialAppointment.entity_id).where(
+                    SecretarialAppointment.person_id == person_id
+                )
+            )
+        ).scalars().all()
+        if rows and not (set(rows) & set(allowed)):
+            raise NotFoundError("Person not found")
     return person
 
 
@@ -208,6 +226,7 @@ async def get_appointment(
     appointment = await db.get(SecretarialAppointment, appointment_id)
     if appointment is None or appointment.company_id != company_id:
         raise NotFoundError("Appointment not found")
+    await enforce_entity_access(db, appointment.entity_id, company_id, "Appointment")
     return appointment
 
 
