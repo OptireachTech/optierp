@@ -78,8 +78,12 @@ def movable_tables() -> list[Any]:
     phase and a stale list fails silently — the worst possible failure for this
     particular operation, since the rows it forgot stay readable to the old owner.
     """
+    # `metadata.tables`, not `sorted_tables`: sorting emits warnings and degrades
+    # when FK cycles exist (this module's own `parent_event_id` self-reference adds
+    # one), and dependency order is irrelevant here — every row moves in the same
+    # transaction. Nothing must be able to drop a table off this list quietly.
     out = []
-    for table in Base.metadata.sorted_tables:
+    for table in Base.metadata.tables.values():
         if table.name in _NEVER_MOVE:
             continue
         cols = table.c

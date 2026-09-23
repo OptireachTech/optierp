@@ -10,6 +10,8 @@ permissions the admin legitimately holds); the firm side is a fresh user with
 zero roles until an engagement actually grants some.
 """
 
+import uuid
+
 import pytest
 import pytest_asyncio
 
@@ -70,6 +72,18 @@ async def _delegated_roles_seeded(ctx):  # noqa: ARG001 — depended on only for
                 can_write=True,
                 can_create=True,
                 can_submit=True,
+                can_report=True,
+            )
+        )
+        # The read-only ledger rung. scripts/seed.py grants this in production; the
+        # ctx fixture's minimal schema seeds no RolePermission rows at all, so the
+        # end-to-end read test below would 403 before the middleware ever ran.
+        db.add(
+            RolePermission(
+                role="Delegated CS Ledger",
+                doctype="Journal Entry",
+                company_id=None,
+                can_read=True,
                 can_report=True,
             )
         )
@@ -932,3 +946,71 @@ def test_only_financial_paths_count_as_a_read():
     assert access_log.classify("/api/v1/secretarial/entities") is None
     assert access_log.classify("/api/v1/secretarial/meetings") is None
     assert access_log.classify("/health") is None
+
+
+async def test_a_delegated_read_of_the_books_is_recorded_through_the_real_request(ctx):
+    """Drives an actual HTTP GET rather than calling access_log.record(), because the
+    middleware is the part that was broken and a service-level test cannot see it.
+
+    Starlette runs `call_next` in a separate task, so a contextvar set inside the
+    handler reads as None in the middleware afterwards. The first version of this
+    feature read the contextvar and therefore recorded nothing at all, silently —
+    which is exactly the failure an end-to-end test catches and a unit test does not.
+    """
+    from sqlalchemy import select
+
+    from app.core.database import async_session_factory, set_company_context
+    from app.models.core import AuditLog
+
+    client, client_company, admin_headers = ctx
+    firm = await _second_company(client, admin_headers, "Reading CS", "RDCS")
+    entity_id = await _client_entity_id(client, admin_headers)
+    firm_user, firm_headers = await _new_login(client, admin_headers, "reader@example.com", firm["id"])
+
+    await _grant(
+        client,
+        admin_headers,
+        entity_id=entity_id,
+        firm_id=firm["id"],
+        user_ids=[firm_user["id"]],
+        scope="both",
+        financial_access="ledger_read",
+    )
+    delegate = await _switch(client, firm_headers, client_company["id"])
+
+    resp = await client.get(f"{API}/journal-entries", headers=delegate)
+    assert resp.status_code == 200, resp.text
+
+    async with async_session_factory() as db:
+        await set_company_context(db, client_company["id"])
+        rows = (
+            await db.execute(
+                select(AuditLog).where(
+                    AuditLog.action == "READ",
+                    AuditLog.acting_company_id == uuid.UUID(firm["id"]),
+                )
+            )
+        ).scalars().all()
+    assert rows, "reading the client's ledger should have been recorded"
+    assert rows[0].doctype == "Journal entries"  # plain words, not a path
+    assert str(rows[0].company_id) == client_company["id"]
+
+
+async def test_the_clients_own_staff_reading_their_books_is_not_recorded(ctx):
+    """The log answers "what did my CS look at". If it filled up with the client's
+    own work it would answer nothing."""
+    from sqlalchemy import select
+
+    from app.core.database import async_session_factory, set_company_context
+    from app.models.core import AuditLog
+
+    client, client_company, admin_headers = ctx
+    resp = await client.get(f"{API}/journal-entries", headers=admin_headers)
+    assert resp.status_code == 200, resp.text
+
+    async with async_session_factory() as db:
+        await set_company_context(db, client_company["id"])
+        rows = (
+            await db.execute(select(AuditLog).where(AuditLog.action == "READ"))
+        ).scalars().all()
+    assert rows == [], [(r.doctype, r.acting_company_id) for r in rows]

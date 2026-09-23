@@ -701,14 +701,15 @@ def test_every_entity_scoped_table_is_either_moved_or_deliberately_excluded():
     from app.services.secretarial.ownership import _NEVER_MOVE, movable_tables
 
     moved = {t.name for t in movable_tables()}
-    entity_scoped = {
-        t.name
-        for t in Base.metadata.sorted_tables
-        if "entity_id" in t.c and "company_id" in t.c
-    }
+    # `metadata.tables`, deliberately not `sorted_tables`: sorting degrades when FK
+    # cycles exist, and if it ever dropped a table both sides of this comparison
+    # would lose it together and the test would pass while the transfer silently
+    # left rows behind — the exact failure it exists to catch.
+    every = Base.metadata.tables.values()
+    entity_scoped = {t.name for t in every if "entity_id" in t.c and "company_id" in t.c}
     unaccounted = entity_scoped - moved - set(_NEVER_MOVE)
     assert not unaccounted, f"entity-scoped tables neither moved nor excluded: {unaccounted}"
     # And the exclusions must be real tables, so a rename cannot leave a dead entry
     # quietly protecting nothing.
-    all_tables = {t.name for t in Base.metadata.sorted_tables}
+    all_tables = {t.name for t in every}
     assert set(_NEVER_MOVE) <= all_tables, set(_NEVER_MOVE) - all_tables

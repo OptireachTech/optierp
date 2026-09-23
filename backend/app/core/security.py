@@ -150,21 +150,33 @@ async def get_current_user(
 
 
 async def get_tenant_db(
+    request: Request,
     current_user: Annotated[CurrentUser, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> AsyncSession:
     """Session with the RLS tenant context applied for the active company.
 
-    Also publishes the acting firm to ``audit.acting_company_var`` so every audit
-    entry written during this request carries it without each of ~140 call sites
-    having to pass it. Imported here rather than at module scope because
-    ``services.audit`` imports the ORM models, and ``core.security`` is imported
-    early enough that doing so at import time would be a cycle.
+    Publishes the acting firm two ways, which is not redundancy — the two readers
+    cannot both use the same one:
+
+    * ``audit.acting_company_var`` (a contextvar) is read by ``log_audit`` deep in
+      the service layer, in the same task, so every audit entry carries the firm
+      without each of ~140 call sites passing it.
+    * ``request.state`` is read by the delegated-read middleware in ``app.main``.
+      It *cannot* use the contextvar: Starlette's ``BaseHTTPMiddleware`` runs
+      ``call_next`` in a separate task, so a contextvar set down here does not
+      propagate back up after the response — it reads as ``None`` there, silently.
+
+    ``services.audit`` is imported inside the function because it imports the ORM
+    models, and ``core.security`` is imported early enough that doing it at module
+    scope would be a cycle.
     """
     from app.services.audit import acting_company_var
 
     current_user_var.set(current_user)
     acting_company_var.set(current_user.acting_company_id)
+    request.state.current_user = current_user
+    request.state.acting_company_id = current_user.acting_company_id
     await set_company_context(db, current_user.company_id)
     return db
 

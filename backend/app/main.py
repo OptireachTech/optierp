@@ -85,26 +85,26 @@ def create_app() -> FastAPI:
         """Plan §2.2.1: a delegated firm reading the client's books is recorded.
 
         Runs *after* the handler, so a request that was refused or failed never
-        appears as a read that happened. The contextvars it reads were set by
-        ``get_tenant_db`` during the handler and are still in scope here, which is
-        what lets one place cover every financial surface without each router
-        remembering to.
+        appears as a read that happened. One place covers every financial surface,
+        which is what stops the next report added from having to remember.
+
+        Reads ``request.state``, **not** the contextvars ``get_tenant_db`` also
+        sets. Starlette's ``BaseHTTPMiddleware`` runs ``call_next`` in a separate
+        task, so a contextvar set inside the handler reads as ``None`` back here —
+        and would make this whole feature quietly do nothing.
 
         Failures are swallowed: a log this feature writes must never be the reason
         a report the user asked for fails to arrive.
         """
-        from app.services.audit import acting_company_var
-
-        acting_company_id = acting_company_var.get()
+        acting_company_id = getattr(request.state, "acting_company_id", None)
         if acting_company_id is None or request.method != "GET":
             return
         if response.status_code >= 400:
             return
-        from app.core.security import current_user_var
         from app.services.secretarial import access_log
 
         label = access_log.classify(request.url.path)
-        user = current_user_var.get()
+        user = getattr(request.state, "current_user", None)
         if label is None or user is None or user.company_id is None:
             return
         try:
