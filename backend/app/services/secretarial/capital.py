@@ -23,7 +23,7 @@ inspection wants, and a deleted row cannot give it.
 from __future__ import annotations
 
 import uuid
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -38,6 +38,7 @@ from app.models.secretarial import (
     SecretarialCircular,
     SecretarialDistinctiveSequence,
     SecretarialEntity,
+    SecretarialFiling,
     SecretarialMeeting,
     SecretarialMember,
     SecretarialShareCertificate,
@@ -45,7 +46,7 @@ from app.models.secretarial import (
 )
 from app.services.audit import log_audit
 from app.services.pagination import paginate
-from app.services.secretarial.common import get_entity, scope_entities
+from app.services.secretarial.common import current_fy, get_entity, scope_entities
 
 TRANSFER_DOCTYPE = "Secretarial Share Transfer"
 CERTIFICATE_DOCTYPE = "Secretarial Share Certificate"
@@ -370,6 +371,123 @@ async def cancel_certificate(
     return certificate, replacement
 
 
+async def split_certificate(
+    db: AsyncSession,
+    user: CurrentUser,
+    certificate_id: uuid.UUID,
+    *,
+    no_of_shares: Decimal,
+    reason: str | None = None,
+    on_date: date | None = None,
+) -> tuple[SecretarialShareCertificate, SecretarialShareCertificate, SecretarialShareCertificate]:
+    """Split one certificate into two, so part of a holding can move.
+
+    ``post_transfer`` has always refused a partial surrender with *"Split the
+    certificate first"* — and until now there was no such function, so the error
+    told the user to do something the product could not do. This is that function.
+
+    What a split is, in register terms: the paper is replaced, the shares are not.
+    The original is cancelled and two replacements are cut over **contiguous halves
+    of its own distinctive range**, to the same holder, on the same day. No numbers
+    are allocated from the pool and none are returned to it, because a distinctive
+    number identifies a share and the shares have not changed hands or ceased to
+    exist — only the certificates they are evidenced by.
+
+    Returns (cancelled original, the part being moved, the remainder).
+    """
+    assert user.company_id is not None
+    certificate = await get_certificate(db, certificate_id, user.company_id)
+    if certificate.status != "issued":
+        raise ValidationError(
+            f"Certificate {certificate.certificate_no} is {certificate.status} and cannot be split"
+        )
+
+    shares = Decimal(no_of_shares)
+    if shares <= 0:
+        raise ValidationError("Say how many shares to split off", field="no_of_shares")
+    if shares >= certificate.no_of_shares:
+        raise ValidationError(
+            f"Certificate {certificate.certificate_no} covers {certificate.no_of_shares} shares; "
+            f"splitting off {shares} would leave nothing behind. Use the whole certificate instead.",
+            field="no_of_shares",
+        )
+    if certificate.distinctive_from is None or certificate.distinctive_to is None:
+        raise ValidationError(
+            f"Certificate {certificate.certificate_no} has no distinctive range recorded, so it "
+            "cannot be split — the split is a division of that range."
+        )
+
+    # The first `shares` numbers go to the part being moved; the rest stay. Splitting
+    # from the low end is arbitrary but has to be *consistent*, because the register
+    # of transfers will be read back against these numbers years later.
+    first_from = certificate.distinctive_from
+    first_to = first_from + int(shares) - 1
+    rest_from = first_to + 1
+    rest_to = certificate.distinctive_to
+
+    why = (reason or "").strip() or (
+        f"Split to transfer {shares} of {certificate.no_of_shares} shares"
+    )
+    when = on_date or date.today()
+
+    certificate.status = "cancelled"
+    certificate.cancelled_on = when
+    certificate.cancelled_reason = why
+    certificate.modified_by = user.id
+    # Same ordering reason as cancel_certificate: the exclusion constraint is
+    # `WHERE status = 'issued'`, so the original has to leave that predicate before
+    # either replacement claims part of its range.
+    await db.flush()
+
+    common = {
+        "entity_id": certificate.entity_id,
+        "share_class": certificate.share_class,
+        "member_id": certificate.member_id,
+        "holder_name": None if certificate.member_id else certificate.holder_name,
+        "folio_no": certificate.folio_no,
+        "face_value": certificate.face_value,
+        "amount_paid_up": certificate.amount_paid_up,
+        "issue_type": "split",
+        "issued_on": when,
+        "capital_event_id": certificate.capital_event_id,
+        "supersedes_id": certificate.id,
+    }
+    moving = await issue_certificate(
+        db,
+        user,
+        no_of_shares=shares,
+        distinctive=(first_from, first_to),
+        notes=f"Split from certificate {certificate.certificate_no}: {why}",
+        **common,
+    )
+    remainder = await issue_certificate(
+        db,
+        user,
+        no_of_shares=certificate.no_of_shares - shares,
+        distinctive=(rest_from, rest_to),
+        notes=f"Balance of certificate {certificate.certificate_no} after split",
+        **common,
+    )
+
+    await log_audit(
+        db,
+        doctype=CERTIFICATE_DOCTYPE,
+        document_id=certificate.id,
+        action="cancel",
+        user_id=user.id,
+        company_id=user.company_id,
+        data_after={
+            "reason": why,
+            "split_into": [moving.certificate_no, remainder.certificate_no],
+            "distinctive": [
+                [first_from, first_to],
+                [rest_from, rest_to],
+            ],
+        },
+    )
+    return certificate, moving, remainder
+
+
 async def list_certificates(
     db: AsyncSession,
     company_id: uuid.UUID,
@@ -635,7 +753,10 @@ async def post_transfer(
             raise ValidationError(
                 f"Certificate {surrendered.certificate_no} covers "
                 f"{surrendered.no_of_shares} shares but the transfer is for "
-                f"{transfer.no_of_shares}. Split the certificate first."
+                f"{transfer.no_of_shares}. Split it into "
+                f"{transfer.no_of_shares} and "
+                f"{Decimal(surrendered.no_of_shares) - Decimal(transfer.no_of_shares)} first "
+                f"(Certificates → Split), then surrender the smaller one."
             )
         surrendered.status = "cancelled"
         surrendered.cancelled_on = posted_on or date.today()
@@ -1001,6 +1122,98 @@ async def approve_event(
     return event
 
 
+# Which ROC form an allotment triggers, by event type. Data rather than a chain of
+# ifs because the same fact is already asserted in the content packs
+# (`compliance_meta.triggered_filings`) — this is the consumer that key never had.
+# PAS-3 is the allotment return itself; SH-7 follows only where the *authorised*
+# capital had to be raised to make room, which is a separate resolution and not
+# something an allotment implies.
+_ALLOTMENT_FILINGS: dict[str, tuple[str, ...]] = {
+    "right_issue": ("PAS-3",),
+    "private_placement": ("PAS-3",),
+    # A preferential allotment is made on a special resolution, so the resolution
+    # itself is filable under s.117(3)(a) as well as the allotment under s.39(4).
+    "preferential_allotment": ("PAS-3", "MGT-14"),
+    "bonus_issue": ("PAS-3",),
+    # The exercise, not the grant: s.62(1)(b) confers a right to subscribe, and no
+    # shares exist until somebody takes it up.
+    "esop_exercise": ("PAS-3",),
+    # Deliberately absent: "esop_grant" (a grant is not an allotment), "buyback"
+    # (SH-11, a different flow entirely) and "dividend" (no allotment at all).
+}
+
+# s.39(4): the return of allotment is due within thirty days of the allotment.
+_PAS3_DAYS = 30
+# s.64(1): notice of alteration of share capital, within thirty days of the
+# resolution.
+_SH7_DAYS = 30
+
+
+async def _prepare_triggered_filings(
+    db: AsyncSession,
+    user: CurrentUser,
+    event: SecretarialCapitalEvent,
+    *,
+    on: date,
+) -> list[str]:
+    """Draft the ROC filings an allotment makes due.
+
+    Until now `allot_event` cut the certificates and stopped, so PAS-3 had to be
+    remembered and raised by hand — the single most common way a perfectly good
+    allotment turns into a late-filing penalty. The content packs have always
+    carried `triggered_filings`; this is the consumer that key never had.
+
+    Prepared, not filed. Filing happens on the MCA portal with the filer's own
+    credentials (plan §11) and nothing here pretends otherwise: the row lands in
+    `prepared` with a due date, and stays a reminder until somebody records the SRN.
+
+    Never duplicates: a second allotment run finds the existing draft and leaves it
+    alone, because a firm that sees two PAS-3 rows for one allotment has to work out
+    which is real, and that is worse than no row.
+    """
+    from app.services.secretarial import filings as filings_service
+
+    forms = _ALLOTMENT_FILINGS.get(event.event_type or "", ())
+    if not forms:
+        return []
+
+    fy = current_fy(on)
+    prepared: list[str] = []
+    for form_code in forms:
+        existing = await db.scalar(
+            select(SecretarialFiling.id).where(
+                SecretarialFiling.entity_id == event.entity_id,
+                SecretarialFiling.form_code == form_code,
+                SecretarialFiling.capital_event_id == event.id,
+            )
+        )
+        if existing is not None:
+            continue
+        days = _SH7_DAYS if form_code == "SH-7" else _PAS3_DAYS
+        await filings_service.record(
+            db,
+            user,
+            entity_id=event.entity_id,
+            form_code=form_code,
+            fy=fy,
+            status="prepared",
+            due_on=on + timedelta(days=days),
+            capital_event_id=event.id,
+            # An event rests on a board resolution, a general one, or both. The
+            # general meeting is the stronger authority where there is one, so it
+            # is what the filing points at.
+            meeting_id=event.general_meeting_id or event.board_meeting_id,
+            circular_id=event.circular_id,
+            notes=(
+                f"Prepared automatically from {event.title}. "
+                f"Due within {days} days of allotment on {on.isoformat()}."
+            ),
+            commit=False,
+        )
+        prepared.append(form_code)
+    return prepared
+
+
 async def allot_event(
     db: AsyncSession,
     user: CurrentUser,
@@ -1069,6 +1282,8 @@ async def allot_event(
     event.modified_by = user.id
     await db.flush()
 
+    prepared = await _prepare_triggered_filings(db, user, event, on=allotted_on)
+
     await log_audit(
         db,
         doctype=EVENT_DOCTYPE,
@@ -1080,9 +1295,124 @@ async def allot_event(
             "allotted_on": str(allotted_on),
             "shares_allotted": str(total),
             "certificates": [c.certificate_no for c in certificates],
+            "filings_prepared": prepared,
         },
     )
     return event, certificates
+
+
+async def exercise_options(
+    db: AsyncSession,
+    user: CurrentUser,
+    grant_id: uuid.UUID,
+    *,
+    exercised_on: date,
+    exercises: list[dict[str, Any]],
+    issue_certificates_now: bool = True,
+) -> tuple[SecretarialCapitalEvent, SecretarialCapitalEvent, list[SecretarialShareCertificate]]:
+    """Turn granted options into shares (s.62(1)(b)).
+
+    Modelled as a **new event** pointing back at the grant rather than as a state of
+    the grant, because an option scheme is exercised in tranches — different people,
+    different years, different prices — so one grant gives rise to many allotments,
+    and a grant that also tried to be the allotment could only ever record the last
+    one.
+
+    The exercise event is created already approved: the authority is the special
+    resolution that approved the *scheme*, which the grant carries, and asking a
+    board to re-approve each employee's exercise is not what the Act requires. It is
+    then allotted through the ordinary path, so certificates are cut and PAS-3 falls
+    due here — which is the point. A grant confers a right to subscribe; no shares
+    exist until somebody takes it up.
+
+    Returns (the grant, the exercise event, the certificates issued).
+    """
+    assert user.company_id is not None
+    grant = await get_event(db, grant_id, user.company_id)
+    if grant.event_type != "esop_grant":
+        raise ValidationError(
+            f"'{grant.title}' is a {grant.event_type} event, not an ESOP grant — only "
+            "options can be exercised.",
+            field="grant_id",
+        )
+    if grant.status not in ("approved", "allotted"):
+        raise ValidationError(
+            f"The scheme is still {grant.status}. Options cannot be exercised under a "
+            "grant the board has not approved."
+        )
+    if not exercises:
+        raise ValidationError("Say who is exercising and for how many shares", field="exercises")
+
+    taken = sum(Decimal(str(e.get("shares") or 0)) for e in exercises)
+    if taken <= 0:
+        raise ValidationError("An exercise has to be for at least one share", field="exercises")
+
+    # Options already taken up under this grant, so a scheme cannot be over-exercised.
+    already = (
+        await db.execute(
+            select(func.coalesce(func.sum(SecretarialCapitalEvent.shares_allotted), 0)).where(
+                SecretarialCapitalEvent.parent_event_id == grant.id,
+                SecretarialCapitalEvent.event_type == "esop_exercise",
+                SecretarialCapitalEvent.status == "allotted",
+            )
+        )
+    ).scalar_one()
+    granted = Decimal(grant.shares_offered or 0)
+    if granted and Decimal(already) + taken > granted:
+        raise ValidationError(
+            f"{grant.title} granted {granted} options and {already} have already been "
+            f"exercised; this exercise of {taken} would take it to "
+            f"{Decimal(already) + taken}."
+        )
+
+    exercise = SecretarialCapitalEvent(
+        company_id=user.company_id,
+        entity_id=grant.entity_id,
+        parent_event_id=grant.id,
+        event_type="esop_exercise",
+        title=f"Exercise of options under {grant.title}",
+        fy=current_fy(exercised_on),
+        share_class=grant.share_class,
+        shares_offered=taken,
+        face_value=grant.face_value,
+        # The exercise price is the grant's; that is what an option *is*.
+        price_per_share=grant.price_per_share,
+        premium_per_share=grant.premium_per_share,
+        board_meeting_id=grant.board_meeting_id,
+        general_meeting_id=grant.general_meeting_id,
+        circular_id=grant.circular_id,
+        paid_up_before=grant.paid_up_after or grant.paid_up_before,
+        allottees=exercises,
+        status="approved",
+        owner=user.id,
+        modified_by=user.id,
+    )
+    db.add(exercise)
+    await db.flush()
+
+    await log_audit(
+        db,
+        doctype=EVENT_DOCTYPE,
+        document_id=exercise.id,
+        action="INSERT",
+        user_id=user.id,
+        company_id=user.company_id,
+        data_after={
+            "grant": grant.title,
+            "shares": str(taken),
+            "exercised_on": str(exercised_on),
+        },
+    )
+
+    exercise, certificates = await allot_event(
+        db,
+        user,
+        exercise.id,
+        allotted_on=exercised_on,
+        shares_allotted=taken,
+        issue_certificates=issue_certificates_now,
+    )
+    return grant, exercise, certificates
 
 
 async def cancel_event(

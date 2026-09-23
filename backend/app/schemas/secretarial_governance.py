@@ -469,6 +469,10 @@ class FilingOut(ORMModel):
     challan_file_id: uuid.UUID | None
     filed_by: str | None
     notes: str | None
+    due_on: date | None = None
+    # Set on a filing raised automatically by an allotment — the thread back from
+    # PAS-3 to the event that made it due.
+    capital_event_id: uuid.UUID | None = None
 
 
 class StatusHistoryOut(ORMModel):

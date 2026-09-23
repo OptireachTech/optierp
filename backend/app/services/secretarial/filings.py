@@ -67,6 +67,12 @@ async def record(
     challan_file_id: uuid.UUID | None = None,
     filed_by: str | None = None,
     notes: str | None = None,
+    # When it is due. Set by the capital path, where the deadline runs from the
+    # allotment rather than from a financial year, so the calendar's own formula
+    # has nothing to compute it from.
+    due_on: date | None = None,
+    capital_event_id: uuid.UUID | None = None,
+    commit: bool = True,
 ) -> SecretarialFiling:
     """Record a filing and, if it is done, close the calendar row behind it."""
     assert user.company_id is not None
@@ -101,6 +107,8 @@ async def record(
         challan_file_id=challan_file_id,
         filed_by=filed_by,
         notes=notes,
+        due_on=due_on,
+        capital_event_id=capital_event_id,
         owner=user.id,
         modified_by=user.id,
     )

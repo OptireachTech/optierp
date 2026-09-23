@@ -172,13 +172,47 @@ async def _store(
             company_id=entity.company_id, entity_id=entity.id, fy=fy
         )
         db.add(stored)
+    # What the thresholds said before this write, so the caller can tell whether a
+    # number actually crossed one. Captured here because this is the single
+    # chokepoint both the ledger-derived and the manually entered paths funnel
+    # through — putting it in either caller would mean the other silently skips it.
+    before = {f: getattr(stored, f, None) for f in FACT_FIELDS}
+
     for field, value in values.items():
         if field in FACT_FIELDS:
             setattr(stored, field, value)
     stored.source = source
     stored.computed_at = datetime.now(UTC)
     await db.flush()
+    stored._changed_fields = [  # noqa: SLF001 — a transient marker, never persisted
+        f for f in FACT_FIELDS if before.get(f) != getattr(stored, f, None)
+    ]
     return stored
+
+
+async def reevaluate_applicability(
+    db: AsyncSession, entity: SecretarialEntity, fy: str, user: CurrentUser
+) -> dict[str, Any]:
+    """Re-run the calendar for one entity and year after its figures changed.
+
+    Plan §7 wants the calendar to react to facts crossing a threshold, not to wait
+    for someone to press Generate. CSR under s.135 is the obvious case: a company
+    that has never been within a mile of the net-profit test crosses it, and nothing
+    tells anyone until the following year's review.
+
+    Deliberately *additive*. ``generate_calendar`` only ever inserts and refreshes
+    untouched rows, so a rule that has become applicable appears and one already
+    being worked on is left alone. Nothing is ever removed on the strength of a
+    number moving — an obligation that looked applicable, was worked, and now
+    computes as exempt is a conversation to have, not a row to delete.
+    """
+    from app.schemas.secretarial import GenerateCalendarIn
+    from app.services.secretarial import compliance as compliance_service
+
+    result = await compliance_service.generate_calendar(
+        db, GenerateCalendarIn(fy=fy, entity_id=entity.id), user
+    )
+    return result.model_dump()
 
 
 async def set_manual_facts(

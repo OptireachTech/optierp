@@ -23,10 +23,12 @@ from app.schemas.secretarial_capital import (
     CapitalEventIn,
     CapitalEventOut,
     CapitalEventUpdateIn,
+    EsopExerciseIn,
     CapTableOut,
     CertificateCancelIn,
     CertificateIssueIn,
     CertificateOut,
+    CertificateSplitIn,
     DividendCheckOut,
     S186EntryIn,
     S186EntryOut,
@@ -156,6 +158,36 @@ async def cancel_certificate(
     return {
         "cancelled": CertificateOut.model_validate(cancelled),
         "replacement": CertificateOut.model_validate(replacement) if replacement else None,
+    }
+
+
+@router.post(
+    "/certificates/{certificate_id}/split",
+    summary="Split a certificate so part of a holding can move",
+    description=(
+        "A transfer surrenders a whole certificate, so moving part of a holding needs "
+        "the paper divided first.\n\n"
+        "The paper is replaced; the shares are not. The original is cancelled and two "
+        "replacements are cut over **contiguous halves of its own distinctive range**, "
+        "to the same holder, on the same day. No numbers are drawn from the pool and "
+        "none are returned to it — a distinctive number identifies a share, and these "
+        "shares have neither moved nor ceased to exist."
+    ),
+)
+async def split_certificate(
+    certificate_id: uuid.UUID,
+    payload: CertificateSplitIn,
+    current_user: Annotated[CurrentUser, Depends(require_permission(CERTIFICATE_DOCTYPE, "submit"))],
+    db: Annotated[AsyncSession, Depends(get_tenant_db)],
+) -> dict:
+    cancelled, moving, remainder = await service.split_certificate(
+        db, current_user, certificate_id, **payload.model_dump()
+    )
+    await db.commit()
+    return {
+        "cancelled": CertificateOut.model_validate(cancelled),
+        "split_off": CertificateOut.model_validate(moving),
+        "remainder": CertificateOut.model_validate(remainder),
     }
 
 
@@ -371,6 +403,36 @@ async def approve_event(
     event = await service.approve_event(db, current_user, event_id)
     await db.commit()
     return CapitalEventOut.model_validate(event)
+
+
+@router.post(
+    "/events/{grant_id}/exercise",
+    summary="Turn granted options into shares (s.62(1)(b))",
+    description=(
+        "A grant confers a right to subscribe; no shares exist until somebody takes "
+        "it up. Exercise is recorded as its own event pointing back at the grant, not "
+        "as a state of it, because a scheme is exercised in tranches — different "
+        "people, different years — so one grant gives rise to many allotments.\n\n"
+        "The exercise is allotted in the same call: certificates are cut and PAS-3 "
+        "falls due here, which is where s.39(4) actually puts it. The price comes "
+        "from the grant, because that is what an option is."
+    ),
+)
+async def exercise_options(
+    grant_id: uuid.UUID,
+    payload: EsopExerciseIn,
+    current_user: Annotated[CurrentUser, Depends(require_permission(EVENT_DOCTYPE, "submit"))],
+    db: Annotated[AsyncSession, Depends(get_tenant_db)],
+) -> dict:
+    grant, exercise, certificates = await service.exercise_options(
+        db, current_user, grant_id, **payload.model_dump()
+    )
+    await db.commit()
+    return {
+        "grant": CapitalEventOut.model_validate(grant),
+        "exercise": CapitalEventOut.model_validate(exercise),
+        "certificates": [CertificateOut.model_validate(c) for c in certificates],
+    }
 
 
 @router.post(
