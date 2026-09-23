@@ -231,3 +231,36 @@ class McaSnapshotOut(DocumentMeta):
     # Filled only by the single-snapshot route; a list of captures does not need
     # every row of every file.
     rows: list[dict[str, Any]] = Field(default_factory=list)
+
+
+# --- Client portal -------------------------------------------------------------------
+
+
+class ClientPortalInviteIn(BaseModel):
+    entity_id: uuid.UUID
+    email: str = Field(min_length=3, max_length=140)
+    full_name: str | None = Field(default=None, max_length=200)
+    # Display only. It confers nothing — every portal user sees exactly the same
+    # read-only view, and a label that looked like a permission would be a lie.
+    role_label: str | None = Field(default=None, max_length=100)
+    notes: str | None = None
+
+
+class ClientPortalUserOut(DocumentMeta):
+    entity_id: uuid.UUID
+    email: str
+    full_name: str | None
+    role_label: str | None
+    is_active: bool
+    invited_at: datetime | None
+    last_seen_at: datetime | None
+    revoked_at: datetime | None
+    notes: str | None
+
+
+class ClientPortalInviteOut(BaseModel):
+    """The only response carrying the link. Stored hashed, so this is the one chance
+    to copy it."""
+
+    user: ClientPortalUserOut
+    link: str

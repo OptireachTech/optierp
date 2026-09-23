@@ -876,6 +876,7 @@ const SECRETARIAL: WorkspaceConfig = {
       items: [
         { label: "Statutory content review", to: "/secretarial/rules" },
         { label: "Approvals", to: "/secretarial/approvals" },
+        { label: "Client access & MCA data", to: "/secretarial/client-access", profiles: ["practice"] },
         // Same screen, named for who is reading it: a business is hiring a CS,
         // a practice is seeing which clients have hired them.
         { label: "My CS", to: "/secretarial/access", profiles: ["business"] },
@@ -928,6 +929,7 @@ const SECRETARIAL: WorkspaceConfig = {
         { label: "Clients", to: "/secretarial/clients" },
         { label: "Who can access these records", to: "/secretarial/access" },
         { label: "Approvals", to: "/secretarial/approvals" },
+        { label: "Client access & MCA data", to: "/secretarial/client-access" },
       ],
     },
   ],

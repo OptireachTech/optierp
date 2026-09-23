@@ -139,6 +139,47 @@ class SecretarialTaskChecklistItem(Base, DocumentMixin, CompanyScopedMixin):
     )
 
 
+class SecretarialClientPortalUser(Base, DocumentMixin, CompanyScopedMixin):
+    """Someone at a client who may look at their own entity's records — and nothing else.
+
+    The gap the teardown names at §18.2: the competitor gives a practice's clients
+    only email, so "where do we stand on the AGM?" is a phone call every time. This
+    is the smallest thing that answers it honestly.
+
+    Deliberately **not a user account.** A client contact gets no row in ``users``,
+    no password, no role, and cannot switch company — the same decision plan §11 made
+    for directors, for the same reasons: an account is a support and security burden,
+    and the read-only surface here needs none of what an account provides. Access is a
+    tokenised magic link, scoped to one entity, expiring.
+
+    Access is also strictly read-only. There is no write path from the portal at all,
+    which is what makes it safe to hand out: a client cannot accidentally alter a
+    statutory register, and a firm never has to explain that they did.
+    """
+
+    __tablename__ = "secretarial_client_portal_users"
+    __table_args__ = (
+        # One row per (entity, email). Re-inviting the same person updates rather than
+        # accumulating, so revoking is exact.
+        Index("uq_client_portal_user", "entity_id", "email", unique=True),
+        Index("ix_client_portal_users_entity", "entity_id", "is_active"),
+    )
+
+    entity_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("secretarial_entities.id", ondelete="CASCADE"), nullable=False
+    )
+    email: Mapped[str] = mapped_column(String(140), nullable=False)
+    full_name: Mapped[str | None] = mapped_column(String(200))
+    # What they are to the client — "Director", "Finance Manager". Display only; it
+    # confers nothing, because every portal user sees exactly the same read-only view.
+    role_label: Mapped[str | None] = mapped_column(String(100))
+    is_active: Mapped[bool] = mapped_column(nullable=False, server_default=text("true"))
+    invited_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
+    last_seen_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
+    notes: Mapped[str | None] = mapped_column(Text)
+
+
 class SecretarialMcaSnapshot(Base, DocumentMixin, CompanyScopedMixin):
     """What a source said about MCA data, and when. Append-only.
 

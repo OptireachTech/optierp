@@ -798,3 +798,39 @@ export interface DividendCheck {
   reasons: string[];
   source: string;
 }
+
+// --- Phase 6: client portal and MCA import ----------------------------------------
+
+/** Someone at a client who can see their own records. Deliberately *not* a user
+ *  account: no password, no role, no ability to switch company. */
+export interface ClientPortalUser {
+  id: string;
+  entity_id: string;
+  email: string;
+  full_name: string | null;
+  /** Display only — every portal user sees exactly the same read-only view. */
+  role_label: string | null;
+  is_active: boolean;
+  invited_at: string | null;
+  last_seen_at: string | null;
+  revoked_at: string | null;
+  notes: string | null;
+}
+
+/** What a source said about MCA data, and when. `applied_at` is what separates
+ *  "we have this" from "we have acted on this". */
+export interface McaSnapshot {
+  id: string;
+  entity_id: string | null;
+  kind: "company_master" | "director_data";
+  source: "manual" | "excel" | "provider";
+  cin: string | null;
+  din: string | null;
+  row_count: number;
+  file_name: string | null;
+  note: string | null;
+  captured_at: string;
+  applied_at: string | null;
+  applied_by: string | null;
+  rows?: Record<string, unknown>[];
+}

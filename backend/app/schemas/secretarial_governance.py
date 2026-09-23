@@ -482,3 +482,54 @@ class StatusHistoryOut(ORMModel):
     reason: str | None
     changed_by: uuid.UUID | None
     creation: datetime
+
+
+# --- Client portal (Phase 6) --------------------------------------------------------
+
+
+class PortalClientObligationOut(BaseModel):
+    title: str
+    form_code: str | None
+    fy: str
+    due_on: date
+    status: str
+    # Computed rather than left to the page: a client should not have to compare a
+    # date to today's to learn they are late.
+    is_overdue: bool
+
+
+class PortalClientFilingOut(BaseModel):
+    form_code: str
+    fy: str | None
+    srn: str | None
+    filed_on: date | None
+
+
+class PortalClientOfficerOut(BaseModel):
+    name: str
+    din: str | None
+    designation: str | None
+    appointed_on: date | None
+
+
+class PortalClientOverviewOut(BaseModel):
+    """What a client sees when they open their link — the same figures the firm sees
+    on its own calendar, because a portal that softened them would leave the firm
+    trusting a screen that lies to their client."""
+
+    entity_name: str
+    registration_no: str | None
+    viewer_name: str
+    upcoming: list[PortalClientObligationOut]
+    overdue_count: int
+    recent_filings: list[PortalClientFilingOut]
+    officers: list[PortalClientOfficerOut]
+    document_count: int
+
+
+class PortalClientDocumentOut(BaseModel):
+    id: uuid.UUID
+    title: str
+    document_type: str | None
+    document_date: date | None
+    version: int

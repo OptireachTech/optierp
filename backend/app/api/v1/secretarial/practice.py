@@ -22,6 +22,9 @@ from app.models.secretarial.practice import APPROVAL_ACTIONS
 from app.schemas.common import ListResponse
 from app.schemas.secretarial_practice import (
     ApprovalDecisionIn,
+    ClientPortalInviteIn,
+    ClientPortalInviteOut,
+    ClientPortalUserOut,
     ApprovalResponse,
     ApprovalSettingsIn,
     ChecklistItemIn,
@@ -35,6 +38,7 @@ from app.schemas.secretarial_practice import (
     TaskUpdate,
 )
 from app.services.secretarial import approvals as approval_service
+from app.services.secretarial import client_portal as client_portal_service
 from app.services.secretarial import ownership as ownership_service
 from app.services.secretarial import tasks as task_service
 from app.services.secretarial.common import get_entity
@@ -420,4 +424,72 @@ async def transfer_ownership(
                 else " You no longer have access to it."
             )
         ),
+    )
+
+
+# --- Client portal: the firm's side ------------------------------------------------
+
+
+@router.get(
+    "/client-portal/users",
+    response_model=list[ClientPortalUserOut],
+    summary="Who at the client can see their own records",
+)
+async def list_portal_users(
+    current_user: Annotated[CurrentUser, Depends(require_permission(ENTITY_DOCTYPE, "read"))],
+    db: Annotated[AsyncSession, Depends(get_tenant_db)],
+    entity_id: uuid.UUID | None = None,
+) -> list[ClientPortalUserOut]:
+    assert current_user.company_id is not None
+    rows = await client_portal_service.list_portal_users(
+        db, current_user.company_id, entity_id=entity_id
+    )
+    return [ClientPortalUserOut.model_validate(r) for r in rows]
+
+
+@router.post(
+    "/client-portal/users",
+    response_model=ClientPortalInviteOut,
+    status_code=201,
+    summary="Give someone at the client read-only sight of their records",
+    description=(
+        "Answers the standing question every practice fields — \"where do we stand on "
+        "the AGM?\" — without a phone call to somebody who has to go and look.\n\n"
+        "No account is created: no password, no role, no ability to switch company. "
+        "Access is a link scoped to one entity that expires in 30 days, and every "
+        "route behind it is read-only, so a client cannot alter a statutory register "
+        "by accident and you never have to explain that they did.\n\n"
+        "**The link is returned once.** Only its hash is stored."
+    ),
+)
+async def invite_portal_user(
+    payload: ClientPortalInviteIn,
+    current_user: Annotated[CurrentUser, Depends(require_permission(ENTITY_DOCTYPE, "write"))],
+    db: Annotated[AsyncSession, Depends(get_tenant_db)],
+) -> ClientPortalInviteOut:
+    row, link = await client_portal_service.invite(
+        db,
+        current_user,
+        entity_id=payload.entity_id,
+        email=payload.email,
+        full_name=payload.full_name,
+        role_label=payload.role_label,
+        notes=payload.notes,
+    )
+    return ClientPortalInviteOut(user=ClientPortalUserOut.model_validate(row), link=link)
+
+
+@router.post(
+    "/client-portal/users/{portal_user_id}/revoke",
+    response_model=ClientPortalUserOut,
+    summary="Take that access back",
+    description="Immediate — the link stops working on the next click.",
+)
+async def revoke_portal_user(
+    portal_user_id: uuid.UUID,
+    current_user: Annotated[CurrentUser, Depends(require_permission(ENTITY_DOCTYPE, "write"))],
+    db: Annotated[AsyncSession, Depends(get_tenant_db)],
+) -> ClientPortalUserOut:
+    return ClientPortalUserOut.model_validate(
+        await client_portal_service.revoke(db, current_user, portal_user_id)
     )

@@ -46,6 +46,15 @@ const routes: RouteRecordRaw[] = [
     component: () => import("@/views/portal/ConsentView.vue"),
     meta: { public: true },
   },
+  // The client portal (Phase 6). Same reasoning as the two above and one more: the
+  // person opening it is a client of the practice, not a user of this product, and
+  // making them meet a login screen would defeat the point of sending a link.
+  {
+    path: "/p/v/:token",
+    name: "portal-client",
+    component: () => import("@/views/portal/ClientView.vue"),
+    meta: { public: true },
+  },
   {
     path: "/",
     component: () => import("@/layouts/AppShell.vue"),
@@ -570,6 +579,7 @@ const routes: RouteRecordRaw[] = [
       { path: "secretarial/compliance", name: "secretarial-compliance", component: () => import("@/views/secretarial/ComplianceCalendarView.vue") },
       { path: "secretarial/tasks", name: "secretarial-tasks", component: () => import("@/views/secretarial/TasksView.vue") },
       { path: "secretarial/approvals", name: "secretarial-approvals", component: () => import("@/views/secretarial/ApprovalsView.vue") },
+      { path: "secretarial/client-access", name: "secretarial-client-access", component: () => import("@/views/secretarial/ClientPortalView.vue") },
       { path: "secretarial/rules", name: "secretarial-rules", component: () => import("@/views/secretarial/RulesReviewView.vue") },
       { path: "secretarial/access", name: "secretarial-access", component: () => import("@/views/secretarial/EngagementsView.vue") },
       // Phases 2-3 — the document engine and the governance thread.
