@@ -816,3 +816,119 @@ async def test_derived_only_grants_the_figures_and_nothing_else(ctx):
 
     resp = await client.get(f"{API}/secretarial/entities", headers=delegate)
     assert resp.status_code == 403, resp.text
+
+
+# --- "What did they look at" -------------------------------------------------------
+
+
+async def test_the_client_can_see_what_the_firm_did_in_their_account(ctx):
+    """Plan §2.2.1's bargain has two halves. The client is told in plain words that a
+    firm can read their books before they accept — that part already existed — and
+    the reading itself is recorded, which is this."""
+    client, client_company, admin_headers = ctx
+    firm = await _second_company(client, admin_headers, "Watched CS", "WTCS")
+    entity_id = await _client_entity_id(client, admin_headers)
+    firm_user, firm_headers = await _new_login(client, admin_headers, "watched@example.com", firm["id"])
+
+    engagement = await _grant(
+        client, admin_headers, entity_id=entity_id, firm_id=firm["id"],
+        user_ids=[firm_user["id"]], financial_access="none",
+    )
+    delegate = await _switch(client, firm_headers, client_company["id"])
+
+    resp = await client.patch(
+        f"{API}/secretarial/entities/{entity_id}",
+        json={"notes": "Minutes book reviewed"},
+        headers=delegate,
+    )
+    assert resp.status_code == 200, resp.text
+
+    activity = await client.get(
+        f"{API}/secretarial/engagements/{engagement['id']}/activity", headers=admin_headers
+    )
+    assert activity.status_code == 200, activity.text
+    rows = activity.json()
+    assert rows, "the firm's change should be visible to the client"
+    assert any(r["what"] == "Secretarial Entity" and r["action"] == "UPDATE" for r in rows), rows
+    assert all(r["user_id"] == firm_user["id"] for r in rows), rows
+
+
+async def test_the_activity_log_holds_nothing_the_client_did_themselves(ctx):
+    """The log answers "what did my CS do", so it must not fill up with the client's
+    own work — which is exactly what would happen if it keyed on the tenant rather
+    than on acting_company_id."""
+    client, client_company, admin_headers = ctx
+    firm = await _second_company(client, admin_headers, "Quiet CS", "QTCS")
+    entity_id = await _client_entity_id(client, admin_headers)
+    firm_user, _firm_headers = await _new_login(client, admin_headers, "quiet@example.com", firm["id"])
+    engagement = await _grant(
+        client, admin_headers, entity_id=entity_id, firm_id=firm["id"],
+        user_ids=[firm_user["id"]], financial_access="none",
+    )
+
+    resp = await client.patch(
+        f"{API}/secretarial/entities/{entity_id}",
+        json={"notes": "Changed by the company's own staff"},
+        headers=admin_headers,
+    )
+    assert resp.status_code == 200, resp.text
+
+    activity = await client.get(
+        f"{API}/secretarial/engagements/{engagement['id']}/activity", headers=admin_headers
+    )
+    assert activity.status_code == 200, activity.text
+    assert activity.json() == []
+
+
+async def test_a_coarse_read_entry_is_deduplicated(ctx):
+    """A report screen that polls, or a user paging a ledger, must not bury the log
+    in near-identical rows — that makes "did they look at my books" harder to
+    answer, not easier."""
+    from app.core.database import async_session_factory, set_company_context
+    from app.services.secretarial import access_log
+
+    client, client_company, admin_headers = ctx
+    firm = await _second_company(client, admin_headers, "Chatty CS", "CHCS")
+    entity_id = await _client_entity_id(client, admin_headers)
+    firm_user, _ = await _new_login(client, admin_headers, "chatty@example.com", firm["id"])
+    engagement = await _grant(
+        client, admin_headers, entity_id=entity_id, firm_id=firm["id"],
+        user_ids=[firm_user["id"]], financial_access="ledger_read", scope="both",
+    )
+
+    import uuid as _uuid
+
+    async with async_session_factory() as db:
+        await set_company_context(db, client_company["id"])
+        kwargs = {
+            "label": "General ledger",
+            "user_id": _uuid.UUID(firm_user["id"]),
+            "company_id": _uuid.UUID(client_company["id"]),
+            "acting_company_id": _uuid.UUID(firm["id"]),
+        }
+        assert await access_log.record(db, **kwargs) is True
+        assert await access_log.record(db, **kwargs) is False
+        assert await access_log.record(db, **kwargs) is False
+        await db.commit()
+
+    activity = await client.get(
+        f"{API}/secretarial/engagements/{engagement['id']}/activity", headers=admin_headers
+    )
+    assert activity.status_code == 200, activity.text
+    ledger_rows = [r for r in activity.json() if r["what"] == "General ledger"]
+    assert len(ledger_rows) == 1, ledger_rows
+
+
+def test_only_financial_paths_count_as_a_read():
+    """classify() decides what the middleware records at all, so its boundaries are
+    worth pinning: the books yes, the secretarial module no — a delegated CS doing
+    the statutory work they were engaged for is not something to log as snooping."""
+    from app.services.secretarial import access_log
+
+    assert access_log.classify("/api/v1/reports/general-ledger") == "General ledger"
+    assert access_log.classify("/api/v1/reports/trial-balance") == "Trial balance"
+    assert access_log.classify("/api/v1/journal-entries") == "Journal entries"
+    assert access_log.classify("/api/v1/bank-transactions") == "Bank transactions"
+    assert access_log.classify("/api/v1/secretarial/entities") is None
+    assert access_log.classify("/api/v1/secretarial/meetings") is None
+    assert access_log.classify("/health") is None

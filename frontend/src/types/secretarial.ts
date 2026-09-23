@@ -4,7 +4,23 @@
 
 export type EntityKind = "company" | "llp";
 export type TenantProfile = "practice" | "business";
-export type FinancialAccess = "none" | "derived_only" | "reports_read" | "ledger_read";
+// "ledger_write" is the one write-capable rung, and it is only selectable on an
+// accounting- or both-scoped grant — enforced in the service layer and by a DB
+// CHECK constraint, not by this type.
+export type FinancialAccess =
+  | "none"
+  | "derived_only"
+  | "reports_read"
+  | "ledger_read"
+  | "ledger_write";
+
+// Which professional relationship a grant represents, and therefore which half of
+// secretarial_access/financial_access actually projects anything.
+export type EngagementScope = "secretarial" | "accounting" | "both";
+
+// Which side proposed the relationship. Access still only ever goes live through an
+// act of the client; this records who asked.
+export type InvitationSide = "client" | "firm";
 export type RoleType =
   | "director"
   | "designated_partner"
@@ -142,10 +158,14 @@ export interface Engagement {
   secretarial_access: string;
   financial_access: FinancialAccess;
   include_banking: boolean;
+  scope: EngagementScope;
   status: string;
   starts_on: string | null;
   ends_on: string | null;
   ended_reason: string | null;
+  suspended_at: string | null;
+  suspended_reason: string | null;
+  initiated_by: InvitationSide;
   projected_roles: string[] | null;
   granted_user_ids: string[] | null;
 }
@@ -155,6 +175,55 @@ export interface AccessSummary {
   financial: string;
   banking: string;
   warnings: string[];
+}
+
+/** One thing a delegated firm did. `what` is already plain words — a doctype name,
+ *  or a label like "General ledger" for a coarse read — so the screen never has to
+ *  translate an enum for the person who most needs to understand it. */
+export interface AccessActivityRow {
+  at: string;
+  action: string;
+  what: string;
+  document_id: string | null;
+  user_id: string | null;
+}
+
+export interface EngagementInvitation {
+  id: string;
+  issued_by_company_id: string;
+  issued_by_name: string | null;
+  side: InvitationSide;
+  entity_id: string | null;
+  entity_name: string | null;
+  scope: EngagementScope;
+  secretarial_access: string;
+  financial_access: FinancialAccess;
+  include_banking: boolean;
+  status: string;
+  expires_at: string;
+  redeemed_at: string | null;
+  engagement_id: string | null;
+  message: string | null;
+}
+
+/** The only response that ever carries the code — it is stored hashed, so this is
+ *  the one chance to copy it. */
+export interface EngagementInvitationIssued {
+  invitation: EngagementInvitation;
+  code: string;
+  access_summary: AccessSummary;
+}
+
+export interface EngagementInvitationPreview {
+  side: InvitationSide;
+  issued_by_name: string | null;
+  entity_name: string | null;
+  scope: EngagementScope;
+  expires_at: string;
+  message: string | null;
+  /** True for a firm's request: the client has to say which entity it covers. */
+  needs_entity_choice: boolean;
+  access_summary: AccessSummary;
 }
 
 export interface PracticeClient {

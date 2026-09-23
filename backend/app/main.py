@@ -77,7 +77,50 @@ def create_app() -> FastAPI:
         request_ip_var.set(request.client.host if request.client else None)
         response = await call_next(request)
         response.headers["X-Trace-Id"] = trace_id
+        await _record_delegated_read(request, response)
         return response
+
+    async def _record_delegated_read(request: Request, response) -> None:
+        """Plan §2.2.1: a delegated firm reading the client's books is recorded.
+
+        Runs *after* the handler, so a request that was refused or failed never
+        appears as a read that happened. The contextvars it reads were set by
+        ``get_tenant_db`` during the handler and are still in scope here, which is
+        what lets one place cover every financial surface without each router
+        remembering to.
+
+        Failures are swallowed: a log this feature writes must never be the reason
+        a report the user asked for fails to arrive.
+        """
+        from app.services.audit import acting_company_var
+
+        acting_company_id = acting_company_var.get()
+        if acting_company_id is None or request.method != "GET":
+            return
+        if response.status_code >= 400:
+            return
+        from app.core.security import current_user_var
+        from app.services.secretarial import access_log
+
+        label = access_log.classify(request.url.path)
+        user = current_user_var.get()
+        if label is None or user is None or user.company_id is None:
+            return
+        try:
+            from app.core.database import async_session_factory, set_company_context
+
+            async with async_session_factory() as db:
+                await set_company_context(db, user.company_id)
+                await access_log.record(
+                    db,
+                    label=label,
+                    user_id=user.id,
+                    company_id=user.company_id,
+                    acting_company_id=acting_company_id,
+                )
+                await db.commit()
+        except Exception:  # noqa: BLE001 — never fail a response over its own audit row
+            logger.warning("delegated_read_log_failed", path=request.url.path)
 
     @app.exception_handler(AppError)
     async def app_error_handler(_request: Request, exc: AppError) -> JSONResponse:

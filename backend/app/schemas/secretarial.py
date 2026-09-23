@@ -401,6 +401,19 @@ class AccessSummary(BaseModel):
     warnings: list[str] = Field(default_factory=list)
 
 
+class AccessActivityRow(BaseModel):
+    """One thing a delegated firm did. ``what`` is already plain words — either a
+    doctype name or, for a coarse read, a label like "General ledger" — so the
+    screen never has to translate an enum for the person who most needs to
+    understand it."""
+
+    at: datetime
+    action: str
+    what: str
+    document_id: uuid.UUID | None
+    user_id: uuid.UUID | None
+
+
 # --- Practice roster --------------------------------------------------------------
 
 

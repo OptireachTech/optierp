@@ -17,6 +17,7 @@ from app.core.rate_limit import rate_limit_invitation_redeem
 from app.core.security import CurrentUser, get_tenant_db
 from app.schemas.common import ListResponse
 from app.schemas.secretarial import (
+    AccessActivityRow,
     AccessSummary,
     EngagementCreate,
     EngagementEndIn,
@@ -31,6 +32,7 @@ from app.schemas.secretarial import (
     PracticeClientRow,
     PracticeClientUpdate,
 )
+from app.services.secretarial import access_log
 from app.services.secretarial import engagement as service
 from app.services.secretarial import invitations as invitation_service
 from app.services.secretarial import roster as roster_service
@@ -168,6 +170,45 @@ async def update_engagement(
     return EngagementResponse.model_validate(
         await service.update_engagement(db, engagement_id, payload, current_user)
     )
+
+
+@router.get(
+    "/engagements/{engagement_id}/activity",
+    response_model=list[AccessActivityRow],
+    summary="What this firm has actually done in your account",
+    description=(
+        "The other half of plan §2.2.1's bargain: a client told that a firm can read "
+        "their books is also told what the firm read. Coarse by design — 'general "
+        "ledger queried', not which rows — because a row-level log of a ledger is one "
+        "nobody can answer a question from, and a second permanent copy of the data.\n\n"
+        "Writes appear here too, carrying the same `acting_company_id`, so one list "
+        "answers 'what has my CS been doing' for reads and changes alike."
+    ),
+)
+async def engagement_activity(
+    engagement_id: uuid.UUID,
+    current_user: Annotated[CurrentUser, Depends(require_permission(DOCTYPE, "read"))],
+    db: Annotated[AsyncSession, Depends(get_tenant_db)],
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+) -> list[AccessActivityRow]:
+    assert current_user.company_id is not None
+    engagement = await service.get_engagement(db, engagement_id, current_user.company_id)
+    rows = await access_log.activity(
+        db,
+        company_id=engagement.client_company_id,
+        firm_company_id=engagement.firm_company_id,
+        limit=limit,
+    )
+    return [
+        AccessActivityRow(
+            at=row.creation,
+            action=row.action,
+            what=row.doctype,
+            document_id=row.document_id,
+            user_id=row.user_id,
+        )
+        for row in rows
+    ]
 
 
 @router.post(
