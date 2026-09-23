@@ -1,6 +1,7 @@
 # Module 13 — Company Secretarial & Governance: gap & plan
 
-**Status:** Phases 0–5 engineering **BUILT** (migrations `0094`–`0101`; Phase 4 tables shipped in `0096`, Phase 5 in `0100`). Phase 6 not started. Demo click-through: `scripts.seed_secretarial_demo` + `scripts.seed_secretarial_scenario` + `scripts.seed_secretarial_deep`.
+**Status:** Phases 0–6 engineering **BUILT** (migrations `0094`–`0113`; Phase 4 tables shipped in `0096`, Phase 5 in `0100`, Phase 6 across `0110`–`0113`). Demo click-through: `scripts.seed_secretarial_demo` + `scripts.seed_secretarial_scenario` + `scripts.seed_secretarial_deep`.
+**End-user documentation:** [SECRETARIAL_USER_GUIDE.md](SECRETARIAL_USER_GUIDE.md) — both personas, step by step.
 **Source brief:** [cosecoffice-technical-teardown.md](cosecoffice-technical-teardown.md) — competitor teardown; §§11–12, 17–19 there are recommendations, not observed internals.
 **Migrations:** `0094` onwards. **Branch:** `develop` / `feat/ocr` (Module 13 landed on `develop`).
 
@@ -98,7 +99,19 @@ secretarial_engagements(
 ```
 
 The engagement is the source of truth; `user_roles` rows in the client's tenant are its
-**projection**, created on activation and deleted on revoke. Consequences to enforce:
+**projection**. Note the projection is a **union over live grants**, not one set per grant:
+a role row is keyed `(user, role, company)`, so two engagements from one client to one firm
+want the same row. Appending on activation violates the unique index and deleting on
+revocation takes the sibling's access down with it — so the rows are recomputed
+(`engagement._resync_roles`), which is idempotent and cannot drift.
+
+Either side may now **propose** a relationship through `engagement_invitations` (`0109`):
+a practice genuinely cannot see a prospective client's `entity_id`, so "the CS onboards the
+client" had no expression in the product at all. Access still only goes live through an act
+of the client — they either issued the invitation or redeemed one. What moved is who does
+the paperwork.
+
+Consequences to enforce:
 
 - Delegated users get **company-scoped roles only** — never a global (`company_id IS NULL`)
   role, which `get_user_roles` would otherwise apply to every tenant.
@@ -606,6 +619,11 @@ Two additions the existing engine does not have, both needed:
 
 1. **Per-entity access lists** — `user_entity_access(user_id, entity_id)`, checked in the
    entity resolver. Without it a practice firm cannot separate associates by client.
+   **Shipped in `0109`.** The rule: a user with no rows is unrestricted, a user with any row
+   is confined to those entities — which is what made it safe to add to a live database,
+   since every existing user has zero rows. Enforced at two chokepoints, `common.get_entity`
+   for the single-record path and an explicit `scope_entities()` line in each list query,
+   because a list with no entity filter names no entity for `get_entity` to check.
 2. **Capability tokens for non-user principals** (§2.9) — directors are not users and
    must never become users.
 
@@ -670,25 +688,30 @@ Block-tree schema (§2.6) + content-pack loader, **PDF renderer only**, letterhe
 document library with versioning, guided event forms, New version (regenerate). Packs
 seed as `draft`; `seed_secretarial_scenario` publishes them with a placeholder reviewer
 so Generate actually produces a PDF.
-**Still open:** `render_docx.py` (Phase 6). Byte-identical re-download is the HTML/PDF
-path, not a stored blob.
+**Closed 2026-09-23:** `render_docx.py` ships, over the same block tree and with no pack
+changed — which is the whole payoff of §2.6's refusal to let packs be authored as HTML.
+Byte-identical re-download is the HTML/PDF path, not a stored blob.
 
 ### Phase 3 — Governance · `0096`+`0097` · ✅ **BUILT 2026-08-18** *(the moat)*
 Meetings (BM/AGM/EGM/committee) with agenda · SS-1/SS-2 date math and minutes-book
 numbering · notice/minutes/attendance from one agenda · tracked circulation with
 tokenised links · **director portal** (`0097` token lookup) · circular resolutions with
 the Rule 5 gate · CTC with issuance log.
-**Still open:** the full “circulate → phone consent → auto-pass → auto ratification
-agenda → CTC” thread is wired but needs live emails on directors to exercise end-to-end
-without the API; demo seed creates the draft meeting and both circulars (one eligible,
-one Rule-5 blocked).
+**Correction (2026-09-23):** this section previously listed the expiry sweeper,
+auto-ratification and CTC prefill as open. All three were in fact built —
+`circular.sweep_expired` (driven nightly by `jobs/secretarial_reminders.py`),
+`circular.ratify` (which creates a board meeting when none is scheduled), and
+`ctc.prefill`'s `passage_mode == "circular"` branch. The demo seed creates the draft
+meeting and both circulars (one eligible, one Rule-5 blocked).
 
 ### Phase 4 — Compliance engine & filings · `0096` (not a separate `0098`) · ✅ **BUILT 2026-08-18**
 Financial-facts interface (ledger-derived and manual), applicability AST, filings with
 form/SRN/challan and an evidence-chain walk. UI: **Financial figures**
 (`/secretarial/facts`) plus the same panel on Company details.
-**Still open:** nightly on-change re-evaluation of the calendar when facts cross a
-threshold is generate-on-demand, not a watcher.
+**Closed 2026-09-23:** saving financial figures now re-evaluates that entity's calendar
+for the same year, hooked at `financial_facts._store()` — the single chokepoint both the
+ledger-derived and manual paths funnel through, so neither can skip it. Additive only:
+nothing is removed on the strength of a number moving.
 
 ### Phase 5 — Capital & s.186 · `0100` · ✅ **BUILT 2026-08-21**
 SH-4 wrapper on the accounts `ShareTransfer`, SH-1 certificates with serialised
@@ -719,11 +742,26 @@ collided with its first board meeting; and `transition(…, "held", on_date=…)
 date, stamping a meeting recorded after the fact with today and starting the SS-1 minutes
 clocks from the wrong day.
 
-### Phase 6 — Practice & differentiation · `0102` · ~3.5 weeks · ❌ not started
-Task manager with checklist templates, maker–checker approvals, read-only client portal,
-`transfer_entity_ownership()` (managed → delegated promotion), **DOCX renderer**, AI
-drafting at declared slots, MCA import adapters (manual + Excel + provider seam), e-sign
-seam, WhatsApp channel.
+### Phase 6 — Practice & differentiation · `0110`–`0113` · ✅ **BUILT 2026-09-23**
+Task manager with checklist templates (9 seeded, each step carrying its statutory timing),
+maker–checker approvals, read-only client portal, `transfer_entity_ownership()`
+(managed → delegated promotion), **DOCX renderer** (python-docx over the same block tree),
+MCA import adapters (manual + Excel + provider seam).
+
+**Still open:** AI drafting at declared slots, e-sign seam, WhatsApp channel.
+
+**Three decisions worth knowing before editing:**
+
+* **A task is not an obligation.** The calendar says what the Act requires; a task says who
+  picked it up. Cancelling work must never make a deadline disappear, so a task *points at*
+  an item and the calendar stays the system of record.
+* **Maker–checker is off by default.** A sole practitioner forced to find a second approver
+  could never issue a CTC, and a control that has to be worked around is worse than none.
+  The checker can never be the maker, enforced on identity regardless of permissions.
+* **Ownership transfer discovers its tables from the ORM**, not from a list. A stale list
+  fails *silently*, and the rows it forgot stay readable to the old owner —
+  `test_secretarial_practice.py` asserts every entity-scoped table is either moved or named
+  in an explicit exclusion.
 
 **Total: ~19 weeks** of focused work for the full scope. Phases 0–3 (~11 weeks) are the
 competitive core; 4–6 are where OptiReach passes the competitor rather than matching it.
