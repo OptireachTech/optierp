@@ -568,6 +568,8 @@ const routes: RouteRecordRaw[] = [
       { path: "secretarial/directors", name: "secretarial-directors", component: () => import("@/views/secretarial/DirectorsView.vue") },
       { path: "secretarial/registers/:slug", name: "secretarial-register", component: () => import("@/views/secretarial/RegisterView.vue"), props: true },
       { path: "secretarial/compliance", name: "secretarial-compliance", component: () => import("@/views/secretarial/ComplianceCalendarView.vue") },
+      { path: "secretarial/tasks", name: "secretarial-tasks", component: () => import("@/views/secretarial/TasksView.vue") },
+      { path: "secretarial/approvals", name: "secretarial-approvals", component: () => import("@/views/secretarial/ApprovalsView.vue") },
       { path: "secretarial/rules", name: "secretarial-rules", component: () => import("@/views/secretarial/RulesReviewView.vue") },
       { path: "secretarial/access", name: "secretarial-access", component: () => import("@/views/secretarial/EngagementsView.vue") },
       // Phases 2-3 — the document engine and the governance thread.

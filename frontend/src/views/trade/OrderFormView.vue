@@ -301,7 +301,10 @@ function newItemRow(): Record<string, unknown> {
   return { item_id: "", item_name: "", qty: 1, rate: null, uom: "", discount_percentage: 0, _uomOptions: [], _rowKey: rowKey() };
 }
 
-async function onItemChange(index: number): Promise<void> {
+// keepRate: an imported or scanned line already carries the rate printed on the
+// source document. That beats the price list, so skip rate resolution but still
+// fill in everything else the master supplies (sell/buy UOM, name, UOM options).
+async function onItemChange(index: number, opts: { keepRate?: boolean } = {}): Promise<void> {
   const row = items.value[index];
   const itemId = row?.item_id;
   if (!itemId) return; // free-text line: item_name already stored by the grid, no prefill
@@ -311,11 +314,13 @@ async function onItemChange(index: number): Promise<void> {
     (cfg.value.buying ? item?.purchase_uom : item?.sales_uom) || item?.stock_uom || "";
   const factor = stock.uomFactor(itemId, uom);
   let rate: number | null = row.rate ?? null;
-  try {
-    const resolved = await stock.resolveItemRate(itemId, cfg.value.buying);
-    rate = Number(resolved.rate) * factor; // resolved is per stock UOM
-  } catch {
-    // best-effort; backend re-resolves on save
+  if (!opts.keepRate) {
+    try {
+      const resolved = await stock.resolveItemRate(itemId, cfg.value.buying);
+      rate = Number(resolved.rate) * factor; // resolved is per stock UOM
+    } catch {
+      // best-effort; backend re-resolves on save
+    }
   }
   items.value = items.value.map((r, i) =>
     i === index
@@ -344,26 +349,40 @@ function acPayload(party: "customer" | "supplier"): Record<string, unknown> {
   };
 }
 
-// Import (CSV / OCR) → append catalog items to the grid. Unknown codes are
-// skipped because order lines require a real item.
-function applyImportedRows(rows: ImportedRow[]): void {
+// Import (CSV / OCR) → append rows to the grid. An unknown code still imports as
+// a free-text line (item_id null), same as a hand-typed one — dropping it here
+// silently lost scanned lines for items that are not in the master yet.
+async function applyImportedRows(rows: ImportedRow[]): Promise<void> {
   const additions: OrderItemIn[] = [];
   for (const r of rows) {
     const item = stock.items.find((it) => it.item_code.toLowerCase() === r.item_code.toLowerCase());
-    if (!item) continue;
     additions.push({
-      item_id: item.id,
+      // start from the same shape a hand-added row gets, so an imported line is
+      // not structurally thinner than a typed one
+      ...(newItemRow() as unknown as OrderItemIn),
+      item_id: item?.id ?? null,
+      item_name: item?.item_name ?? r.item_code,
       qty: Number(r.qty) || 1,
-      rate: r.rate != null ? Number(r.rate) : Number(item.standard_rate) || null,
-      uom: item.stock_uom,
-      _uomOptions: stock.uomOptionsFor(item.id),
+      rate: r.rate != null ? Number(r.rate) : Number(item?.standard_rate) || null,
+      uom: item?.stock_uom ?? null,
+      _uomOptions: item ? stock.uomOptionsFor(item.id) : [],
       _rowKey: rowKey(),
     });
   }
+  if (!additions.length) return;
   // keep real or in-progress lines (item chosen OR a rate already typed); drop only blank placeholders
-  if (additions.length) {
-    items.value = [...items.value.filter((i) => i.item_id || i.item_name || Number(i.rate)), ...additions];
-  }
+  const kept = items.value.filter((i) => i.item_id || i.item_name || Number(i.rate));
+  const firstNew = kept.length;
+  items.value = [...kept, ...additions];
+  // Run the same prefill a manual dropdown pick would. keepRate, because the rate
+  // read off the source document wins over the price list.
+  await Promise.all(
+    additions.map((row, i) =>
+      row.item_id
+        ? onItemChange(firstNew + i, { keepRate: rows[i]?.rate != null })
+        : Promise.resolve(),
+    ),
+  );
 }
 
 const money = (value: string | number | null | undefined): string =>

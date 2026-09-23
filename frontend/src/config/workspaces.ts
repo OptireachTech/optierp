@@ -836,6 +836,7 @@ const SECRETARIAL: WorkspaceConfig = {
           profiles: ["business"],
         },
         { label: "Compliance calendar", to: "/secretarial/compliance", icon: "🗓" },
+        { label: "Work", to: "/secretarial/tasks", icon: "☑" },
         { label: "Financial figures", to: "/secretarial/facts", icon: "₹" },
       ],
     },
@@ -874,6 +875,7 @@ const SECRETARIAL: WorkspaceConfig = {
       title: "Setup",
       items: [
         { label: "Statutory content review", to: "/secretarial/rules" },
+        { label: "Approvals", to: "/secretarial/approvals" },
         // Same screen, named for who is reading it: a business is hiring a CS,
         // a practice is seeing which clients have hired them.
         { label: "My CS", to: "/secretarial/access", profiles: ["business"] },
@@ -905,6 +907,7 @@ const SECRETARIAL: WorkspaceConfig = {
       title: "Compliance",
       links: [
         { label: "Calendar", to: "/secretarial/compliance" },
+        { label: "Work & checklists", to: "/secretarial/tasks" },
         { label: "Financial figures", to: "/secretarial/facts" },
         { label: "Statutory content review", to: "/secretarial/rules" },
       ],
@@ -924,6 +927,7 @@ const SECRETARIAL: WorkspaceConfig = {
       links: [
         { label: "Clients", to: "/secretarial/clients" },
         { label: "Who can access these records", to: "/secretarial/access" },
+        { label: "Approvals", to: "/secretarial/approvals" },
       ],
     },
   ],

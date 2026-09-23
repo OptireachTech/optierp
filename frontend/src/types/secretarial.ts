@@ -177,6 +177,71 @@ export interface AccessSummary {
   warnings: string[];
 }
 
+// --- Phase 6: practice operations -------------------------------------------------
+
+export type TaskStatus = "open" | "in_progress" | "blocked" | "done" | "cancelled";
+export type TaskPriority = "low" | "normal" | "high" | "urgent";
+
+export interface SecretarialTask {
+  id: string;
+  creation: string;
+  /** Null for practice-level work that spans entities or precedes one existing. */
+  entity_id: string | null;
+  entity_name: string | null;
+  /** The obligation this work is for, when there is one. The calendar, not this
+   *  card, stays the record of what is due. */
+  item_id: string | null;
+  title: string;
+  description: string | null;
+  task_type: string | null;
+  status: TaskStatus;
+  priority: TaskPriority;
+  assigned_to_user_id: string | null;
+  due_on: string | null;
+  started_on: string | null;
+  completed_on: string | null;
+  blocked_reason: string | null;
+  notes: string | null;
+  checklist_done: number;
+  checklist_total: number;
+}
+
+export interface ChecklistItem {
+  id: string;
+  task_id: string;
+  seq: number;
+  label: string;
+  /** The timing the step is governed by — the part of a checklist worth more than
+   *  a to-do list. */
+  statutory_note: string | null;
+  is_done: boolean;
+  done_at: string | null;
+  done_by: string | null;
+}
+
+export interface TaskTemplate {
+  code: string;
+  title: string;
+  matches_rule_codes: string[];
+  item_count: number;
+}
+
+export interface SecretarialApproval {
+  id: string;
+  creation: string;
+  action: string;
+  doctype: string;
+  document_id: string;
+  entity_id: string | null;
+  status: "pending" | "approved" | "rejected" | "withdrawn";
+  requested_by: string | null;
+  requested_reason: string | null;
+  decided_by: string | null;
+  decided_at: string | null;
+  decision_note: string | null;
+  summary: string | null;
+}
+
 /** One thing a delegated firm did. `what` is already plain words — a doctype name,
  *  or a label like "General ledger" for a coarse read — so the screen never has to
  *  translate an enum for the person who most needs to understand it. */
