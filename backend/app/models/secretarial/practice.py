@@ -139,6 +139,44 @@ class SecretarialTaskChecklistItem(Base, DocumentMixin, CompanyScopedMixin):
     )
 
 
+class SecretarialMcaSnapshot(Base, DocumentMixin, CompanyScopedMixin):
+    """What a source said about MCA data, and when. Append-only.
+
+    Deliberately not "the MCA record". Plan §11 cuts scraping outright, so what
+    arrives here came from a spreadsheet the user exported or a screen they were
+    looking at — and MCA master data goes stale, disagrees with a register somebody
+    maintains by hand, and is occasionally wrong. Keeping the capture separate from
+    the application of it lets a firm say "this is what the portal showed on 14
+    August" instead of silently overwriting their own records, and lets them
+    disagree with it on the record.
+
+    ``applied_at`` is what separates "we have this" from "we have acted on this".
+    """
+
+    __tablename__ = "secretarial_mca_snapshots"
+    __table_args__ = (
+        Index("ix_secretarial_mca_snapshots_entity", "entity_id", "kind", "captured_at"),
+        Index("ix_secretarial_mca_snapshots_cin", "company_id", "cin"),
+    )
+
+    entity_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("secretarial_entities.id", ondelete="CASCADE")
+    )
+    kind: Mapped[str] = mapped_column(String(30), nullable=False)
+    source: Mapped[str] = mapped_column(String(20), nullable=False)
+    cin: Mapped[str | None] = mapped_column(String(21))
+    din: Mapped[str | None] = mapped_column(String(8))
+    payload: Mapped[dict | None] = mapped_column(JSONB)
+    row_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    file_name: Mapped[str | None] = mapped_column(String(255))
+    note: Mapped[str | None] = mapped_column(Text)
+    captured_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), nullable=False)
+    applied_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
+    applied_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+
+
 class SecretarialApproval(Base, DocumentMixin, CompanyScopedMixin):
     """A request for a second signature on one action, and its outcome.
 

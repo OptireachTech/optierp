@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import date, datetime
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -164,3 +164,70 @@ class OwnershipTransferOut(BaseModel):
     to_company_id: uuid.UUID
     engagement_id: uuid.UUID | None
     message: str
+
+
+# --- MCA import --------------------------------------------------------------------
+
+McaSnapshotKind = Literal["company_master", "director_data"]
+
+
+class McaImportIn(BaseModel):
+    """A base64 .xlsx or .csv. Base64 in a JSON body rather than multipart because
+    that is what every other import surface in this codebase already takes, and one
+    upload convention beats two."""
+
+    kind: McaSnapshotKind
+    content_base64: str = Field(min_length=1)
+    file_name: str | None = Field(default=None, max_length=255)
+    # Set when the file is about one entity. A Director Data export names many, so
+    # it belongs to the tenant rather than to any one of them.
+    entity_id: uuid.UUID | None = None
+    din: str | None = Field(default=None, max_length=12)
+    note: str | None = None
+
+
+class McaManualCompanyIn(BaseModel):
+    """Details read off the MCA portal by a human. The path that always works, and
+    the reason nothing in this module blocks on an external service."""
+
+    entity_id: uuid.UUID | None = None
+    cin: str | None = Field(default=None, max_length=21)
+    entity_name: str | None = Field(default=None, max_length=200)
+    incorporated_on: date | None = None
+    registered_office: str | None = None
+    email: str | None = Field(default=None, max_length=140)
+    entity_class: str | None = Field(default=None, max_length=60)
+    status: str | None = Field(default=None, max_length=60)
+    note: str | None = None
+
+
+class McaApplyCompanyIn(BaseModel):
+    entity_id: uuid.UUID
+    # Off by default: a firm's own carefully typed registered office beats whatever
+    # the portal last said, and the call reports what it skipped.
+    overwrite: bool = False
+
+
+class McaApplyDirectorsIn(BaseModel):
+    # Set to apply every row to one entity regardless of the CIN on it — the case
+    # where a firm exported one company's directors and the CIN column is missing.
+    entity_id: uuid.UUID | None = None
+    create_missing_people: bool = True
+
+
+class McaSnapshotOut(DocumentMeta):
+    entity_id: uuid.UUID | None
+    kind: str
+    source: str
+    cin: str | None
+    din: str | None
+    row_count: int
+    file_name: str | None
+    note: str | None
+    captured_at: datetime
+    # What separates "we have this" from "we have acted on this".
+    applied_at: datetime | None
+    applied_by: uuid.UUID | None
+    # Filled only by the single-snapshot route; a list of captures does not need
+    # every row of every file.
+    rows: list[dict[str, Any]] = Field(default_factory=list)

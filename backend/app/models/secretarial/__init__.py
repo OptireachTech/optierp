@@ -106,6 +106,7 @@ from app.models.secretarial.practice import (
     TASK_PRIORITIES,
     TASK_STATUSES,
     SecretarialApproval,
+    SecretarialMcaSnapshot,
     SecretarialTask,
     SecretarialTaskChecklistItem,
 )
@@ -193,6 +194,7 @@ __all__ = [
     "SecretarialDsc",
     "SecretarialEntity",
     "SecretarialGroupLink",
+    "SecretarialMcaSnapshot",
     "SecretarialMember",
     "SecretarialPerson",
     "SecretarialRelatedParty",
