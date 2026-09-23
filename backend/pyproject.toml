@@ -27,6 +27,16 @@ dependencies = [
     # PDF engine for document printing (Section 4.5). Needs native libs (Pango/Cairo/
     # gdk-pixbuf) — installed in the Docker image. MANUAL_REVIEW: WeasyPrint (vs. wkhtmltopdf).
     "weasyprint>=63",
+    # Word output for the Secretarial module's content packs (plan §2.6). Pure
+    # Python and MIT-licensed, so unlike WeasyPrint it adds nothing to the CI image.
+    # The mature option rather than a hand-rolled OOXML writer: a .docx is a zip of
+    # schema-bound XML parts, and getting numbering, table grids and section headers
+    # right by hand is a project, not a file format.
+    #
+    # It renders the same block tree render_html.py does — that tree was kept
+    # format-neutral from the start precisely so this could be added without
+    # rewriting a single content pack.
+    "python-docx>=1.1",
     # Object storage (Privacy Phase 2 — attachments, app/services/storage.py). S3-compatible;
     # MinIO locally, any S3-compatible endpoint in production. Async-native, matching this
     # codebase's async-first design (vs. sync boto3 in a thread pool).

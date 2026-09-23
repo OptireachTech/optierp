@@ -34,7 +34,7 @@ from app.services.audit import log_audit, serialize_document
 from app.services.pagination import paginate
 from app.services.secretarial import blocks as block_lib
 from app.services.secretarial import content as content_service
-from app.services.secretarial import render_html
+from app.services.secretarial import render_docx, render_html
 from app.services.secretarial.common import get_entity, scope_entities
 
 _DOCTYPE = "Secretarial Document"
@@ -497,4 +497,12 @@ async def render(
 
     if fmt == "html":
         return render_html.render_html(**kwargs), f"{slug}-{stamp}.html", "text/html"
+    if fmt == "docx":
+        # Same tree, same order, same numbering — which is exactly why blocks.py
+        # refused to let packs be authored as HTML in the first place (plan §2.6).
+        return (
+            render_docx.render_docx(**kwargs),
+            f"{slug}-{stamp}.docx",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        )
     return render_html.render_pdf(**kwargs), f"{slug}-{stamp}.pdf", "application/pdf"
