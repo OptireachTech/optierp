@@ -551,6 +551,17 @@ async def _project_roles(db: AsyncSession, engagement: Engagement) -> list[str]:
     return roles_for(engagement)
 
 
+async def project_for_transfer(db: AsyncSession, engagement: Engagement) -> list[str]:
+    """``_project_roles`` under a public name, for ``services.secretarial.ownership``.
+
+    That module creates a grant as part of re-homing an entity rather than through
+    the ordinary client-issued path, so it needs the projection without the
+    surrounding create/activate flow — and should not be reaching into a private
+    helper to get it.
+    """
+    return await _project_roles(db, engagement)
+
+
 async def _clear_roles(db: AsyncSession, engagement: Engagement) -> None:
     """Withdraw this grant: drop its entity access outright, and recompute roles from
     whatever other live grants remain.

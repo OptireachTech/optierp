@@ -17,6 +17,7 @@ from app.core.logging import configure_logging, get_logger, new_trace_id
 from app.core.scheduler import shutdown_scheduler, start_scheduler
 from app.core.websocket import ws_manager
 from app.services.audit import request_ip_var
+from app.services.secretarial.approvals import ApprovalRequired
 
 logger = get_logger(__name__)
 
@@ -125,6 +126,30 @@ def create_app() -> FastAPI:
     @app.exception_handler(AppError)
     async def app_error_handler(_request: Request, exc: AppError) -> JSONResponse:
         return JSONResponse(status_code=exc.status_code, content=exc.envelope())
+
+    @app.exception_handler(ApprovalRequired)
+    async def approval_required_handler(
+        _request: Request, exc: ApprovalRequired
+    ) -> JSONResponse:
+        """A guarded action that needs a second signature has been *filed*, not
+        refused — 202, and the id of the request so the UI can say "submitted for
+        approval" and link to it.
+
+        A 4xx here would read as "you may not do this", which is the wrong thing to
+        tell someone who may, and who has just done the first half of doing it.
+        """
+        return JSONResponse(
+            status_code=202,
+            content={
+                "detail": (
+                    "Submitted for approval. Someone else at your firm has to approve "
+                    "this before it takes effect."
+                ),
+                "code": "ERR_APPROVAL_REQUIRED",
+                "approval_id": str(exc.approval.id),
+                "action": exc.approval.action,
+            },
+        )
 
     @app.exception_handler(RequestValidationError)
     async def validation_error_handler(

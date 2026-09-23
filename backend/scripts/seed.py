@@ -69,6 +69,10 @@ _SECRETARIAL_DOCTYPES = (
     "Secretarial Share Certificate",
     "Secretarial Capital Event",
     "Secretarial s.186 Entry",
+    # Phase 6 — practice operations. In the same tuple for the same reason the
+    # capital doctypes are: every role and engagement projection below is built by
+    # iterating it, so these inherit the whole matrix without a new rule.
+    "Secretarial Task",
 )
 
 _CS_FULL = ["read", "write", "create", "delete", "submit", "cancel", "print", "email", "report"]
@@ -118,6 +122,16 @@ _SECRETARIAL_PERMISSIONS: list[tuple[str, str, list[str]]] = [
     # A practice has to be able to *ask* a prospective client for access — issuing and
     # withdrawing an invitation is the firm side of the handshake, and without create
     # and cancel here the CS role can see engagements but never start one.
+    # Maker-checker. Deliberately NOT in _SECRETARIAL_DOCTYPES: the point of a
+    # second signature is that not everyone who can do the thing can also approve
+    # it. `submit` is the decision atom, and an associate does not get it — nor does
+    # any delegated role, because an outside firm approving its own work inside a
+    # client's tenant is the exact arrangement the control exists to prevent.
+    ("Company Secretary", "Secretarial Approval", ["read", "write", "submit", "report"]),
+    ("Compliance Reviewer", "Secretarial Approval", ["read", "write", "submit", "report"]),
+    ("Accounts Manager", "Secretarial Approval", ["read", "write", "submit", "report"]),
+    ("CS Associate", "Secretarial Approval", ["read", "write", "report"]),
+    ("CS Trainee", "Secretarial Approval", ["read", "report"]),
     ("Company Secretary", "Engagement Invitation", _CS_FULL),
     ("Accounts Manager", "Engagement Invitation", _CS_FULL),
     ("CS Associate", "Engagement Invitation", ["read", "report"]),

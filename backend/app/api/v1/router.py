@@ -64,6 +64,7 @@ from app.api.v1.secretarial import (
     engagements as secretarial_engagements,
     entities as secretarial_entities,
     persons as secretarial_persons,
+    practice as secretarial_practice,
     registers as secretarial_registers,
     workspace as secretarial_workspace,
 )
@@ -215,6 +216,7 @@ api_v1_router.include_router(secretarial_filings.router)
 # Unauthenticated by design: directors hold capability tokens, not accounts.
 api_v1_router.include_router(secretarial_portal.router)
 api_v1_router.include_router(secretarial_compliance.router)
+api_v1_router.include_router(secretarial_practice.router)
 api_v1_router.include_router(secretarial_engagements.router)
 api_v1_router.include_router(secretarial_persons.router)
 api_v1_router.include_router(secretarial_workspace.router)

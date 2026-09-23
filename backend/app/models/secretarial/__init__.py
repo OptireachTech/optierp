@@ -99,6 +99,16 @@ from app.models.secretarial.masters import (
     SecretarialMember,
     SecretarialRelatedParty,
 )
+from app.models.secretarial.practice import (
+    APPROVAL_ACTIONS,
+    APPROVAL_STATUSES,
+    TASK_CLOSED_STATUSES,
+    TASK_PRIORITIES,
+    TASK_STATUSES,
+    SecretarialApproval,
+    SecretarialTask,
+    SecretarialTaskChecklistItem,
+)
 from app.models.secretarial.persons import (
     ROLE_TYPES,
     SecretarialAppointment,
@@ -107,6 +117,11 @@ from app.models.secretarial.persons import (
 
 __all__ = [
     "ACCESS_SOURCES",
+    "APPROVAL_ACTIONS",
+    "APPROVAL_STATUSES",
+    "TASK_CLOSED_STATUSES",
+    "TASK_PRIORITIES",
+    "TASK_STATUSES",
     "CAPITAL_EVENT_STATUSES",
     "CAPITAL_EVENT_TYPES",
     "CERTIFICATE_ISSUE_TYPES",
@@ -181,6 +196,9 @@ __all__ = [
     "SecretarialMember",
     "SecretarialPerson",
     "SecretarialRelatedParty",
+    "SecretarialApproval",
     "SecretarialSettings",
+    "SecretarialTask",
+    "SecretarialTaskChecklistItem",
     "UserEntityAccess",
 ]

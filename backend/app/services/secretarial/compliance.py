@@ -34,6 +34,7 @@ from app.services.audit import log_audit, serialize_document
 from app.services.secretarial import applicability as applicability_engine
 from app.services.secretarial import content as content_service
 from app.services.secretarial import financial_facts as facts_service
+from app.services.secretarial import approvals
 from app.services.secretarial.common import (
     compute_due_date,
     fy_period,
@@ -293,6 +294,20 @@ async def update_item(
         raise ValidationError(
             "Waiving a statutory obligation needs a reason on the record",
             field="waived_reason",
+        )
+    if target_status == "waived" and item.status != "waived":
+        # Waiving says a statutory obligation will not be met and that this was a
+        # decision rather than an oversight. Worth a second signature where a firm
+        # has asked for one.
+        await approvals.guard(
+            db,
+            action="compliance.waive",
+            doctype=_DOCTYPE,
+            document_id=item.id,
+            entity_id=item.entity_id,
+            user=user,
+            summary=f"Waive {item.title} ({item.fy})",
+            payload={"waived_reason": data.get("waived_reason") or item.waived_reason},
         )
     if target_status in ("filed", "completed"):
         # Completion without evidence is how a calendar becomes fiction.
