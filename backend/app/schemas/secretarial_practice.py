@@ -140,30 +140,81 @@ class ApprovalSettingsIn(BaseModel):
 # --- Ownership transfer ------------------------------------------------------------
 
 
-class OwnershipTransferIn(BaseModel):
-    """Promote a managed client to a delegated one (plan §2.2).
+class TransferOfferCreate(BaseModel):
+    """The firm's offer to hand a managed client's records to their own account (plan §2.2).
 
-    ``keep_access`` converts the firm's ownership into an ordinary engagement.
-    Setting it false is a clean hand-off — the firm keeps nothing, which is what a
-    client changing advisers wants and what the firm should not be able to prevent.
+    Nothing moves when this is submitted. The firm receives a one-time code and gives it
+    to the client, whose account has to present it -- so the firm cannot push records, or
+    an engagement for its own staff, into an account that never asked for them.
+
+    ``keep_access`` decides what the firm holds afterwards: an ordinary engagement the
+    client can suspend or end, or nothing. Nothing is a legitimate answer -- a client
+    changing advisers is entitled to a clean hand-off.
     """
 
-    to_company_id: uuid.UUID
     keep_access: bool = True
     financial_access: Literal["none", "derived_only", "reports_read", "ledger_read"] = "none"
     grant_to_user_ids: list[uuid.UUID] = Field(default_factory=list)
-    # Typing the entity's name back is the confirmation step. This operation rewrites
-    # company_id across every secretarial table for one entity and there is no undo
-    # short of running it back the other way, so a misclick must not be enough.
+    # Typing the entity's name back is the confirmation step. Accepting the offer rewrites
+    # ownership of every record the entity has, and although the firm can withdraw an
+    # unaccepted offer, an accepted one cannot be undone from this side.
     confirm_entity_name: str = Field(min_length=1)
+    message: str | None = Field(default=None, max_length=1000)
+    expires_in_days: int | None = Field(default=None, ge=1, le=60)
 
 
-class OwnershipTransferOut(BaseModel):
-    entity_id: uuid.UUID
-    entity_name: str
+class TransferOfferResponse(DocumentMeta):
     from_company_id: uuid.UUID
-    to_company_id: uuid.UUID
+    from_name: str | None = None
+    entity_id: uuid.UUID
+    entity_name: str | None = None
+    keep_access: bool
+    financial_access: str
+    expires_at: datetime
+    status: str
+    accepted_at: datetime | None = None
+    accepted_by_company_id: uuid.UUID | None = None
+    message: str | None = None
+    result: dict[str, Any] | None = None
+
+
+class TransferOfferIssued(TransferOfferResponse):
+    """Returned once, at creation. Only the code's hash is stored, so this is the single
+    moment it can be read -- lose it and the firm withdraws the offer and issues another."""
+
+    code: str
+
+
+class TransferCodeIn(BaseModel):
+    code: str = Field(min_length=1, max_length=64)
+
+
+class TransferOfferPreview(BaseModel):
+    """What accepting would bring in and what the firm would keep, shown *before* anything
+    is committed. Same reasoning as the engagement preview: consent has to be informed by a
+    sentence the client can read, not an enum."""
+
+    from_name: str | None
+    entity_name: str | None
+    expires_at: datetime
+    message: str | None
+    counts: dict[str, int]
+    firm_keeps_access: bool
+    access_summary: str
+    # Set when accepting cannot currently succeed (e.g. the account already holds an entity
+    # with the same registration number). Shown, not thrown, so the client can fix it first.
+    warning: str | None = None
+
+
+class TransferAcceptOut(BaseModel):
+    entity_id: uuid.UUID
+    entity_name: str | None
+    from_company_id: uuid.UUID
     engagement_id: uuid.UUID | None
+    moved: dict[str, int]
+    persons_copied: int
+    persons_reused: int
+    attachments: int
     message: str
 
 

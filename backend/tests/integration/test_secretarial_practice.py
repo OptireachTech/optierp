@@ -1,10 +1,9 @@
-"""Integration: Phase 6 — the task board, maker–checker, and ownership transfer.
+"""Integration: Phase 6 — the task board and maker–checker.
 
 Three features that share one idea: a practice is a business with more than one
 person in it, and the module has to stop pretending otherwise. Tasks are how work
 is assigned rather than remembered; approvals are how a firm makes a second pair of
-eyes structural; ownership transfer is what happens when a client the firm has been
-carrying finally gets their own account.
+eyes structural. (Handing a client their own account is in test_entity_transfer.py.)
 
 The maker–checker tests use two real logins on purpose. Checking that an approval
 cannot be self-granted is meaningless with one user, and it is the single assertion
@@ -39,9 +38,6 @@ async def _roles_seeded(ctx):  # noqa: ARG001 — depended on for ordering; it b
         for name in (
             "Company Secretary",
             "CS Associate",
-            # An ownership transfer converts the firm's holding into an engagement,
-            # which projects these. user_roles.role is a real FK to roles.name, so
-            # the transfer fails outright if the rows are not there first.
             "Delegated CS Secretarial",
             "Delegated CS Observer",
             "Delegated CS Facts",
@@ -566,156 +562,6 @@ async def test_waiving_an_obligation_is_held_for_a_checker_once_the_gate_is_on(c
     assert again.status_code == 202, again.text
 
 
-# --- Ownership transfer ------------------------------------------------------------
-
-
-async def test_transferring_a_managed_client_moves_the_records_and_keeps_a_grant(ctx):
-    """Plan §2.2's promotion path. The firm holds a client's records because the
-    client was not an OptiReach customer; when they sign up, ownership moves to them
-    and the firm keeps an ordinary engagement they can revoke."""
-    from sqlalchemy import func, select
-
-    from app.core.database import async_session_factory, set_company_context
-    from app.models.secretarial import SecretarialComplianceItem, SecretarialEntity
-
-    client, firm_company, headers = ctx
-
-    # The client's own, brand-new tenant.
-    new_tenant = await client.post(
-        f"{API}/companies",
-        json={
-            "company_name": "Sunrise Textiles Pvt Ltd",
-            "abbr": "SUNT",
-            "default_currency": "INR",
-            "country_code": "IN",
-        },
-        headers=headers,
-    )
-    assert new_tenant.status_code == 201, new_tenant.text
-    to_company_id = new_tenant.json()["id"]
-
-    # A managed client: held in the firm's tenant, not linked to any company.
-    managed = await client.post(
-        f"{API}/secretarial/entities",
-        json={
-            "entity_name": "Sunrise Textiles Pvt Ltd",
-            "kind": "company",
-            "entity_class": "private",
-            "cin": "U17110MH2019PTC000111",
-        },
-        headers=headers,
-    )
-    assert managed.status_code == 201, managed.text
-    entity_id = managed.json()["id"]
-
-    await client.post(
-        f"{API}/secretarial/compliance/generate",
-        json={"fy": "2025-26", "entity_id": entity_id},
-        headers=headers,
-    )
-
-    async with async_session_factory() as db:
-        await set_company_context(db, firm_company["id"])
-        before = await db.scalar(
-            select(func.count())
-            .select_from(SecretarialComplianceItem)
-            .where(SecretarialComplianceItem.entity_id == uuid.UUID(entity_id))
-        )
-
-    # Typing the name back is the confirmation step — there is no undo.
-    wrong = await client.post(
-        f"{API}/secretarial/entities/{entity_id}/transfer-ownership",
-        json={"to_company_id": to_company_id, "confirm_entity_name": "Sunrise"},
-        headers=headers,
-    )
-    assert wrong.status_code == 422, wrong.text
-
-    resp = await client.post(
-        f"{API}/secretarial/entities/{entity_id}/transfer-ownership",
-        json={
-            "to_company_id": to_company_id,
-            "confirm_entity_name": "Sunrise Textiles Pvt Ltd",
-            "keep_access": True,
-        },
-        headers=headers,
-    )
-    assert resp.status_code == 200, resp.text
-    assert resp.json()["engagement_id"]
-    assert "revoke" in resp.json()["message"]
-
-    async with async_session_factory() as db:
-        # The entity now belongs to the client's tenant...
-        await set_company_context(db, to_company_id)
-        moved = await db.scalar(
-            select(SecretarialEntity).where(SecretarialEntity.id == uuid.UUID(entity_id))
-        )
-        assert moved is not None, "the entity should be visible to its new owner"
-        assert str(moved.company_id) == to_company_id
-        # ...and so do the rows that hung off it. This is the assertion that a
-        # half-move would fail.
-        after = await db.scalar(
-            select(func.count())
-            .select_from(SecretarialComplianceItem)
-            .where(SecretarialComplianceItem.entity_id == uuid.UUID(entity_id))
-        )
-        assert after == before, (before, after)
-
-        # Nothing is left behind in the firm's tenant.
-        await set_company_context(db, firm_company["id"])
-        orphans = await db.scalar(
-            select(func.count())
-            .select_from(SecretarialComplianceItem)
-            .where(SecretarialComplianceItem.entity_id == uuid.UUID(entity_id))
-        )
-        assert orphans == 0, orphans
-
-
-async def test_a_tenants_own_company_cannot_be_transferred(ctx):
-    """A linked entity *is* the tenant's own company expressed as an entity. Moving
-    it would hand another tenant a record pointing at books it cannot see."""
-    client, _company, headers = ctx
-    entity_id = await _entity(client, headers)  # bootstrap creates the self-entity
-
-    other = await client.post(
-        f"{API}/companies",
-        json={"company_name": "Somewhere Else", "abbr": "SMWE", "default_currency": "INR", "country_code": "IN"},
-        headers=headers,
-    )
-    assert other.status_code == 201, other.text
-
-    entity = (await client.get(f"{API}/secretarial/entities/{entity_id}", headers=headers)).json()
-    resp = await client.post(
-        f"{API}/secretarial/entities/{entity_id}/transfer-ownership",
-        json={"to_company_id": other.json()["id"], "confirm_entity_name": entity["entity_name"]},
-        headers=headers,
-    )
-    assert resp.status_code == 422, resp.text
-    assert "own company" in resp.text
-
-
-def test_every_entity_scoped_table_is_either_moved_or_deliberately_excluded():
-    """The list of tables an ownership transfer rewrites is discovered from the ORM,
-    not hand-maintained, because a stale list fails *silently* — the rows it forgot
-    stay readable to the old owner. This pins the exclusions so adding one is a
-    decision rather than an oversight."""
-    from app.models.base import Base
-    from app.services.secretarial.ownership import _NEVER_MOVE, movable_tables
-
-    moved = {t.name for t in movable_tables()}
-    # `metadata.tables`, deliberately not `sorted_tables`: sorting degrades when FK
-    # cycles exist, and if it ever dropped a table both sides of this comparison
-    # would lose it together and the test would pass while the transfer silently
-    # left rows behind — the exact failure it exists to catch.
-    every = Base.metadata.tables.values()
-    entity_scoped = {t.name for t in every if "entity_id" in t.c and "company_id" in t.c}
-    unaccounted = entity_scoped - moved - set(_NEVER_MOVE)
-    assert not unaccounted, f"entity-scoped tables neither moved nor excluded: {unaccounted}"
-    # And the exclusions must be real tables, so a rename cannot leave a dead entry
-    # quietly protecting nothing.
-    all_tables = {t.name for t in every}
-    assert set(_NEVER_MOVE) <= all_tables, set(_NEVER_MOVE) - all_tables
-
-
 # --- Every advertised gate is actually wired ---------------------------------------
 #
 # The approvals screen offers six actions. Until this section only two of them (CTC
@@ -1020,24 +866,18 @@ async def test_approving_a_capital_event_is_held_for_a_checker(ctx):
     assert done.json()["status"] == "approved"
 
 
-async def test_handing_over_a_client_is_held_and_the_records_do_not_move(ctx):
-    """The one action with no undo, so the one most worth a second signature. Held
-    means the rows are still where they were, not merely that a request exists."""
-    from sqlalchemy import select
+async def test_handing_over_a_client_is_held_and_no_offer_is_made(ctx):
+    """The one action with no undo once accepted, so the one most worth a second
+    signature. It is gated when the firm *offers* -- that is the firm's decision;
+    accepting is the client's. Held means no offer exists, not merely that a request
+    row does, and the approval is bound to the terms it was asked for."""
+    from sqlalchemy import func, select
 
-    from app.core.database import async_session_factory, set_company_context
-    from app.models.secretarial import SecretarialEntity
+    from app.core.database import async_session_factory
+    from app.models.secretarial import EntityTransferOffer
 
     client, firm_company, headers = ctx
     checker = await _checker(client, headers, firm_company["id"], "handover@example.com")
-
-    new_tenant = await client.post(
-        f"{API}/companies",
-        json={"company_name": "Held Textiles Pvt Ltd", "abbr": "HELD", "default_currency": "INR", "country_code": "IN"},
-        headers=headers,
-    )
-    assert new_tenant.status_code == 201, new_tenant.text
-    to_company_id = new_tenant.json()["id"]
 
     managed = await client.post(
         f"{API}/secretarial/entities",
@@ -1048,16 +888,29 @@ async def test_handing_over_a_client_is_held_and_the_records_do_not_move(ctx):
     entity_id = managed.json()["id"]
 
     await _gate(client, headers, "entity.transfer_ownership")
-    body = {"to_company_id": to_company_id, "confirm_entity_name": "Held Textiles Pvt Ltd", "keep_access": True}
-    held = await client.post(f"{API}/secretarial/entities/{entity_id}/transfer-ownership", json=body, headers=headers)
+    url = f"{API}/secretarial/entities/{entity_id}/transfer-offers"
+    body = {"confirm_entity_name": "Held Textiles Pvt Ltd", "keep_access": True}
+    held = await client.post(url, json=body, headers=headers)
     assert held.status_code == 202, held.text
 
-    async with async_session_factory() as db:
-        await set_company_context(db, firm_company["id"])
-        row = await db.scalar(select(SecretarialEntity).where(SecretarialEntity.id == uuid.UUID(entity_id)))
-        assert row is not None and str(row.company_id) == firm_company["id"], "it must not have moved"
+    async def offers() -> int:
+        async with async_session_factory() as db:
+            return await db.scalar(select(func.count()).select_from(EntityTransferOffer))
+
+    assert await offers() == 0, "held must mean no offer, not merely a pending request"
+
+    # Different terms are a different request: an approval for "the firm keeps access"
+    # must not be spendable on "the firm keeps nothing" (or the reverse).
+    other = await client.post(url, json={**body, "keep_access": False}, headers=headers)
+    assert other.status_code == 202, other.text
+    assert other.json()["approval_id"] != held.json()["approval_id"]
 
     await _approve(client, checker, held.json()["approval_id"])
-    done = await client.post(f"{API}/secretarial/entities/{entity_id}/transfer-ownership", json=body, headers=headers)
-    assert done.status_code == 200, done.text
-    assert done.json()["to_company_id"] == to_company_id
+    wrong_terms = await client.post(url, json={**body, "keep_access": False}, headers=headers)
+    assert wrong_terms.status_code == 202, wrong_terms.text
+    assert await offers() == 0
+
+    done = await client.post(url, json=body, headers=headers)
+    assert done.status_code == 201, done.text
+    assert done.json()["code"]
+    assert await offers() == 1

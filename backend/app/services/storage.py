@@ -67,6 +67,25 @@ async def put_object(key: str, data: bytes, content_type: str) -> None:
         )
 
 
+async def copy_object(src_key: str, dst_key: str) -> None:
+    """Server-side copy within the bucket.
+
+    Used when an entity's records change tenant: object keys embed the tenant id, so the
+    bytes have to live under the new owner's prefix. Copy-then-delete rather than a
+    rename, because S3 has no rename and, more to the point, the copy has to succeed
+    *before* the database row is re-pointed at it and the original may only go *after*
+    that commit -- a sequence a single "move" call could not honour.
+    """
+    settings = get_settings()
+    session = aioboto3.Session()
+    async with session.client("s3", **_client_kwargs(settings.object_storage_endpoint_url)) as s3:
+        await s3.copy_object(
+            Bucket=settings.object_storage_bucket,
+            Key=dst_key,
+            CopySource={"Bucket": settings.object_storage_bucket, "Key": src_key},
+        )
+
+
 async def delete_object(key: str) -> None:
     settings = get_settings()
     session = aioboto3.Session()

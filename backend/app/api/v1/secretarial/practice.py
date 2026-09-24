@@ -8,14 +8,17 @@ the one operation in this module with no undo.
 """
 
 import uuid
-from typing import Annotated
+from types import SimpleNamespace
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.database import get_isolated_db
 from app.core.exceptions import ValidationError
 from app.core.permissions import require_permission
+from app.core.rate_limit import rate_limit_invitation_redeem
 from app.core.security import CurrentUser, get_tenant_db
 from app.models.secretarial import SecretarialSettings
 from app.models.secretarial.practice import APPROVAL_ACTIONS
@@ -30,17 +33,22 @@ from app.schemas.secretarial_practice import (
     ChecklistItemIn,
     ChecklistItemOut,
     ChecklistTickIn,
-    OwnershipTransferIn,
-    OwnershipTransferOut,
     TaskCreate,
     TaskResponse,
     TaskTemplateOut,
     TaskUpdate,
+    TransferAcceptOut,
+    TransferCodeIn,
+    TransferOfferCreate,
+    TransferOfferIssued,
+    TransferOfferPreview,
+    TransferOfferResponse,
 )
 from app.services.secretarial import approvals as approval_service
 from app.services.secretarial import client_portal as client_portal_service
 from app.services.secretarial import ownership as ownership_service
 from app.services.secretarial import tasks as task_service
+from app.services.secretarial import engagement as engagement_service
 from app.services.secretarial.common import get_entity
 
 router = APIRouter(prefix="/secretarial", tags=["secretarial: practice"])
@@ -369,61 +377,172 @@ async def write_approval_settings(
 
 
 # --- Ownership transfer ------------------------------------------------------------
+#
+# Two-sided, like an engagement invitation, and for the same reason: records only ever
+# change hands through an act of the side that *receives* them. The firm offers (and gets
+# a code); the client presents the code. See services.secretarial.ownership.
 
 
 @router.post(
-    "/entities/{entity_id}/transfer-ownership",
-    response_model=OwnershipTransferOut,
-    summary="Hand a managed client's records to their own account",
+    "/entities/{entity_id}/transfer-offers",
+    response_model=TransferOfferIssued,
+    status_code=201,
+    summary="Offer to hand a managed client's records to their own account",
     description=(
         "The managed → delegated promotion of plan §2.2. A practice onboards a client "
         "who is not yet an OptiReach customer, so the firm's tenant holds the entity. "
-        "When the client signs up, their records move to *their* tenant and the firm "
-        "keeps an ordinary engagement — so if the client later changes advisers, the "
-        "records do not move again.\n\n"
-        "**There is no undo.** Every secretarial table carrying this entity is "
-        "rewritten in one transaction, which is why the entity's name has to be typed "
-        "back to confirm."
+        "When the client signs up they present the code returned here; their account "
+        "then owns the records and the firm keeps an ordinary engagement (or nothing, "
+        "if `keep_access` is false).\n\n"
+        "**Nothing moves at this step**, and the offer can be withdrawn until it is "
+        "accepted. Once accepted it cannot be undone from the firm's side, which is why "
+        "the entity's name has to be typed back to confirm. The code is shown once."
     ),
 )
-async def transfer_ownership(
+async def offer_transfer(
     entity_id: uuid.UUID,
-    payload: OwnershipTransferIn,
+    payload: TransferOfferCreate,
     current_user: Annotated[CurrentUser, Depends(require_permission(ENTITY_DOCTYPE, "delete"))],
     db: Annotated[AsyncSession, Depends(get_tenant_db)],
-) -> OwnershipTransferOut:
+) -> TransferOfferIssued:
     assert current_user.company_id is not None
-    from_company_id = current_user.company_id
-    entity = await get_entity(db, entity_id, from_company_id)
+    entity = await get_entity(db, entity_id, current_user.company_id)
     if payload.confirm_entity_name.strip().casefold() != entity.entity_name.strip().casefold():
         raise ValidationError(
             f"Type the entity's name exactly to confirm: {entity.entity_name}",
             field="confirm_entity_name",
         )
-
-    moved, engagement = await ownership_service.transfer_entity_ownership(
+    offer, code = await ownership_service.offer_transfer(
         db,
+        current_user,
         entity_id=entity_id,
-        to_company_id=payload.to_company_id,
-        user=current_user,
         keep_access=payload.keep_access,
         financial_access=payload.financial_access,
         grant_to_user_ids=payload.grant_to_user_ids or None,
+        message=payload.message,
+        expires_in_days=payload.expires_in_days,
     )
-    return OwnershipTransferOut(
-        entity_id=moved.id,
-        entity_name=moved.entity_name,
-        from_company_id=from_company_id,
-        to_company_id=payload.to_company_id,
+    return TransferOfferIssued(**TransferOfferResponse.model_validate(offer).model_dump(), code=code)
+
+
+@router.get(
+    "/transfer-offers",
+    response_model=ListResponse[TransferOfferResponse],
+    summary="Handover offers this account has made or accepted",
+)
+async def list_transfer_offers(
+    current_user: Annotated[CurrentUser, Depends(require_permission(ENTITY_DOCTYPE, "read"))],
+    db: Annotated[AsyncSession, Depends(get_tenant_db)],
+    page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=1, le=200),
+) -> ListResponse[TransferOfferResponse]:
+    assert current_user.company_id is not None
+    rows, total = await ownership_service.list_offers(
+        db, current_user.company_id, page=page, page_size=page_size
+    )
+    return ListResponse(
+        items=[TransferOfferResponse.model_validate(r) for r in rows],
+        total=total,
+        page=page,
+        page_size=page_size,
+    )
+
+
+@router.post(
+    "/transfer-offers/{offer_id}/withdraw",
+    response_model=TransferOfferResponse,
+    summary="Cancel an offer that has not been accepted",
+)
+async def withdraw_transfer_offer(
+    offer_id: uuid.UUID,
+    current_user: Annotated[CurrentUser, Depends(require_permission(ENTITY_DOCTYPE, "delete"))],
+    db: Annotated[AsyncSession, Depends(get_tenant_db)],
+) -> TransferOfferResponse:
+    return TransferOfferResponse.model_validate(
+        await ownership_service.withdraw_offer(db, offer_id, current_user)
+    )
+
+
+@router.post(
+    "/transfer-offers/preview",
+    response_model=TransferOfferPreview,
+    summary="See what a handover code would bring in before accepting it",
+    dependencies=[Depends(rate_limit_invitation_redeem)],
+)
+async def preview_transfer_offer(
+    payload: TransferCodeIn,
+    current_user: Annotated[CurrentUser, Depends(require_permission("Engagement", "read"))],
+    # The unscoped session: the code's offer belongs to the firm's tenant, not the
+    # caller's, so a scoped session could not see it. See get_isolated_db.
+    db: Annotated[AsyncSession, Depends(get_isolated_db)],
+) -> TransferOfferPreview:
+    offer, counts, warning = await ownership_service.preview_offer(db, payload.code, current_user)
+    return TransferOfferPreview(
+        from_name=offer.from_name,
+        entity_name=offer.entity_name,
+        expires_at=offer.expires_at,
+        message=offer.message,
+        counts=counts,
+        firm_keeps_access=offer.keep_access,
+        access_summary=_transfer_access_sentence(offer),
+        warning=warning,
+    )
+
+
+@router.post(
+    "/transfer-offers/accept",
+    response_model=TransferAcceptOut,
+    summary="Accept a handover: the records move to this account",
+    description=(
+        "Runs as one transaction. Either every record moves or none does. The offering "
+        "firm keeps only what the offer said it would, as an engagement this account can "
+        "suspend or end at any time."
+    ),
+    dependencies=[Depends(rate_limit_invitation_redeem)],
+)
+async def accept_transfer_offer(
+    payload: TransferCodeIn,
+    current_user: Annotated[CurrentUser, Depends(require_permission("Engagement", "create"))],
+    db: Annotated[AsyncSession, Depends(get_isolated_db)],
+) -> TransferAcceptOut:
+    offer, result, engagement = await ownership_service.accept_offer(db, payload.code, current_user)
+    firm = offer.from_name or "The firm"
+    return TransferAcceptOut(
+        entity_id=offer.entity_id,
+        entity_name=offer.entity_name,
+        from_company_id=offer.from_company_id,
         engagement_id=engagement.id if engagement else None,
+        moved=result.moved,
+        persons_copied=result.persons_copied,
+        persons_reused=result.persons_reused,
+        attachments=result.attachments,
         message=(
-            f"{moved.entity_name} now belongs to the client's own account."
+            f"{offer.entity_name} now belongs to your account."
             + (
-                " You keep access through an engagement they can revoke at any time."
+                f" {firm} keeps access through an engagement you can suspend or end at any time."
                 if engagement
-                else " You no longer have access to it."
+                else f" {firm} no longer has access to it."
             )
         ),
+    )
+
+
+def _transfer_access_sentence(offer: Any) -> str:
+    """One sentence for what the firm holds afterwards, in the same words the engagement
+    preview uses so what a client agrees to reads the same in both places."""
+    who = offer.from_name or "The firm"
+    if not offer.keep_access:
+        return f"{who} will have no access to these records once they are handed over."
+    terms = SimpleNamespace(
+        scope="secretarial",
+        secretarial_access="write",
+        financial_access=offer.financial_access,
+        include_banking=False,
+    )
+    summary = engagement_service.access_summary(terms)
+    return (
+        f"{who} keeps access through an engagement you can suspend or end at any time. "
+        f"{summary.secretarial}"
     )
 
 

@@ -225,6 +225,71 @@ class EngagementInvitation(Base, DocumentMixin):
     message: Mapped[str | None] = mapped_column(Text)
 
 
+TRANSFER_OFFER_STATUSES = ("pending", "accepted", "withdrawn", "expired")
+
+
+class EntityTransferOffer(Base, DocumentMixin):
+    """A firm's offer to hand an entity's records to whichever account accepts the code.
+
+    The consent step that a handover has to have. An earlier design let the firm name a
+    destination company and push the records (and an active engagement for its own users)
+    straight into it, which meant any tenant could drop data into any other whose id it
+    knew. Now nothing moves until the *receiving* account presents the code -- the same
+    handshake, and the same storage of only a hash, as ``EngagementInvitation``.
+
+    There is no ``company_id``: the row has two parties. The firm is ``from_company_id``
+    until the offer is accepted, the accepting account is ``accepted_by_company_id``
+    afterwards, and the table's policy (migration ``0115``) shows it to either -- or to an
+    unscoped session, which is how a code is looked up before anyone's tenant is known.
+    """
+
+    __tablename__ = "entity_transfer_offers"
+    __table_args__ = (
+        Index("uq_entity_transfer_offer_code", "code_hash", unique=True),
+        # One open offer per entity: two live codes for one set of records would let two
+        # accounts each believe they were about to receive it.
+        Index(
+            "uq_entity_transfer_offer_open",
+            "entity_id",
+            unique=True,
+            postgresql_where=text("status = 'pending'"),
+        ),
+        Index("ix_entity_transfer_offers_from", "from_company_id", "status"),
+    )
+
+    from_company_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("companies.id", ondelete="CASCADE"), nullable=False
+    )
+    from_name: Mapped[str | None] = mapped_column(String(200))
+    entity_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("secretarial_entities.id", ondelete="CASCADE"), nullable=False
+    )
+    entity_name: Mapped[str | None] = mapped_column(String(200))
+
+    # What the firm keeps afterwards. "Nothing" is a legitimate answer -- a client
+    # changing advisers is entitled to a clean hand-off.
+    keep_access: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    financial_access: Mapped[str] = mapped_column(
+        String(20), nullable=False, server_default=text("'none'")
+    )
+    grant_to_user_ids: Mapped[list[str] | None] = mapped_column(JSONB)
+
+    code_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, server_default=text("'pending'"))
+    accepted_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
+    accepted_by_company_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("companies.id", ondelete="SET NULL")
+    )
+    accepted_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+    message: Mapped[str | None] = mapped_column(Text)
+    # What actually moved, recorded on the offer so "what did we hand over?" has an answer
+    # long after the rows have left the firm's tenant.
+    result: Mapped[dict | None] = mapped_column(JSONB)
+
+
 class UserEntityAccess(Base, DocumentMixin, CompanyScopedMixin):
     """Which entities a user may touch *inside one tenant* (plan §8.1).
 
