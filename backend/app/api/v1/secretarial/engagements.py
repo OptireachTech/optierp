@@ -11,7 +11,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.database import get_db
+from app.core.database import get_isolated_db
 from app.core.permissions import require_permission
 from app.core.rate_limit import rate_limit_invitation_redeem
 from app.core.security import CurrentUser, get_tenant_db
@@ -318,7 +318,7 @@ async def list_invitations(
 async def preview_invitation(
     payload: EngagementRedeemIn,
     current_user: Annotated[CurrentUser, Depends(require_permission(INVITATION_DOCTYPE, "read"))],
-    db: Annotated[AsyncSession, Depends(get_db)],
+    db: Annotated[AsyncSession, Depends(get_isolated_db)],
 ) -> EngagementInvitationPreview:
     invitation = await invitation_service.resolve(db, payload.code)
     return EngagementInvitationPreview(
@@ -352,7 +352,7 @@ async def redeem_invitation(
     # redeemer's company nor, yet, any relationship to it, so an RLS-scoped session
     # cannot see the row. The service sets tenant context itself once it knows which
     # side is redeeming. See services.secretarial.invitations' module docstring.
-    db: Annotated[AsyncSession, Depends(get_db)],
+    db: Annotated[AsyncSession, Depends(get_isolated_db)],
 ) -> EngagementResponse:
     return EngagementResponse.model_validate(
         await invitation_service.redeem(db, payload, current_user)

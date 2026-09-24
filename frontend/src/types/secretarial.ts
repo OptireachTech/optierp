@@ -685,6 +685,7 @@ export type CapitalEventType =
   | "private_placement"
   | "preferential_allotment"
   | "esop_grant"
+  | "esop_exercise"
   | "bonus_issue"
   | "buyback"
   | "dividend";
@@ -698,6 +699,8 @@ export interface CapitalEvent {
   board_meeting_id: string | null;
   general_meeting_id: string | null;
   circular_id: string | null;
+  /** Set on an ESOP exercise: the grant it was taken up under. */
+  parent_event_id?: string | null;
   share_class: string | null;
   shares_offered: string | null;
   shares_allotted: string | null;

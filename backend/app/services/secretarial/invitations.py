@@ -201,6 +201,20 @@ async def redeem(
             )
 
     assert entity_id is not None
+
+    # Claim the invitation while the session is still unscoped, BEFORE switching to the
+    # client's tenant. The order matters and is invisible without RLS: the invitation's
+    # policy shows a row to its issuer, its redeemer, or an unscoped session. A
+    # firm-issued invitation has no redeemer until this line, so once the session is
+    # scoped to the client it cannot see -- and therefore cannot update -- the very row
+    # being redeemed (StaleDataError: 0 rows matched). Setting the redeemer first makes
+    # it visible to the side that is about to work on it.
+    invitation.status = "redeemed"
+    invitation.redeemed_at = datetime.now(UTC)
+    invitation.redeemed_by_company_id = user.company_id
+    invitation.modified_by = user.id
+    await db.flush()
+
     # From here on everything is written in the *client's* tenant, because that is
     # who owns both the entity and the grant over it (plan §2.1).
     await set_company_context(db, client_company_id)
@@ -230,11 +244,7 @@ async def redeem(
         user=user,
     )
 
-    invitation.status = "redeemed"
-    invitation.redeemed_at = datetime.now(UTC)
-    invitation.redeemed_by_company_id = user.company_id
     invitation.engagement_id = engagement.id
-    invitation.modified_by = user.id
     await db.flush()
     await log_audit(
         db,

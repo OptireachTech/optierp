@@ -3,13 +3,14 @@
 // missing and corrects due dates on rows nobody has started, never overwriting
 // work in progress — so the button carries no warning.
 import { computed, ref } from "vue";
-import { RouterLink } from "vue-router";
+import { RouterLink, useRouter } from "vue-router";
 import { api } from "@/api/client";
 import { useSecretarialStore } from "@/stores/secretarial";
 import type { ErrorEnvelope, ListResponse } from "@/types/core";
 import type { ComplianceItem, GenerateCalendarResult } from "@/types/secretarial";
 
 const store = useSecretarialStore();
+const router = useRouter();
 const items = ref<ComplianceItem[]>([]);
 const total = ref(0);
 const loading = ref(false);
@@ -97,15 +98,43 @@ async function generate(): Promise<void> {
   }
 }
 
+function fail(e: unknown): void {
+  error.value = (e as { response?: { data: ErrorEnvelope } }).response?.data ?? (e as ErrorEnvelope);
+}
+
 async function setStatus(item: ComplianceItem, status: string): Promise<void> {
   const body: Record<string, unknown> = { status };
   if (status === "waived") {
     const reason = window.prompt("Why is this obligation being waived? (recorded permanently)");
-    if (!reason) return;
+    if (!reason) {
+      await load(); // put the dropdown back; it already changed on screen
+      return;
+    }
     body.waived_reason = reason;
   }
-  await api.patch(`/secretarial/compliance/items/${item.id}`, body);
+  error.value = null;
+  try {
+    await api.patch(`/secretarial/compliance/items/${item.id}`, body);
+  } catch (e) {
+    // Includes "Submitted for approval" when a firm has gated waiving: that is not a
+    // failure, but nothing changed, so the row must snap back to what is true rather
+    // than sit on "Waive…" as if it had worked.
+    fail(e);
+  }
   await load();
+}
+
+// An obligation and the work of doing it are different things (see the Work board):
+// this creates a card carrying the checklist the rule implies, due the same day.
+// Idempotent on the server, so pressing it twice opens the same card.
+async function startWork(item: ComplianceItem): Promise<void> {
+  error.value = null;
+  try {
+    await api.post(`/secretarial/compliance/items/${item.id}/task`);
+    await router.push("/secretarial/tasks");
+  } catch (e) {
+    fail(e);
+  }
 }
 
 (async () => {
@@ -204,7 +233,15 @@ async function setStatus(item: ComplianceItem, status: string): Promise<void> {
                   {{ item.status.replace("_", " ") }}
                 </span>
               </td>
-              <td class="w-52 px-3 py-2 text-right">
+              <td class="w-64 whitespace-nowrap px-3 py-2 text-right">
+                <button
+                  v-if="!['filed', 'completed', 'waived', 'not_applicable'].includes(item.status)"
+                  class="mr-2 rounded border border-blue-300 px-2 py-1 text-xs text-blue-700 hover:bg-blue-50"
+                  title="Create a card on the Work board with this obligation's checklist"
+                  @click="startWork(item)"
+                >
+                  Start work
+                </button>
                 <select
                   class="rounded border border-gray-300 px-1.5 py-1 text-xs"
                   :value="item.status"

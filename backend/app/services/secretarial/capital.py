@@ -1055,6 +1055,17 @@ async def create_event(
     entity_id = payload["entity_id"]
     await get_entity(db, entity_id, user.company_id)
 
+    if payload.get("event_type") == "esop_exercise":
+        # An exercise only exists in relation to the grant it is taken up under: it
+        # inherits that grant's price and authority and is checked against how many
+        # options were granted. Opening one by hand would allot shares with none of
+        # that behind them, so the only door is `exercise_options`.
+        raise ValidationError(
+            "An ESOP exercise is recorded from the grant it arises under — open the "
+            "grant and use Exercise.",
+            field="event_type",
+        )
+
     event = SecretarialCapitalEvent(
         company_id=user.company_id, status="draft", owner=user.id, modified_by=user.id, **payload
     )
@@ -1263,6 +1274,15 @@ async def allot_event(
     """
     assert user.company_id is not None
     event = await get_event(db, event_id, user.company_id)
+    if event.event_type == "esop_grant":
+        # A grant confers a right to subscribe; no shares exist until somebody takes
+        # it up. Allotting it would cut certificates for options and raise a PAS-3
+        # the Act does not ask for at this point.
+        raise ValidationError(
+            "A grant is not an allotment — options become shares when they are "
+            "exercised. Use Exercise on the grant.",
+            field="event_type",
+        )
     if "allotted" not in _EVENT_NEXT.get(event.status, ()):
         raise ValidationError(
             f"An event that is {event.status} cannot be allotted — approve it first"
