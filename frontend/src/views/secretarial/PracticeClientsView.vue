@@ -5,6 +5,10 @@
 // the engagement and their counts are filled by the nightly job. Until it has run
 // they show zero, which is honest — a made-up number on a compliance dashboard is
 // worse than a blank one.
+//
+// A *managed* client is one whose records this account holds because the client is not
+// yet a customer. "Hand over" is how they leave: the firm makes an offer and gets a
+// one-time code; nothing moves until the client's own account presents it.
 import { computed, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { api } from "@/api/client";
@@ -12,7 +16,12 @@ import CompanyForm from "@/components/secretarial/CompanyForm.vue";
 import { useAuthStore } from "@/stores/auth";
 import { useSecretarialStore } from "@/stores/secretarial";
 import type { ErrorEnvelope, ListResponse } from "@/types/core";
-import type { PracticeClient } from "@/types/secretarial";
+import type {
+  FinancialAccess,
+  PracticeClient,
+  TransferOffer,
+  TransferOfferIssued,
+} from "@/types/secretarial";
 
 const store = useSecretarialStore();
 const auth = useAuthStore();
@@ -37,6 +46,109 @@ const RELATIONSHIP_HINT: Record<string, string> = {
   managed: "You hold this client's records",
   delegated: "The client owns these records and has granted you access",
 };
+
+// --- Handing a managed client their own account -----------------------------------
+
+const ACCESS_LABEL: Record<string, string> = {
+  none: "None — a clean hand-off",
+  derived_only: "Summary figures only",
+  reports_read: "Financial statements (read)",
+  ledger_read: "Full books (read-only)",
+};
+
+const offers = ref<TransferOffer[]>([]);
+const handing = ref<PracticeClient | null>(null);
+const handBusy = ref(false);
+const handIssued = ref<TransferOfferIssued | null>(null);
+const handForm = ref({
+  confirm: "",
+  keep_access: true,
+  financial_access: "none" as FinancialAccess,
+  message: "",
+});
+
+// Only this account's own open offers: the list also carries offers it has accepted.
+const openOffers = computed(() =>
+  offers.value.filter((o) => o.status === "pending" && o.from_company_id === auth.companyId),
+);
+
+function openOfferFor(entityId: string): TransferOffer | undefined {
+  return openOffers.value.find((o) => o.entity_id === entityId);
+}
+
+function canHandOver(c: PracticeClient): boolean {
+  return c.relationship_type === "managed" && c.onboarding_state !== "exited";
+}
+
+function envelope(e: unknown): ErrorEnvelope {
+  return (e as { response?: { data: ErrorEnvelope } }).response?.data ?? (e as ErrorEnvelope);
+}
+
+async function loadOffers(): Promise<void> {
+  try {
+    offers.value = (
+      await api.get<ListResponse<TransferOffer>>("/secretarial/transfer-offers", {
+        params: { page_size: 100 },
+      })
+    ).data.items;
+  } catch (e) {
+    error.value = envelope(e);
+  }
+}
+
+function startHandover(c: PracticeClient): void {
+  handing.value = c;
+  handIssued.value = null;
+  handForm.value = { confirm: "", keep_access: true, financial_access: "none", message: "" };
+  error.value = null;
+}
+
+async function submitHandover(): Promise<void> {
+  if (!handing.value) return;
+  handBusy.value = true;
+  error.value = null;
+  try {
+    handIssued.value = (
+      await api.post<TransferOfferIssued>(
+        `/secretarial/entities/${handing.value.entity_id}/transfer-offers`,
+        {
+          confirm_entity_name: handForm.value.confirm,
+          keep_access: handForm.value.keep_access,
+          // Meaningless without an engagement to carry it, so never sent alone.
+          financial_access: handForm.value.keep_access ? handForm.value.financial_access : "none",
+          message: handForm.value.message || null,
+        },
+      )
+    ).data;
+    await loadOffers();
+  } catch (e) {
+    // A second signature being required arrives here too, as the error envelope (see
+    // api/client.ts); the toast says the same thing, and nothing has been offered yet.
+    error.value = envelope(e);
+  } finally {
+    handBusy.value = false;
+  }
+}
+
+async function withdrawOffer(o: TransferOffer): Promise<void> {
+  if (!window.confirm("Withdraw this offer? The code stops working immediately.")) return;
+  error.value = null;
+  try {
+    await api.post(`/secretarial/transfer-offers/${o.id}/withdraw`);
+    await loadOffers();
+  } catch (e) {
+    error.value = envelope(e);
+  }
+}
+
+async function copyCode(code: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(code);
+  } catch {
+    // Denied on insecure origins and in plenty of ordinary setups; the code is on
+    // screen regardless, so this is only a convenience.
+  }
+}
 
 const shown = computed(() =>
   clients.value.filter(
@@ -134,6 +246,7 @@ async function openClient(client: PracticeClient): Promise<void> {
   }
   await store.load();
   await load();
+  await loadOffers();
 })();
 </script>
 
@@ -157,6 +270,103 @@ async function openClient(client: PracticeClient): Promise<void> {
     <div v-if="showAdd" class="mb-4 rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
       <h2 class="mb-3 text-sm font-semibold text-gray-900">Add a client</h2>
       <CompanyForm mode="client" @saved="onClientAdded" @cancel="showAdd = false" />
+    </div>
+
+    <!-- Hand a managed client their own account -->
+    <div v-if="handing" class="mb-4 rounded-lg border border-blue-200 bg-blue-50 p-4">
+      <h2 class="mb-1 text-sm font-semibold text-gray-900">
+        Hand {{ handing.entity_name }} over to their own account
+      </h2>
+      <p class="mb-3 max-w-2xl text-sm text-gray-600">
+        You get a code to give the client. <strong>Nothing moves until they use it</strong>, and you can withdraw
+        the offer until then. Once they accept, their account owns every record for this client and you can no
+        longer change it — unless you keep access below, which they can pause or end at any time.
+      </p>
+
+      <template v-if="!handIssued">
+        <div class="grid gap-3 sm:grid-cols-2">
+          <label class="text-sm sm:col-span-2">
+            <span class="mb-1 block text-gray-700">
+              Type the client's name to confirm: <strong>{{ handing.entity_name }}</strong>
+            </span>
+            <input v-model="handForm.confirm" class="w-full rounded border border-gray-300 px-2 py-1.5" />
+          </label>
+          <label class="flex items-center gap-2 text-sm text-gray-700 sm:col-span-2">
+            <input v-model="handForm.keep_access" type="checkbox" class="rounded border-gray-300" />
+            Keep working on this client afterwards, through an engagement they control
+          </label>
+          <label v-if="handForm.keep_access" class="text-sm">
+            <span class="mb-1 block text-gray-700">Access to their accounts</span>
+            <select v-model="handForm.financial_access" class="w-full rounded border border-gray-300 px-2 py-1.5">
+              <option v-for="(label, key) in ACCESS_LABEL" :key="key" :value="key">{{ label }}</option>
+            </select>
+          </label>
+          <label class="text-sm sm:col-span-2">
+            <span class="mb-1 block text-gray-700">Message (optional)</span>
+            <input
+              v-model="handForm.message"
+              class="w-full rounded border border-gray-300 px-2 py-1.5"
+              placeholder="Shown to the client when they check the code"
+            />
+          </label>
+        </div>
+        <p v-if="!handForm.keep_access" class="mt-3 rounded border border-amber-300 bg-amber-50 px-2 py-1 text-sm text-amber-900">
+          A clean hand-off: after they accept, you will have no access to this client's records at all.
+        </p>
+        <div class="mt-3 flex gap-2">
+          <button
+            class="rounded bg-blue-600 px-3 py-1.5 text-sm text-white hover:bg-blue-500 disabled:opacity-50"
+            :disabled="handBusy || !handForm.confirm"
+            @click="submitHandover"
+          >
+            {{ handBusy ? "Creating…" : "Create hand-over code" }}
+          </button>
+          <button class="rounded border border-gray-300 px-3 py-1.5 text-sm hover:bg-white" @click="handing = null">
+            Cancel
+          </button>
+        </div>
+      </template>
+
+      <div v-else class="rounded border border-green-300 bg-white p-3">
+        <p class="text-sm text-gray-700">
+          Give this code to {{ handing.entity_name }}. They enter it under <strong>My CS → Accept records</strong>
+          in their own account. It works once.
+        </p>
+        <div class="mt-2 flex items-center gap-3">
+          <code class="rounded bg-gray-900 px-3 py-2 font-mono text-lg tracking-widest text-white">
+            {{ handIssued.code }}
+          </code>
+          <button
+            class="rounded border border-gray-300 px-2 py-1 text-sm text-gray-700 hover:bg-gray-50"
+            @click="copyCode(handIssued.code)"
+          >
+            Copy
+          </button>
+        </div>
+        <p class="mt-2 text-xs text-gray-500">
+          Expires {{ handIssued.expires_at.slice(0, 10) }}. We only store a one-way hash of this code, so it cannot be
+          shown again. If it is lost, withdraw the offer and make a new one.
+        </p>
+        <button class="mt-3 rounded border border-gray-300 px-3 py-1.5 text-sm hover:bg-gray-50" @click="handing = null">
+          Done
+        </button>
+      </div>
+    </div>
+
+    <div v-if="openOffers.length" class="mb-4 rounded-lg border border-gray-200 bg-white p-3 shadow-sm">
+      <h2 class="mb-2 text-sm font-semibold text-gray-900">Hand-over offers waiting to be accepted</h2>
+      <ul class="divide-y divide-gray-100 text-sm">
+        <li v-for="o in openOffers" :key="o.id" class="flex items-center justify-between gap-3 py-1.5">
+          <span class="text-gray-900">
+            {{ o.entity_name }}
+            <span class="text-xs text-gray-500">
+              · expires {{ o.expires_at.slice(0, 10) }} ·
+              {{ o.keep_access ? "you keep access" : "clean hand-off" }}
+            </span>
+          </span>
+          <button class="text-sm text-red-700 hover:underline" @click="withdrawOffer(o)">Withdraw</button>
+        </li>
+      </ul>
     </div>
 
     <div class="mb-3 flex flex-wrap items-end gap-2">
@@ -235,6 +445,15 @@ async function openClient(client: PracticeClient): Promise<void> {
               {{ c.overdue_count }}
             </td>
             <td class="px-3 py-2 text-right">
+              <span v-if="openOfferFor(c.entity_id)" class="mr-3 text-xs text-amber-700">Hand-over offered</span>
+              <button
+                v-else-if="canHandOver(c)"
+                class="mr-3 text-xs text-gray-600 hover:underline"
+                title="Give this client their own account, and their records with it"
+                @click="startHandover(c)"
+              >
+                Hand over
+              </button>
               <button
                 class="text-xs text-blue-600 hover:underline disabled:opacity-50"
                 :disabled="opening !== ''"

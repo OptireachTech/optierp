@@ -26,6 +26,8 @@ import type {
   EngagementInvitationPreview,
   FinancialAccess,
   SecretarialEntity,
+  TransferAcceptResult,
+  TransferOfferPreview,
 } from "@/types/secretarial";
 
 const store = useSecretarialStore();
@@ -79,6 +81,59 @@ const redeemEntityId = ref("");
 const redeemUserIds = ref("");
 const preview = ref<EngagementInvitationPreview | null>(null);
 const redeeming = ref(false);
+
+// --- Accept records a firm has been holding for you --------------------------------
+//
+// The other half of a firm's "Hand over": the firm gave a code, and nothing has moved. The
+// preview says what would arrive and what the firm keeps *before* anything is committed to,
+// for the same reason the access summary is shown before an engagement goes live.
+
+const showHandover = ref(false);
+const handoverCode = ref("");
+const handoverPreview = ref<TransferOfferPreview | null>(null);
+const handoverBusy = ref(false);
+const handoverDone = ref<TransferAcceptResult | null>(null);
+
+// Zero counts are noise: "0 filings" tells the client nothing.
+const handoverCounts = computed(() =>
+  Object.entries(handoverPreview.value?.counts ?? {}).filter(([, n]) => n > 0),
+);
+
+async function previewHandover(): Promise<void> {
+  handoverPreview.value = null;
+  handoverDone.value = null;
+  error.value = null;
+  try {
+    handoverPreview.value = (
+      await api.post<TransferOfferPreview>("/secretarial/transfer-offers/preview", {
+        code: handoverCode.value,
+      })
+    ).data;
+  } catch (e) {
+    error.value = envelope(e);
+  }
+}
+
+async function acceptHandover(): Promise<void> {
+  handoverBusy.value = true;
+  error.value = null;
+  try {
+    handoverDone.value = (
+      await api.post<TransferAcceptResult>("/secretarial/transfer-offers/accept", {
+        code: handoverCode.value,
+      })
+    ).data;
+    handoverPreview.value = null;
+    handoverCode.value = "";
+    // The records are in this account now: the entity picker and this page both need them.
+    await store.refreshEntities();
+    await load();
+  } catch (e) {
+    error.value = envelope(e);
+  } finally {
+    handoverBusy.value = false;
+  }
+}
 
 function envelope(e: unknown): ErrorEnvelope {
   return (e as { response?: { data: ErrorEnvelope } }).response?.data ?? (e as ErrorEnvelope);
@@ -299,6 +354,13 @@ const pendingInvitations = computed(() => invitations.value.filter((i) => i.stat
       <div class="flex gap-2">
         <button
           class="rounded border border-gray-300 px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50"
+          title="A firm that has been holding your records has given you a code to take them over"
+          @click="showHandover = !showHandover"
+        >
+          Accept records
+        </button>
+        <button
+          class="rounded border border-gray-300 px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50"
           @click="showRedeem = !showRedeem"
         >
           I have a code
@@ -463,6 +525,72 @@ const pendingInvitations = computed(() => invitations.value.filter((i) => i.stat
         >
           {{ redeeming ? "Accepting…" : "Accept and start" }}
         </button>
+      </div>
+    </div>
+
+    <!-- Accept records handed over by a firm -->
+    <div v-if="showHandover" class="mb-6 rounded-lg border border-gray-300 bg-white p-4">
+      <h2 class="mb-1 text-sm font-semibold text-gray-900">Accept records from a firm</h2>
+      <p class="mb-3 max-w-2xl text-sm text-gray-600">
+        If a firm has been keeping your statutory records for you, they can hand them to this account. Enter the
+        code they gave you to see exactly what would arrive. Nothing changes until you accept.
+      </p>
+      <div class="flex flex-wrap items-end gap-2">
+        <label class="text-sm">
+          <span class="mb-1 block text-gray-700">Hand-over code</span>
+          <input
+            v-model="handoverCode"
+            class="rounded border border-gray-300 px-2 py-1.5 font-mono tracking-widest"
+            placeholder="ABCD-EFGH-JKLM"
+          />
+        </label>
+        <button
+          class="rounded border border-gray-300 px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50"
+          :disabled="!handoverCode"
+          @click="previewHandover"
+        >
+          Check it
+        </button>
+      </div>
+
+      <div v-if="handoverPreview" class="mt-3 rounded bg-gray-50 p-3 text-sm">
+        <p class="font-medium text-gray-900">
+          {{ handoverPreview.from_name ?? "A firm" }} is handing over the records of
+          {{ handoverPreview.entity_name }}
+        </p>
+        <p v-if="handoverPreview.message" class="mt-1 italic text-gray-600">“{{ handoverPreview.message }}”</p>
+        <p v-if="handoverCounts.length" class="mt-2 text-gray-700">
+          <strong>What arrives:</strong>
+          {{ handoverCounts.map(([label, n]) => `${n} ${label}`).join(" · ") }}
+        </p>
+        <p class="mt-2 text-gray-700">
+          <strong>Afterwards:</strong> {{ handoverPreview.access_summary }}
+        </p>
+        <p
+          v-if="handoverPreview.warning"
+          class="mt-2 rounded border border-amber-200 bg-amber-50 px-2 py-1 text-amber-900"
+        >
+          ⚠ {{ handoverPreview.warning }}
+        </p>
+        <p class="mt-2 text-xs text-gray-500">
+          Offer expires {{ handoverPreview.expires_at.slice(0, 10) }}. This cannot be undone from the firm's side
+          once you accept, and everything moves together or not at all.
+        </p>
+        <button
+          class="mt-3 rounded bg-blue-600 px-3 py-1.5 text-sm text-white hover:bg-blue-500 disabled:opacity-50"
+          :disabled="handoverBusy || !!handoverPreview.warning"
+          @click="acceptHandover"
+        >
+          {{ handoverBusy ? "Moving records…" : "Accept these records" }}
+        </button>
+      </div>
+
+      <div v-if="handoverDone" class="mt-3 rounded border border-green-300 bg-green-50 p-3 text-sm text-green-900">
+        <p class="font-medium">{{ handoverDone.message }}</p>
+        <p class="mt-1 text-green-800">
+          {{ handoverDone.persons_copied + handoverDone.persons_reused }} people and
+          {{ handoverDone.attachments }} attachments came with it. You can find it under your entities.
+        </p>
       </div>
     </div>
 

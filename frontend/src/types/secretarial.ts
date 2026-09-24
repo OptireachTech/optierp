@@ -292,6 +292,63 @@ export interface EngagementInvitationPreview {
   access_summary: AccessSummary;
 }
 
+// --- Handing a managed client their own account ------------------------------------
+
+export type TransferOfferStatus = "pending" | "accepted" | "withdrawn" | "expired";
+
+export interface TransferOffer {
+  id: string;
+  from_company_id: string;
+  from_name: string | null;
+  entity_id: string;
+  entity_name: string | null;
+  keep_access: boolean;
+  financial_access: FinancialAccess;
+  expires_at: string;
+  status: TransferOfferStatus;
+  accepted_at: string | null;
+  accepted_by_company_id: string | null;
+  message: string | null;
+  /** What actually moved, recorded on the offer once it is accepted. */
+  result: {
+    rows_moved: Record<string, number>;
+    persons_copied: number;
+    persons_reused: number;
+    persons_removed: number;
+    attachments: number;
+  } | null;
+}
+
+/** Returned once, at creation: only a hash of the code is stored. */
+export interface TransferOfferIssued extends TransferOffer {
+  code: string;
+}
+
+export interface TransferOfferPreview {
+  from_name: string | null;
+  entity_name: string | null;
+  expires_at: string;
+  message: string | null;
+  /** Record counts by plain-language label, e.g. { officers: 3, meetings: 12 }. */
+  counts: Record<string, number>;
+  firm_keeps_access: boolean;
+  access_summary: string;
+  /** Set when accepting cannot currently succeed. Shown, not thrown. */
+  warning: string | null;
+}
+
+export interface TransferAcceptResult {
+  entity_id: string;
+  entity_name: string | null;
+  from_company_id: string;
+  engagement_id: string | null;
+  moved: Record<string, number>;
+  persons_copied: number;
+  persons_reused: number;
+  attachments: number;
+  message: string;
+}
+
 export interface PracticeClient {
   id: string;
   entity_id: string;
