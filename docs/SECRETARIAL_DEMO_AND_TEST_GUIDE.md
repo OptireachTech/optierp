@@ -180,7 +180,9 @@ they own their records and *let us in*. The counts on Mango are filled by a nigh
 it lives in another account."
 
 ### Beat 2 — "It won't guess" (3 min)
-*Working on → Riverdale → Compliance calendar → Financial year 2025-26 → find the CSR-2 row.*
+*Working on → Riverdale → Compliance calendar. The page opens on the **current** financial year
+(2026-27), which is empty — type **2025-26** in the Financial year box and press **Apply**. Find the
+CSR-2 row (it is due 2027-03-31, so it is near the bottom).*
 **Show:** the amber **⚠ Check whether this applies**. Then *Working on → Kestrel* — the same rule
 is there with no warning, because Kestrel's figures cross the threshold.
 *Back on Riverdale → Financial figures → enter Net profit `60000000` → Save figures.*
@@ -258,8 +260,10 @@ request stays pending.
 
 ### B. The compliance calendar and applicability
 
-**T-B1 — It will not guess.** As Rahul, *Working on → Riverdale*, **Compliance calendar**, financial
-year **2025-26**, find **Report on Corporate Social Responsibility (CSR-2)**.
+**T-B1 — It will not guess.** As Rahul, *Working on → Riverdale*, **Compliance calendar**. The page
+opens on the current financial year (2026-27) and says "Nothing on the calendar" — that is expected;
+the demo calendars are for **2025-26**. Type `2025-26` in the Financial year box, press **Apply**, and
+find **Report on Corporate Social Responsibility (CSR-2)** (due 2027-03-31).
 *Expect:* the row carries an amber **⚠ Check whether this applies — Applicability could not be
 decided automatically: …net worth is not known… turnover is not known… net profit is not known**.
 Under **Financial figures → What applies this year**, CSR-2 is in amber with "Cannot tell: …".
