@@ -400,10 +400,24 @@ async def apply_company_master(
     if not rows:
         raise ValidationError("That snapshot has no rows in it")
 
-    # Prefer the row whose CIN matches the entity; fall back to the only row there is.
-    row = next(
-        (r for r in rows if r.get("cin") and r["cin"] == (entity.cin or entity.llpin)), rows[0]
-    )
+    # The row whose CIN matches this entity. A file may hold many companies (a Director Data or
+    # portfolio export does), so "the first row" is not a fallback -- it is another company's
+    # details landing on this one, and with ``overwrite`` replacing its name and CIN. The only
+    # fallback is a single-row file (a hand-typed capture, say) that does not contradict the
+    # entity's own registration number; anything else is refused with the reason.
+    own = entity.cin or entity.llpin
+    row = next((r for r in rows if r.get("cin") and r["cin"] == own), None)
+    if row is None:
+        only = rows[0] if len(rows) == 1 else None
+        if only is not None and not (own and only.get("cin") and only["cin"] != own):
+            row = only
+        else:
+            raise ValidationError(
+                f"None of the {len(rows)} compan{'y' if len(rows) == 1 else 'ies'} in this file "
+                f"has {entity.entity_name}'s registration number ({own or 'not recorded'}), so "
+                "nothing was applied. Choose the client the file is about.",
+                field="entity_id",
+            )
 
     before = serialize_document(entity)
     applied: list[str] = []

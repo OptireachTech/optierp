@@ -271,6 +271,66 @@ async def test_applying_a_company_master_fills_blanks_and_says_what_it_skipped(c
     assert listed.json()["items"][0]["applied_at"] is not None
 
 
+async def test_a_company_master_is_never_applied_to_a_company_it_is_not_about(ctx):
+    """Regression. The row was chosen as "the one whose CIN matches, else the first", so applying a
+    multi-company file to an entity that is not in it put *another company's* details on it -- and
+    with ``overwrite`` replaced its name and CIN."""
+    client, _company, headers = ctx
+    ours = await _entity(client, headers, "Ours Pvt Ltd", "U11111MH2020PTC000001")
+    theirs = await _entity(client, headers, "Theirs Pvt Ltd", "U22222MH2020PTC000002")
+    outsider = await _entity(client, headers, "Outsider Pvt Ltd", "U33333MH2020PTC000003")
+
+    content = _xlsx(
+        "Company Master",
+        ["CIN", "Company Name", "Email Id"],
+        [
+            ["U11111MH2020PTC000001", "OURS PRIVATE LIMITED", "ours@example.in"],
+            ["U22222MH2020PTC000002", "THEIRS PRIVATE LIMITED", "theirs@example.in"],
+        ],
+    )
+    snapshot = (
+        await client.post(
+            f"{API}/secretarial/mca/import",
+            json={"kind": "company_master", "content_base64": content},
+            headers=headers,
+        )
+    ).json()
+    apply = f"{API}/secretarial/mca/snapshots/{snapshot['id']}/apply-company"
+
+    # Each entity gets its own row, not the first one.
+    got = await client.post(apply, json={"entity_id": theirs}, headers=headers)
+    assert got.status_code == 200, got.text
+    assert "email" in got.json()["applied"]
+    entity = (await client.get(f"{API}/secretarial/entities/{theirs}", headers=headers)).json()
+    assert entity["email"] == "theirs@example.in"
+    assert (await client.get(f"{API}/secretarial/entities/{ours}", headers=headers)).json()["email"] is None
+
+    # An entity that is not in the file gets nothing -- not even with overwrite.
+    for body in ({"entity_id": outsider}, {"entity_id": outsider, "overwrite": True}):
+        refused = await client.post(apply, json=body, headers=headers)
+        assert refused.status_code == 422, refused.text
+        assert "matches" not in refused.text or "registration number" in refused.text
+        assert "registration number" in refused.text
+    untouched = (await client.get(f"{API}/secretarial/entities/{outsider}", headers=headers)).json()
+    assert untouched["entity_name"] == "Outsider Pvt Ltd" and untouched["email"] is None
+
+    # A single-row file only applies if it does not contradict the entity's own CIN.
+    one = (
+        await client.post(
+            f"{API}/secretarial/mca/import",
+            json={
+                "kind": "company_master",
+                "content_base64": _xlsx("Company Master", ["CIN", "Company Name"], [["U99999MH2020PTC000009", "SOMEONE ELSE"]]),
+            },
+            headers=headers,
+        )
+    ).json()
+    clash = await client.post(
+        f"{API}/secretarial/mca/snapshots/{one['id']}/apply-company", json={"entity_id": outsider}, headers=headers
+    )
+    assert clash.status_code == 422, clash.text
+
+
 async def test_typing_it_off_the_portal_is_a_first_class_path(ctx):
     """The one that always works, and the reason nothing here blocks on the MCA
     being reachable."""
