@@ -753,13 +753,14 @@ async def post_transfer(
                 f"Certificate {surrendered.certificate_no} is {surrendered.status} and cannot be surrendered"
             )
         if Decimal(surrendered.no_of_shares) != Decimal(transfer.no_of_shares):
+            # Whole shares, as the check above guarantees for the transfer -- "300.0000" is
+            # noise in a sentence telling someone what to do next.
+            covers = Decimal(surrendered.no_of_shares)
             raise ValidationError(
-                f"Certificate {surrendered.certificate_no} covers "
-                f"{surrendered.no_of_shares} shares but the transfer is for "
-                f"{transfer.no_of_shares}. Split it into "
-                f"{transfer.no_of_shares} and "
-                f"{Decimal(surrendered.no_of_shares) - Decimal(transfer.no_of_shares)} first "
-                f"(Certificates → Split), then surrender the smaller one."
+                f"Certificate {surrendered.certificate_no} covers {covers:,.0f} shares but the "
+                f"transfer is for {shares:,}. Split it into {shares:,} and "
+                f"{covers - shares:,.0f} first (Certificates → Split), then surrender the "
+                f"smaller one."
             )
         surrendered.status = "cancelled"
         surrendered.cancelled_on = posted_on or date.today()
