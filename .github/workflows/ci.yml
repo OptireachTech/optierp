@@ -164,3 +164,19 @@ jobs:
       - name: Test (pytest — integration)
         working-directory: backend
         run: pytest tests/integration
+
+      # The integration suite above builds its schema with create_all and connects as the
+      # table OWNER, so no row-level-security policy exists in it at all: anything whose
+      # correctness depends on one (cross-tenant delegation, unscoped code lookups, moving
+      # rows between tenants, nightly jobs that run with no request) can pass there and fail
+      # in production. This re-runs those flows on the schema `alembic upgrade head` built
+      # into `erp` above, as the restricted application role. Owner credentials are used only
+      # to TRUNCATE between tests. DATABASE_URL must equal RLS_APP_URL: app.core.database
+      # binds its engine at import time, and the suite skips rather than run as the wrong role.
+      - name: Test (pytest — row-level security)
+        working-directory: backend
+        env:
+          RLS_OWNER_URL: postgresql+asyncpg://erp_owner:erp_owner_pw@localhost:5432/erp
+          RLS_APP_URL: postgresql+asyncpg://erp_app:erp_app_pw@localhost:5432/erp
+          DATABASE_URL: postgresql+asyncpg://erp_app:erp_app_pw@localhost:5432/erp
+        run: pytest tests/rls

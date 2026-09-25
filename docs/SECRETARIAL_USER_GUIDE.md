@@ -274,14 +274,54 @@ grant to an entity.
 This is the moment that used to be a support call. The client now has their own OptiReach
 account and their records should be theirs.
 
-**Clients → open the client → Hand over records.** You name their new account, tick whether
-you keep access, and type the entity's name back to confirm.
+It is a two-step handshake, and **nothing moves until the client says so.** A practice cannot
+push records — or an engagement for its own staff — into an account that never asked for them.
 
-Everything for that entity moves in one go — registers, meetings, documents, filings,
-calendar — and your holding becomes an ordinary engagement the client can revoke. If they
-later change advisers, the records do not move again, because they are already theirs.
+**Your side.** **Clients → Hand over** on the client's row.
 
-**There is no undo.** That is why it asks you to type the name.
+1. **Type the client's name back.** Once they accept there is no undo from your side, so a
+   misclick must not be enough.
+2. **Choose what you keep.** Tick *Keep working on this client afterwards* and you keep an
+   ordinary engagement the client can pause or end — pick how much of their accounts you may
+   see (none is the default). Untick it for a **clean hand-off**: after they accept you have no
+   access at all. A client changing advisers is entitled to that, and you cannot prevent it.
+3. **Press Create hand-over code** and give the code to the client. It is shown **once**; we
+   store only a one-way hash. If it is lost, withdraw the offer and make another.
+
+The row now says *Hand-over offered*, and the offer is listed at the top of the page with a
+**Withdraw** button. You can withdraw any time before it is accepted, and the code stops
+working at once. There is one open offer per client. If your firm has second signatures on
+(§9), the offer waits for a colleague first — see below.
+
+**The client's side.** **My CS → Accept records**, then enter the code and press **Check it**.
+Before anything is committed they see who is handing over, a short message from you, **what
+would arrive** (officers, meetings, documents, filings, obligations, share certificates...) and
+**what you keep afterwards** in plain words. They press **Accept these records** only if they
+are content.
+
+**What happens on acceptance,** all in one transaction — every record moves or none does:
+
+- The client's account now owns the entity and everything hanging off it: registers,
+  meetings, agenda items, attendance, documents, filings, calendar, certificates, attachments.
+  Files are copied to the client's own storage *before* the change and the originals removed
+  only *after* it, so a failure can never leave a record pointing at missing bytes.
+- **People are copied, not moved.** The same director may sit on several of your clients, so
+  each account gets its own record of them. If the client already has a person with the same
+  DIN (or the same name and PAN), theirs is reused rather than duplicated. You keep a director
+  only while another of your clients still uses them.
+- **Your own work stays with you.** Your task board and your second-signature history are your
+  firm's, not the client's statutory record, so they do not go across.
+- If you kept access, an engagement appears in the client's account ("they asked"), and your
+  roster row becomes a *delegated* client. If not, the row is marked exited.
+
+**When it will not go through.** If the client's account already holds an entity with the same
+registration number (CIN or LLPIN), the check shows a warning and **Accept** is disabled —
+merging two records of one company is a decision for a person. They remove or rename the
+duplicate, then use the same code. You cannot hand over your own company, or a client while
+another engagement on it is still live, or one that already has an open offer.
+
+If the client changes advisers later, the records do not move again, because they are already
+theirs.
 
 ### Bringing in MCA data
 
@@ -328,14 +368,19 @@ Dates are computed, not looked up. For a 31 March year end:
 
 ### Which rules apply to you
 
-Press **Why does this apply?** on any entity to see every rule and the reasoning.
+Open **Financial figures**. Under the figures, **What applies this year** lists every rule that
+applies in green, every rule that *cannot be judged* in amber with the reason, and tucks the
+rest behind **Show N not applicable**.
 
 Applicability is worked out from your company type *and your actual figures*. CSR under
 s.135 applies on net worth, turnover or net profit thresholds — so whether you get a CSR row
 depends on your books, not on somebody remembering to tick a box.
 
 If a figure is missing, the verdict is **"cannot be judged"**, not "not applicable". You are
-never told you are exempt because a number is absent.
+never told you are exempt because a number is absent. Such a row is still **added to the
+calendar**, marked *⚠ Check whether this applies*, and the generate summary counts how many
+there were — so the doubt is visible where you work, not buried in a log. Enter the figures and
+the doubt resolves.
 
 ### Keeping the figures current
 
@@ -349,6 +394,10 @@ the row appear then, not at next year's review.
 ### Reminders
 
 An email goes out at 30, 14, 7 and 1 days before each due date, to the address on the entity.
+Each is sent **once**: the nightly job records every (obligation, lead time) it has handled, so
+running it twice — after a crash, say — never chases anyone twice. An entity with no email
+address is recorded as a failed attempt rather than skipped silently; put an address on it and
+the next lead time will reach them.
 Each reminder is sent once — the job can be re-run safely.
 
 ### Waiving something
@@ -429,9 +478,10 @@ already updated from step 1.
    No numbers are drawn from the pool, because the *shares* have not moved yet.
 3. **Board approval.** The module refuses to accept an approval from a meeting that has not
    happened — a back-dated approval is exactly what the register exists to make visible.
-4. **Move the shares.** The register updates, the transferor's certificate is cancelled, and
-   the transferee gets one over the same distinctive range. The range follows the shares, not
-   the paper.
+4. **Move the shares.** Choose the 300-share certificate as the one being surrendered. The
+   register updates, that certificate is cancelled, and the transferee gets one over the same
+   distinctive range. The range follows the shares, not the paper. (Choose the 1,000-share
+   certificate instead and it will tell you to split it into 300 and 700 first.)
 5. If the deal falls through, **Revert** with a reason. Everything realigns and nothing is
    deleted — "reversed on 12 June because the consideration never cleared" is the answer an
    inspection wants.
@@ -510,13 +560,21 @@ transfer, approving a capital event, handing a client their records.
 It is **off by default**. If you work alone, leave it off — a control you have to work around
 is worse than no control.
 
-When it is on, doing a gated action does not fail. It says *submitted for approval* and files
-the request; a colleague sees it in the queue, approves or rejects it — with a reason if
-rejecting — and then the action goes through.
+When it is on, doing a gated action does not fail. Nothing happens yet: it says *submitted for
+approval* and files the request. A colleague sees it in the queue and approves or rejects it —
+with a reason if rejecting. **Approving does not perform the action.** Once it is approved, the
+person who asked **does it again, once**, and this time it goes through.
+
+That second step is deliberate. The approval is tied to *what was asked*: an approval to certify
+one resolution cannot be spent on a different one, and an approval to hand a client over with
+"keep access" cannot be spent on a clean hand-off. Change the request and it is a new request.
+Handing a client over is gated when you *make the offer* — that is your firm's decision; the
+client's acceptance is theirs.
 
 **You cannot approve your own request.** That holds regardless of permissions: a partner who
 can do everything in the system still cannot be the second pair of eyes on their own work.
-One approval authorises one act, so a signature never becomes a standing permission.
+One approval authorises one act, so a signature never becomes a standing permission. Once it
+has been relied on it shows as *used*, with the checker's name and note intact.
 
 ---
 
@@ -556,7 +614,8 @@ director links · circular resolutions with the Rule 5 block · certified true c
 filings with the SRN and challan chain · share transfers, certificates, splits, capital
 events, ESOP exercise · the s.186 register and the s.123 dividend check · delegation in both
 directions with entity-level scoping and an access log · tasks and checklists · maker–checker
-· ownership transfer · MCA import from a spreadsheet · the client portal.
+· hand-over of a managed client to their own account (offer and accept) · MCA import from a
+spreadsheet · the client portal.
 
 **Not built, deliberately:**
 
@@ -584,6 +643,12 @@ No. A grant names one entity. The others do not appear on their list and cannot 
 **What happens to my records if I fire my CS?**
 Nothing. They are yours and they stay where they are. Revoking removes the firm's access in
 the same instant and takes nothing with it.
+
+**My CS has been keeping my records and I now have my own account. How do I get them?**
+Ask them to press **Hand over** on your row and send you the code. Under **My CS → Accept
+records**, enter it, read what would arrive and what they keep, and accept. Until you do,
+nothing moves. If you would rather they keep no access afterwards, they can choose a clean
+hand-off; if they keep some, you can pause or end it at any time.
 
 **We regenerated a document. Is the old one gone?**
 No. Regenerating writes a new version pointing at the old one, so *what changed since the
@@ -616,7 +681,7 @@ instead of MGT-7 and AOC-4, contribution instead of share capital.
 | Button | Meaning |
 |---|---|
 | **Generate** (calendar) | Work out this year's obligations. Safe to re-run; never duplicates. |
-| **Why does this apply?** | Every rule, its verdict, and the figures behind it |
+| **What applies this year** (Financial figures) | Every rule that applies, and the ones that cannot be judged yet, with why |
 | **Appoint** / **Cease** | Add or end an officer. Ceasing asks for a reason and a date; nothing is deleted. |
 | **Invite a firm** / **Ask a client for access** | Start a delegation from either side. Gives you a one-time code. |
 | **I have a code** → **Check it** | See what a code offers, in plain words, before accepting |
@@ -624,7 +689,8 @@ instead of MGT-7 and AOC-4, contribution instead of share capital.
 | **Revoke** | End it. Asks for a reason; access goes immediately. |
 | **What have they been doing?** | What an outside firm changed and looked at in your account |
 | **Open their account →** | Move into a delegated client. The banner tells you where you are. |
-| **Hand over records** | Move a managed client's records to their own account. No undo. |
+| **Hand over** (Clients) | Offer a managed client's records to their own account. Gives you a one-time code; nothing moves until they accept. |
+| **Accept records** (My CS) | Enter a firm's hand-over code, see what arrives, and take the records into your account. |
 | **Start work** | Turn a calendar row into a card with the right checklist |
 | **Block** | Park a card. Requires saying what it is waiting on. |
 | **Generate** (documents) | Produce a document from approved wording. **PDF** to send, **Word** to edit. |

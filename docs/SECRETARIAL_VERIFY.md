@@ -3,7 +3,7 @@
 What was built, and how to satisfy yourself it works. Seeded click-through is ~15 minutes;
 the publish-gate walk in §2 is extra if you want to see draft rules behave.
 
-Plan: [SECRETARIAL_GAP_AND_PLAN.md](SECRETARIAL_GAP_AND_PLAN.md) · Migrations `0094`–`0113`.
+Plan: [SECRETARIAL_GAP_AND_PLAN.md](SECRETARIAL_GAP_AND_PLAN.md) · Migrations `0094`–`0115`.
 End-user guide: [SECRETARIAL_USER_GUIDE.md](SECRETARIAL_USER_GUIDE.md).
 
 ---
@@ -12,7 +12,7 @@ End-user guide: [SECRETARIAL_USER_GUIDE.md](SECRETARIAL_USER_GUIDE.md).
 
 ```bash
 docker compose up -d
-docker compose exec backend alembic upgrade head     # applies 0094–0113
+docker compose exec backend alembic upgrade head     # applies 0094–0115
 docker compose exec backend python -m scripts.seed_secretarial_demo
 docker compose exec backend python -m scripts.seed_secretarial_scenario
 docker compose exec backend python -m scripts.seed_secretarial_deep
@@ -381,7 +381,7 @@ Open the **Transfers** tab.
 ## What is *not* built yet
 
 Phase 6 **is** built as of 2026-09-23 — task manager with checklists, maker–checker,
-`transfer_entity_ownership()`, the DOCX renderer, MCA import and the client portal.
+the hand-over offer/accept flow, the DOCX renderer, MCA import and the client portal.
 
 What remains genuinely unbuilt:
 
@@ -451,6 +451,69 @@ WHERE acting_company_id IS NOT NULL ORDER BY creation DESC LIMIT 5;
 - [ ] That login can read `/secretarial/entities/{id}/facts` and gets **403** on
       `/secretarial/entities`. Before `0109` the rung granted nothing at all while a
       secretarial grant handed over the figures by accident.
+
+---
+
+## 12. Handing a managed client their own account
+
+As the practice login (`cs@…`) and the client's own login (`owner@…`). Nothing moves until the
+client accepts — that is the first thing to check.
+
+- [ ] **Clients**: a *managed* row shows **Hand over**; an *own* or *delegated* row does not.
+- [ ] Press it, type a **wrong** name → refused, with the name it wanted. Type the right one,
+      leave *Keep working…* ticked, **Create hand-over code**. A code like `A5S2-WDU2-Z7Q5` is
+      shown once; the row now reads *Hand-over offered* and the offer is listed with **Withdraw**.
+- [ ] Still on the firm side, nothing has moved: **Work on this** still opens the entity, and
+      its meetings, filings and calendar are all there.
+- [ ] As the client: **My CS → Accept records**, enter the code (lower case and stray spaces are
+      fine) → **Check it**. You see the firm's name, its message, *what arrives* (officers,
+      meetings…) and *what the firm keeps*. Nothing has moved yet.
+- [ ] **Accept these records.** The entity appears in the client's entity picker with its
+      directors, and a card for the firm — *active*, *they asked*, statutory records only.
+- [ ] Back as the firm: the row is now **delegated**, **Open their account →** works, and the
+      client's **Pause** takes it away again. Firm-side **tasks** and the approvals queue are
+      untouched — they were never the client's.
+- [ ] Repeat with **untick Keep working** → after acceptance the firm has no engagement and no
+      access; its roster row is *exited*.
+- [ ] A code used twice, withdrawn, expired or mistyped gives the **same** "not valid" answer.
+- [ ] Make the client's account create an entity with the **same CIN** first: **Check it** shows
+      a warning, **Accept** is disabled, and after the duplicate is renamed the *same code* works.
+- [ ] With **Approvals** switched on for handing over a client, the firm's first attempt says
+      *submitted for approval* and **no offer exists**; a colleague approves; the maker
+      presses the button **again** and the code appears.
+
+---
+
+## 13. The three test tiers
+
+| Tier | Where | What it proves | Needs |
+|---|---|---|---|
+| Unit | `tests/unit` | Pure functions and metadata — rules, renderers, the hand-over closure and its drift guards | nothing |
+| Integration | `tests/integration` | Business rules and flows through the API, on a `create_all` schema as the table **owner** | `TEST_DATABASE_URL` |
+| RLS | `tests/rls` | The same flows on a database built by **`alembic upgrade head`** and used as the restricted application role, plus direct probes of the policies | `RLS_OWNER_URL`, `RLS_APP_URL` |
+
+The RLS tier exists because the integration schema has **no policies at all** — so anything that
+depends on one (cross-tenant delegation, unscoped code lookups, moving rows between tenants,
+nightly jobs that run with no request) can pass every integration test and fail in production.
+Its wrapper modules re-import the integration suites, so nothing is written twice.
+
+```bash
+cd backend
+# unit
+SECRET_KEY=... python -m pytest tests/unit -q --ignore=tests/unit/test_storage.py
+
+# integration
+TEST_DATABASE_URL="postgresql+asyncpg://postgres:<pw>@localhost:5432/erp_test" \
+  SECRET_KEY=... python -m pytest tests/integration -q -p no:randomly
+
+# RLS: a scratch DB migrated by the owner role, used by the app role (DATABASE_URL must equal RLS_APP_URL)
+export RLS_OWNER_URL="postgresql+asyncpg://erp_owner:<pw>@127.0.0.1:5432/erp_rls"
+export RLS_APP_URL="postgresql+asyncpg://erp_app:<pw>@127.0.0.1:5432/erp_rls"
+DATABASE_URL="$RLS_APP_URL" SECRET_KEY=... python -m pytest tests/rls -q -p no:randomly
+```
+
+`tests/rls` **truncates every table** between tests, so point it at a scratch database — never one
+with data in it. Without the two URLs it skips, so a plain `pytest` is unaffected.
 
 ---
 

@@ -1,6 +1,6 @@
 # Module 13 — Company Secretarial & Governance: gap & plan
 
-**Status:** Phases 0–6 engineering **BUILT** (migrations `0094`–`0113`; Phase 4 tables shipped in `0096`, Phase 5 in `0100`, Phase 6 across `0110`–`0113`). Demo click-through: `scripts.seed_secretarial_demo` + `scripts.seed_secretarial_scenario` + `scripts.seed_secretarial_deep`.
+**Status:** Phases 0–6 engineering **BUILT** (migrations `0094`–`0115`; Phase 4 tables shipped in `0096`, Phase 5 in `0100`, Phase 6 across `0110`–`0115`). Demo click-through: `scripts.seed_secretarial_demo` + `scripts.seed_secretarial_scenario` + `scripts.seed_secretarial_deep`.
 **End-user documentation:** [SECRETARIAL_USER_GUIDE.md](SECRETARIAL_USER_GUIDE.md) — both personas, step by step.
 **Source brief:** [cosecoffice-technical-teardown.md](cosecoffice-technical-teardown.md) — competitor teardown; §§11–12, 17–19 there are recommendations, not observed internals.
 **Migrations:** `0094` onwards. **Branch:** `develop` / `feat/ocr` (Module 13 landed on `develop`).
@@ -118,10 +118,16 @@ Consequences to enforce:
 - Revocation is instant and one-sided — the client ends it, roles vanish, data stays.
 - The audit log records **who acted, from which firm, on whose data** — three facts, not
   two. `audit_logs` gains `acting_company_id` for this.
-- **Promotion path:** when a managed client signs up, `transfer_entity_ownership()` re-homes
-  the entity to the new tenant and converts the firm's access into an engagement. One
-  scripted, audited operation — designed in Phase 0, shipped by Phase 6. Without it, every
-  client who signs up later becomes a support incident.
+- **Promotion path:** when a managed client signs up, the firm makes a **hand-over offer**
+  (a one-time code; only its hash is stored) and the client's account **accepts** it. Accepting
+  re-homes the entity and everything hanging off it to the client's tenant in one transaction
+  and converts the firm's access into an engagement the client controls — or nothing, for a
+  clean hand-off. Designed in Phase 0, shipped in Phase 6, and **rebuilt** after its first
+  version failed against real row-level security (see *Phase 6 hardening* below). Without it,
+  every client who signs up later becomes a support incident. It is a handshake for the same
+  reason engagement invitations are: records, like access, only change hands through an act of
+  the side that *receives* them — a firm must not be able to push data into a tenant that never
+  asked for it.
 
 #### 2.2.1 Financial access is a ladder, and it stops before mutation
 
@@ -664,7 +670,7 @@ doctypes + roles. Auto-create the business-shell entity from the tenant Company.
 **Engagements**: grant → role projection (including the four financial ladder roles,
 §2.2.1) → switch-company → revoke, with `acting_company_id` threaded through the audit
 log; `practice_client_index` with full lifecycle columns and the client roster.
-`transfer_entity_ownership()` designed (shipped Phase 6). Registry descriptors for Person
+The managed → delegated promotion path designed (shipped Phase 6). Registry descriptors for Person
 and Committee. Legal-content tables, review workflow and the publish gate (§2.12), with
 all ~30 rule and ~17 pack slots seeded as `draft` so the content workstream can start
 immediately and in parallel.
@@ -744,9 +750,9 @@ clocks from the wrong day.
 
 ### Phase 6 — Practice & differentiation · `0110`–`0113` · ✅ **BUILT 2026-09-23**
 Task manager with checklist templates (9 seeded, each step carrying its statutory timing),
-maker–checker approvals, read-only client portal, `transfer_entity_ownership()`
-(managed → delegated promotion), **DOCX renderer** (python-docx over the same block tree),
-MCA import adapters (manual + Excel + provider seam).
+maker–checker approvals, read-only client portal, the **hand-over offer/accept** flow
+(managed → delegated promotion, `0115`), **DOCX renderer** (python-docx over the same block
+tree), MCA import adapters (manual + Excel + provider seam).
 
 **Still open:** AI drafting at declared slots, e-sign seam, WhatsApp channel.
 
@@ -758,10 +764,46 @@ MCA import adapters (manual + Excel + provider seam).
 * **Maker–checker is off by default.** A sole practitioner forced to find a second approver
   could never issue a CTC, and a control that has to be worked around is worse than none.
   The checker can never be the maker, enforced on identity regardless of permissions.
-* **Ownership transfer discovers its tables from the ORM**, not from a list. A stale list
-  fails *silently*, and the rows it forgot stay readable to the old owner —
-  `test_secretarial_practice.py` asserts every entity-scoped table is either moved or named
-  in an explicit exclusion.
+* **Hand-over discovers its tables from the ORM**, not from a list — the *foreign-key
+  closure* of the entity (`ownership.closure_plan`). A stale list fails *silently*, and the rows
+  it forgot stay readable to the old owner. `tests/unit/test_ownership_closure.py` asserts every
+  table that points at an entity, by any column, is either moved or named in an explicit
+  exclusion with a reason, and that migration `0115`'s hard-coded table list equals the ORM's
+  closure. Two deliberate exclusions: the firm's own **tasks** and **approvals** stay with the
+  firm, because they are its workload and its own maker–checker record, not the client's
+  statutory record.
+
+### Phase 6 hardening — what running against real row-level security found
+
+Until this point every integration test built its schema with `create_all` and connected as the
+table owner, so **no RLS policy existed in it at all**. Anything whose correctness depends on a
+policy could pass every test and fail in production. `backend/tests/rls/` closes that: it runs
+against a database built by `alembic upgrade head` and used as the restricted application
+role (the CI `erp_owner` / `erp_app` split), and re-runs the delegation, portal, MCA, capital,
+practice, governance, compliance and hand-over suites unchanged. It found, in order:
+
+| # | Found | Fix |
+|---|---|---|
+| 1 | The first ownership transfer **could not work**: `UPDATE … SET company_id = <other tenant>` is rejected by the isolation policy — and PostgreSQL also checks the *new* row against the SELECT side whenever an UPDATE reads a column, so widening one policy is not enough. | Migration `0115`: a narrow `FOR SELECT` / `FOR UPDATE` policy pair on every closure table, matching only rows moving *into* the tenant named by the transaction-local `app.transfer_to`. Verified in SQL before it was written. |
+| 2 | It **stranded data** — "every table with `entity_id`" missed the child tables that hang off a meeting, circular or circulation (agenda items, attendance, recipients, consent responses…). | FK-closure discovery, with a fixpoint over *every* parent (agenda items hang off a meeting *and* a circular; the first cut froze their parent list too early — caught by the first test that counted them). |
+| 3 | It **orphaned persons** in the firm's tenant. | Persons are copied (matched by DIN, else name + PAN), moved rows re-pointed, the firm's copy removed once nothing else uses it. |
+| 4 | It **did not ask**: a firm could push records and an engagement into any tenant it knew the id of. | The offer/accept handshake. |
+| 5 | Invitation preview/redeem returned 404 and redeem raised `StaleDataError`: a plain `Depends(get_db)` is the *same session* `require_permission` already scoped to the caller's tenant. | `get_isolated_db`, and claiming the invitation *before* switching tenant. |
+| 6 | The delegated-read log recorded nothing: `BaseHTTPMiddleware` runs the endpoint in a separate task, so context variables set there were invisible to it. | Publish through `request.state`. |
+| 7 | **The nightly job found no tenants** under the real role: it enumerated tenants from `secretarial_settings` and engagements from `engagements`, both RLS-protected, so reminders, roster refresh, circular expiry and token revocation all silently did nothing and logged success. | Enumerate from `companies` (no RLS), then scope per tenant. |
+
+Flow tests written alongside found two more that no RLS was needed to see: settling a circular
+logged its tally with the deadline as a `datetime`, which the audit log could not store — so the
+deciding vote on any circular *with a deadline*, and the expiry sweeper, returned a 500 (fixed in
+`log_audit`, once, for all ~140 call sites); and the calendar wrote "applicability could not be
+decided" onto the row but never returned or showed it, so the engine's headline guarantee was
+invisible to the person it was meant to alert.
+
+**Known, deliberately not changed:** the gap-free counters (minutes book, distinctive
+numbers) create their counter row with check-then-insert under a unique constraint. Two people
+doing the *very first* signing for one book at the same instant could make one of them retry;
+no duplicate number is possible. And a reminder that failed to send (say, an SMTP outage) is
+recorded and not retried at the same lead time — the next lead time reaches the client.
 
 **Total: ~19 weeks** of focused work for the full scope. Phases 0–3 (~11 weeks) are the
 competitive core; 4–6 are where OptiReach passes the competitor rather than matching it.
