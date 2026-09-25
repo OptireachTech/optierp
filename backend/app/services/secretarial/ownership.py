@@ -18,7 +18,7 @@ follows:
    thing: moving rows *into* the tenant named by the transaction-local setting
    ``app.transfer_to``.
 2. **It stranded data.** "Every table with ``company_id`` and ``entity_id``" missed the
-   nine child tables that have no ``entity_id`` (agenda items, attendance, circulation
+   child tables that have no ``entity_id`` (agenda items, attendance, circulation
    recipients, consent responses...), which would have stayed behind in the firm's
    tenant while their parents moved. The set of tables is now the **FK closure** of the
    entity, discovered from the ORM (``closure_plan``).
