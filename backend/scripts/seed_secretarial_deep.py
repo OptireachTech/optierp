@@ -407,6 +407,16 @@ async def _issue_ctcs(db, actor, entity: SecretarialEntity, meeting: Secretarial
 # --- Evidence: files and filings ---------------------------------------------------
 
 
+async def _storage_reachable() -> bool:
+    from app.services import storage as storage_service
+
+    try:
+        await storage_service.ensure_bucket()
+        return True
+    except Exception:  # noqa: BLE001 — any failure means "not usable right now"
+        return False
+
+
 async def _challan(db, actor, entity: SecretarialEntity) -> Attachment:
     existing = await db.scalar(
         select(Attachment).where(
@@ -447,14 +457,22 @@ async def _complete_the_chain(db, actor, entity: SecretarialEntity, meeting: Sec
     MGT-14 below is filed with no challan attached, so "on what authority?" has
     something honest to report.
     """
-    challan = await _challan(db, actor, entity)
+    # Attachments live in S3/MinIO. Without it the rest of the demo is still worth having, so
+    # probe first (touching the database session after a failed upload is not safe), say what
+    # is missing and carry on. The script is idempotent: re-run it with the storage up.
+    challan = await _challan(db, actor, entity) if await _storage_reachable() else None
+    if challan is None:
+        print(
+            "  ! object storage not reachable: the DIR-12 challan was not attached. "
+            "Start MinIO (docker compose up -d minio) and re-run this script to add it."
+        )
 
     dir12 = await db.scalar(
         select(SecretarialFiling).where(
             SecretarialFiling.entity_id == entity.id, SecretarialFiling.form_code == "DIR-12"
         )
     )
-    if dir12 is not None and dir12.challan_file_id is None:
+    if dir12 is not None and challan is not None and dir12.challan_file_id is None:
         dir12.challan_file_id = challan.id
         dir12.meeting_id = dir12.meeting_id or meeting.id
         await db.commit()
@@ -479,7 +497,11 @@ async def _complete_the_chain(db, actor, entity: SecretarialEntity, meeting: Sec
             notes="Filed. The challan has not been attached yet - the chain will say so.",
         )
         await db.commit()
-    print("  filings: DIR-12 chain complete (challan attached); MGT-14 missing its challan")
+    print(
+        "  filings: DIR-12 chain complete (challan attached); MGT-14 missing its challan"
+        if challan is not None
+        else "  filings: DIR-12 recorded (no challan file); MGT-14 missing its challan"
+    )
 
 
 # --- Facts ------------------------------------------------------------------------
