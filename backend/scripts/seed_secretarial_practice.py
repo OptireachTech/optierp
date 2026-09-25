@@ -343,8 +343,10 @@ async def seed_clients(api: Api) -> dict[str, str]:
         api, CS, *RIVERDALE, incorporated_on="2018-04-12", email="secretarial@riverdalefoods.in",
         registered_office={"line1": "14 Harbour Road", "city": "Pune", "state": "Maharashtra", "pincode": "411001"},
     )
+    # No email on Kestrel: the sample MCA company master fills it, which is the "fills blanks" demo.
+    # (Riverdale has one typed, and the sample file says something different: the "skips" demo.)
     kest = await _entity(
-        api, CS, *KESTREL, incorporated_on="2016-08-03", email="secretarial@kestrelcomponents.in",
+        api, CS, *KESTREL, incorporated_on="2016-08-03",
         registered_office={"line1": "Plot 7, MIDC", "city": "Nashik", "state": "Maharashtra", "pincode": "422010"},
     )
     p = {k: await _person(api, CS, k) for k in DIRECTORS}
@@ -582,7 +584,8 @@ def write_samples(directory: Path) -> list[Path]:
         "Company Master",
         ["CIN", "Company Name", "Date of Incorporation", "Registered Office Address", "Email ID", "Company Class", "Company Status"],
         [
-            [RIVERDALE[1], RIVERDALE[0], "12/04/2018", "14 Harbour Road, Pune 411001", "secretarial@riverdalefoods.in", "Private", "Active"],
+            # Differs from the address typed on the entity, so applying it reports "skipped: email".
+            [RIVERDALE[1], RIVERDALE[0], "12/04/2018", "14 Harbour Road, Pune 411001", "cs@riverdalefoods.in", "Private", "Active"],
             [KESTREL[1], KESTREL[0], "03/08/2016", "Plot 7, MIDC, Nashik 422010", "secretarial@kestrelcomponents.in", "Private", "Active"],
         ],
     )

@@ -255,8 +255,9 @@ maintain them on the client's behalf.
 you another account's data until a grant exists — so you propose the terms and they choose
 which entity it covers when they accept. Send them the code.
 
-If they went first and sent *you* a code, use **I have a code**, check what it offers, name
-which of your people should get in, and accept.
+If they went first and sent *you* a code, use **I have a code**, check what it offers, and
+accept. Access goes to you; to add colleagues as well, list their user IDs in the optional
+field (the person who redeems is always the default, so you never need to look one up).
 
 ### Opening a delegated client
 
@@ -346,7 +347,9 @@ second, separate press. Two things it will never do:
 
 When you apply a company master, only blank fields are filled unless you say otherwise — and
 it tells you what it skipped. A registered office you typed correctly is not replaced by
-whatever the portal last said.
+whatever the portal last said. The file is matched to the client by **registration number**:
+apply a sheet to a client that is not in it and it is refused, with the reason, rather than
+putting another company's details on them.
 
 ---
 
