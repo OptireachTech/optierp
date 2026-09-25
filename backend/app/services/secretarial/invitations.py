@@ -50,7 +50,7 @@ from app.core.database import set_company_context
 from app.core.exceptions import NotFoundError, PermissionDeniedError, ValidationError
 from app.core.security import CurrentUser
 from app.models.core import Company
-from app.models.secretarial import Engagement, EngagementInvitation
+from app.models.secretarial import Engagement, EngagementInvitation, SecretarialEntity
 from app.schemas.secretarial import EngagementInvitationCreate, EngagementRedeemIn
 from app.services.audit import log_audit, serialize_document
 from app.services.pagination import paginate
@@ -222,7 +222,15 @@ async def redeem(
     # invitation this is the first time anyone has checked the id the client just
     # supplied; on a client-issued one it re-checks an id that could have been
     # deleted between issuing and redeeming.
-    entity = await get_entity(db, entity_id, client_company_id)
+    #
+    # Deliberately NOT ``get_entity``: that applies the *redeemer's* entity confinement, and a
+    # firm that already holds a grant on one of this client's entities is confined to exactly
+    # that one -- so a second grant from the same client (another subsidiary, say) could never
+    # be accepted, and read as "entity not found". This is an existence-and-ownership check on
+    # an id the client vetted, not the redeemer asking to open the record.
+    entity = await db.get(SecretarialEntity, entity_id)
+    if entity is None or entity.company_id != client_company_id:
+        raise NotFoundError("Secretarial entity not found")
 
     existing = await db.scalar(
         select(Engagement.id).where(

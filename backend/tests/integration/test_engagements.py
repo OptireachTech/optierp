@@ -725,6 +725,41 @@ async def test_accepting_a_firms_request_without_naming_users_gives_access_to_wh
     _ = colleague
 
 
+async def test_a_firm_already_confined_to_one_entity_can_accept_a_second_grant_from_the_same_client(ctx):
+    """Regression. Redeeming looked the entity up with the redeemer's own confinement applied, so a
+    firm that already held a grant on one of the client's entities -- and is therefore confined to
+    it -- got "entity not found" for every further entity the client tried to give it."""
+    client, client_company, admin_headers = ctx
+    firm = await _second_company(client, admin_headers, "Second Grant CS", "SGCS")
+    first = await _client_entity_id(client, admin_headers)
+    second = await _extra_entity(client, admin_headers, "Second Subsidiary Pvt Ltd", "U11111MH2019PTC000042")
+    firm_user, firm_headers = await _new_login(client, admin_headers, "second-grant@example.com", firm["id"])
+    await _grant(client, admin_headers, entity_id=first, firm_id=firm["id"], user_ids=[firm_user["id"]])
+
+    # Confined to the first entity, as any delegate is.
+    delegate = await _switch(client, firm_headers, client_company["id"])
+    assert (await client.get(f"{API}/secretarial/entities/{second}", headers=delegate)).status_code == 404
+
+    issued = await client.post(
+        f"{API}/secretarial/engagement-invitations",
+        json={"side": "client", "entity_id": second, "financial_access": "none"},
+        headers=admin_headers,
+    )
+    assert issued.status_code == 201, issued.text
+    redeemed = await client.post(
+        f"{API}/secretarial/engagement-invitations/redeem",
+        json={"code": issued.json()["code"]},
+        headers=firm_headers,
+    )
+    assert redeemed.status_code == 200, redeemed.text
+    assert redeemed.json()["entity_id"] == second
+
+    # Now the firm holds both, and sees exactly those two.
+    delegate = await _switch(client, firm_headers, client_company["id"])
+    listed = await client.get(f"{API}/secretarial/entities", headers=delegate)
+    assert {e["id"] for e in listed.json()["items"]} == {first, second}
+
+
 async def test_an_issuer_cannot_redeem_its_own_invitation(ctx):
     """Otherwise a firm could issue a request and accept it itself, which would make
     the whole handshake decorative."""
