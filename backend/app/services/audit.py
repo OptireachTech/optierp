@@ -124,6 +124,26 @@ def redact_for_audit(data: dict[str, Any], *, doctype: str | None = None) -> dic
     return out
 
 
+def json_safe(value: Any) -> Any:
+    """Make a payload storable in a JSONB column.
+
+    Audit payloads are built by ~140 call sites, and most pass plain dicts of whatever they
+    have to hand -- including datetimes, UUIDs and Decimals, which ``json.dumps`` rejects.
+    The failure is at flush time, far from the cause, and it takes the caller's whole
+    transaction with it: a circular whose tally carried its ``expires_at`` could not record
+    the vote that settled it. Converting here, once, means a call site cannot get this wrong.
+    """
+    if isinstance(value, dict):
+        return {str(k): json_safe(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return [json_safe(v) for v in value]
+    if isinstance(value, (datetime, date)):
+        return value.isoformat()
+    if isinstance(value, (uuid.UUID, Decimal)):
+        return str(value)
+    return value
+
+
 async def log_audit(
     db: AsyncSession,
     *,
@@ -142,8 +162,12 @@ async def log_audit(
             action=action,
             user_id=user_id,
             company_id=company_id,
-            data_before=redact_for_audit(data_before, doctype=doctype) if data_before is not None else None,
-            data_after=redact_for_audit(data_after, doctype=doctype) if data_after is not None else None,
+            data_before=json_safe(redact_for_audit(data_before, doctype=doctype))
+            if data_before is not None
+            else None,
+            data_after=json_safe(redact_for_audit(data_after, doctype=doctype))
+            if data_after is not None
+            else None,
             ip_address=request_ip_var.get(),
             acting_company_id=acting_company_var.get(),
         )
