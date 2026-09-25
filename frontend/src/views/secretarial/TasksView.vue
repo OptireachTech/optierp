@@ -9,7 +9,7 @@
 // Laid out as columns by status rather than a flat list, because the question a
 // partner actually asks on a Monday is "what is stuck", and a list sorted by due
 // date answers a different one.
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { api } from "@/api/client";
 import { useSecretarialStore } from "@/stores/secretarial";
 import type { ErrorEnvelope, ListResponse } from "@/types/core";
@@ -20,6 +20,10 @@ const tasks = ref<SecretarialTask[]>([]);
 const templates = ref<TaskTemplate[]>([]);
 const loading = ref(false);
 const error = ref<ErrorEnvelope | null>(null);
+// A practice's board is the whole firm's work, and plenty of it belongs to no single client
+// ("collect DSCs for the Mehta group"), so it opens on everything. Narrowing to the client
+// chosen under "Working on" is one tick away.
+const scopeAll = ref(true);
 
 const COLUMNS: { key: string; label: string; tone: string }[] = [
   { key: "open", label: "To do", tone: "border-gray-300" },
@@ -54,7 +58,7 @@ async function load(): Promise<void> {
   try {
     tasks.value = (
       await api.get<ListResponse<SecretarialTask>>("/secretarial/tasks", {
-        params: { page_size: 200, entity_id: store.entityId || undefined },
+        params: { page_size: 200, entity_id: scopeAll.value ? undefined : store.entityId || undefined },
       })
     ).data.items;
     templates.value = (await api.get<TaskTemplate[]>("/secretarial/task-templates")).data;
@@ -152,6 +156,10 @@ function overdue(task: SecretarialTask): boolean {
 
 void column; // kept for readability of the COLUMNS mapping above
 
+// Every other secretarial screen follows the client picker; this one did not, so choosing a
+// different client left the previous client's cards on screen.
+watch(() => [store.entityId, scopeAll.value], load);
+
 (async () => {
   await store.load();
   await load();
@@ -168,12 +176,18 @@ void column; // kept for readability of the COLUMNS mapping above
           statutory deadline — the compliance calendar stays the record of what is due.
         </p>
       </div>
-      <button
-        class="rounded bg-blue-600 px-3 py-1.5 text-sm text-white hover:bg-blue-500"
-        @click="showNew = !showNew"
-      >
-        New task
-      </button>
+      <div class="flex items-center gap-4">
+        <label class="flex items-center gap-1.5 text-sm text-gray-600">
+          <input v-model="scopeAll" type="checkbox" />
+          {{ store.isPractice ? "All clients" : "All companies" }}
+        </label>
+        <button
+          class="rounded bg-blue-600 px-3 py-1.5 text-sm text-white hover:bg-blue-500"
+          @click="showNew = !showNew"
+        >
+          New task
+        </button>
+      </div>
     </div>
 
     <p v-if="error" class="mb-3 rounded border border-red-200 bg-red-50 p-3 text-sm text-red-700">
