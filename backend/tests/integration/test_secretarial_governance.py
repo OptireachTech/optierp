@@ -708,6 +708,37 @@ async def test_an_unanswered_circular_expires_and_is_not_left_hanging(ctx, token
     assert late.status_code == 422, late.text
 
 
+async def test_the_nightly_sweep_expires_a_circular_whose_deadline_has_passed(ctx, tokens):  # noqa: ARG001
+    """A resolution that quietly stays "circulating" forever is worse than one marked expired:
+    somebody eventually acts on it believing it is still live. The sweep runs with no request
+    and no tenant, so it has to discover tenants and scope itself -- which is what tests/rls
+    checks by running this file against a database with real row-level security."""
+    from app.jobs.secretarial_reminders import sweep_circular_expiry
+
+    client, _company, headers = ctx
+    # The sweep walks tenants that have opened the module; the first screen creates the row.
+    assert (await client.get(f"{API}/secretarial/settings", headers=headers)).status_code == 200
+    board = await _board(client, headers)
+    lapsed = await _circular(
+        client, headers, board["entity_id"], title="Note a routine matter", text="RESOLVED THAT the matter be noted."
+    )
+    live = await _circular(
+        client, headers, board["entity_id"], title="Note another matter", text="RESOLVED THAT the other matter be noted."
+    )
+    await _ok(await _send(client, headers, lapsed["id"], expires_at=_when(-1)))
+    await _ok(await _send(client, headers, live["id"], expires_at=_when(7)))
+
+    assert await sweep_circular_expiry() == 1
+
+    statuses = {
+        c["id"]: c["status"]
+        for c in (await _ok(await client.get(f"{API}/secretarial/circulars", headers=headers)))["items"]
+    }
+    assert statuses[lapsed["id"]] == "expired"
+    assert statuses[live["id"]] == "circulating", "a circular still inside its deadline is left alone"
+    assert await sweep_circular_expiry() == 0, "and a second run has nothing left to do"
+
+
 async def test_a_circular_is_refused_for_an_llp(ctx):
     """Resolutions by circulation under s.175 are a company mechanism; an LLP follows its
     LLP Agreement."""

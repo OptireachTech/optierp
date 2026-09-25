@@ -1190,3 +1190,54 @@ async def test_a_person_only_appointed_elsewhere_is_hidden_but_a_new_one_is_reac
     assert hidden.status_code == 404, hidden.text
     assert (await client.get(f"{API}/secretarial/persons/{ids['shared']}", headers=delegate)).status_code == 200
     assert (await client.get(f"{API}/secretarial/persons/{ids['fresh']}", headers=delegate)).status_code == 200
+
+
+async def test_the_nightly_job_fills_a_delegated_clients_counts_into_the_firms_roster(ctx):
+    """The one place in the module that touches two tenants: it reads the client's numbers
+    under the *client's* context and writes them into the *firm's* roster row. A delegated
+    client lives in another account entirely, so until the job has run the roster honestly
+    shows zero rather than a made-up number."""
+    from datetime import date, timedelta
+
+    from app.core.database import async_session_factory, set_company_context
+    from app.jobs.secretarial_reminders import refresh_practice_rosters
+    from app.models.secretarial import SecretarialComplianceItem
+
+    client, client_company, admin_headers = ctx
+    firm = await _second_company(client, admin_headers, "Roster Firm Co", "RSTR")
+    entity_id = await _client_entity_id(client, admin_headers)
+    firm_user, firm_headers = await _new_login(client, admin_headers, "roster-cs@example.com", firm["id"])
+    await _grant(client, admin_headers, entity_id=entity_id, firm_id=firm["id"], user_ids=[firm_user["id"]])
+
+    today = date.today()
+    async with async_session_factory() as db:
+        await set_company_context(db, client_company["id"])
+        for i, offset in enumerate((-10, 20)):
+            db.add(
+                SecretarialComplianceItem(
+                    company_id=uuid.UUID(client_company["id"]),
+                    entity_id=uuid.UUID(entity_id),
+                    rule_code=f"R{i}",
+                    title=f"Obligation {i}",
+                    fy="2025-26",
+                    due_on=today + timedelta(days=offset),
+                    status="overdue" if offset < 0 else "upcoming",
+                )
+            )
+        await db.commit()
+
+    async def row() -> dict:
+        resp = await client.get(f"{API}/secretarial/practice/clients", headers=firm_headers)
+        assert resp.status_code == 200, resp.text
+        return next(r for r in resp.json()["items"] if r["entity_id"] == entity_id)
+
+    before = await row()
+    assert before["relationship_type"] == "delegated"
+    assert (before["open_item_count"], before["overdue_count"]) == (0, 0)
+
+    assert await refresh_practice_rosters() == 1
+
+    after = await row()
+    assert (after["open_item_count"], after["overdue_count"]) == (2, 1)
+    assert after["next_due_on"] == (today - timedelta(days=10)).isoformat()
+

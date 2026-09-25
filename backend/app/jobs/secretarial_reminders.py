@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import async_session_factory, set_company_context
 from app.core.logging import get_logger
+from app.models.core import Company
 from app.models.secretarial import (
     PracticeClientIndex,
     SecretarialComplianceItem,
@@ -34,8 +35,25 @@ logger = get_logger(__name__)
 
 
 async def _tenants_with_module(db: AsyncSession) -> list[uuid.UUID]:
-    """Companies that have opened the Secretarial module at least once."""
-    return list((await db.execute(select(SecretarialSettings.company_id))).scalars().all())
+    """Companies that have opened the Secretarial module at least once.
+
+    ``companies`` is the tenant list itself and carries no row-level security, so it is the
+    only thing an unscoped session can enumerate. ``secretarial_settings`` *is* protected: asked
+    with no tenant context it returns nothing, so this must ask it once per tenant. The
+    earlier version selected from it directly, found no tenants under the real application
+    role, and reported success -- every nightly step below silently did nothing. Found by
+    running the job in ``tests/rls``; the ordinary integration schema has no policies, so it
+    passed there.
+    """
+    opened: list[uuid.UUID] = []
+    for company_id in (await db.execute(select(Company.id))).scalars().all():
+        await set_company_context(db, company_id)
+        has_settings = await db.scalar(
+            select(SecretarialSettings.id).where(SecretarialSettings.company_id == company_id)
+        )
+        if has_settings is not None:
+            opened.append(company_id)
+    return opened
 
 
 def _reminder_body(item: SecretarialComplianceItem, entity_name: str, days: int) -> str:
@@ -121,18 +139,23 @@ async def refresh_practice_rosters(*, on_date: date | None = None) -> int:
     today = on_date or date.today()
     updated = 0
 
+    # An engagement is visible to its two parties and to nobody else, so an unscoped query
+    # sees none. Ask as each firm in turn: every engagement has exactly one firm.
+    engagements: list[Engagement] = []
     async with async_session_factory() as db:
-        engagements = list(
-            (
-                await db.execute(
-                    select(Engagement).where(
-                        Engagement.status == "active"
+        for firm_id in (await db.execute(select(Company.id))).scalars().all():
+            await set_company_context(db, firm_id)
+            engagements += list(
+                (
+                    await db.execute(
+                        select(Engagement).where(
+                            Engagement.firm_company_id == firm_id, Engagement.status == "active"
+                        )
                     )
                 )
+                .scalars()
+                .all()
             )
-            .scalars()
-            .all()
-        )
 
     for engagement in engagements:
         # 1. Read the client's numbers under the client's context.
