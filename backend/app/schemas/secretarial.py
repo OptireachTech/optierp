@@ -706,6 +706,10 @@ class ComplianceItemListItem(ORMModel):
     completed_on: date | None
     srn: str | None
     filed_on: date | None
+    # Carries the engine's "applicability could not be decided" flag. Without it the calendar
+    # would create the row and tell nobody why it might not apply -- the one thing the
+    # engine promises instead of silently exempting a company.
+    notes: str | None = None
     entity_name: str | None = None
     days_to_due: int | None = None
 

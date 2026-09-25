@@ -194,6 +194,10 @@ async function startWork(item: ComplianceItem): Promise<void> {
     >
       {{ generateResult.items_created }} created, {{ generateResult.items_refreshed }} refreshed,
       {{ generateResult.items_skipped_not_applicable }} not applicable here.
+      <span v-if="generateResult.applicability_unknown" class="font-medium">
+        {{ generateResult.applicability_unknown }} added because we could not tell whether they apply —
+        enter the company's figures under Financial figures to settle it.
+      </span>
       <span v-if="generateResult.unpublished_rules_ignored" class="font-medium">
         {{ generateResult.unpublished_rules_ignored }} rule(s) skipped — not yet reviewed and
         published by a qualified professional
@@ -222,6 +226,16 @@ async function startWork(item: ComplianceItem): Promise<void> {
                 <p class="font-medium text-gray-900">{{ item.title }}</p>
                 <p class="text-xs text-gray-400">
                   <span v-if="scopeAll">{{ item.entity_name }} · </span>{{ item.act_section || "—" }}
+                </p>
+                <p
+                  v-if="item.notes"
+                  class="mt-0.5 text-xs"
+                  :class="/could not be decided/i.test(item.notes) ? 'text-amber-700' : 'text-gray-500'"
+                  :title="item.notes"
+                >
+                  <span v-if="/could not be decided/i.test(item.notes)">⚠ Check whether this applies — </span>{{
+                    item.notes
+                  }}
                 </p>
               </td>
               <td class="w-24 px-3 py-2 text-xs text-gray-500">{{ item.form_code || "—" }}</td>

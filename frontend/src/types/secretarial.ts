@@ -115,6 +115,7 @@ export interface ComplianceItem {
   completed_on: string | null;
   srn: string | null;
   filed_on: string | null;
+  notes: string | null;
   days_to_due: number | null;
 }
 
@@ -145,6 +146,8 @@ export interface GenerateCalendarResult {
   items_refreshed: number;
   items_skipped_not_applicable: number;
   unpublished_rules_ignored: number;
+  /** Rows created because a threshold could not be evaluated, not because it was met. */
+  applicability_unknown: number;
 }
 
 export interface Engagement {
