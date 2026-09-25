@@ -234,13 +234,24 @@ async def redeem(
     if existing:
         raise ValidationError("This firm already has a live engagement for this entity")
 
+    # Who at the firm gets in. Nobody is asked to know a user id: when none are named, access
+    # goes to the person the relationship is actually between -- the firm user redeeming a
+    # client's invitation, or the firm user who issued the request the client is accepting. (A
+    # business owner accepting a firm's request cannot be expected to name the firm's staff.)
+    grantees = list(payload.grant_to_user_ids)
+    if not grantees:
+        if invitation.side == "client":
+            grantees = [user.id]
+        elif invitation.owner is not None:
+            grantees = [invitation.owner]
+
     engagement = await engagement_service.create_from_invitation(
         db,
         invitation=invitation,
         entity=entity,
         client_company_id=client_company_id,
         firm_company_id=firm_company_id,
-        grant_to_user_ids=payload.grant_to_user_ids,
+        grant_to_user_ids=grantees,
         user=user,
     )
 

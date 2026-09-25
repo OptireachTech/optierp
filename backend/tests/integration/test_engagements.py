@@ -665,6 +665,66 @@ async def test_a_firm_can_request_access_and_the_client_chooses_the_entity(ctx):
     assert redeemed.json()["firm_company_id"] == firm["id"]
 
 
+async def test_redeeming_a_clients_invitation_without_naming_users_gives_access_to_the_redeemer(ctx):
+    """Nobody should have to look up a user id to accept an invitation."""
+    client, client_company, admin_headers = ctx
+    firm = await _second_company(client, admin_headers, "Default Grantee CS", "DGCS")
+    entity_id = await _client_entity_id(client, admin_headers)
+    firm_user, firm_headers = await _new_login(client, admin_headers, "default-redeemer@example.com", firm["id"])
+
+    issued = await client.post(
+        f"{API}/secretarial/engagement-invitations",
+        json={"side": "client", "entity_id": entity_id, "financial_access": "none"},
+        headers=admin_headers,
+    )
+    assert issued.status_code == 201, issued.text
+    redeemed = await client.post(
+        f"{API}/secretarial/engagement-invitations/redeem",
+        json={"code": issued.json()["code"]},
+        headers=firm_headers,
+    )
+    assert redeemed.status_code == 200, redeemed.text
+    assert redeemed.json()["granted_user_ids"] == [firm_user["id"]]
+
+    delegate = await _switch(client, firm_headers, client_company["id"])
+    assert (await client.get(f"{API}/secretarial/entities/{entity_id}", headers=delegate)).status_code == 200
+
+
+async def test_accepting_a_firms_request_without_naming_users_gives_access_to_whoever_asked(ctx):
+    """The client cannot know the firm's staff. The natural grantee is the person at the firm who
+    made the request -- and only them: a colleague who did not ask gets nothing."""
+    client, client_company, admin_headers = ctx
+    firm = await _second_company(client, admin_headers, "Asker CS", "ASKR")
+    entity_id = await _client_entity_id(client, admin_headers)
+    asker, asker_headers = await _new_login(client, admin_headers, "the-asker@example.com", firm["id"])
+    colleague, colleague_headers = await _new_login(client, admin_headers, "the-colleague@example.com", firm["id"])
+
+    issued = await client.post(
+        f"{API}/secretarial/engagement-invitations",
+        json={"side": "firm", "financial_access": "none"},
+        headers=asker_headers,
+    )
+    assert issued.status_code == 201, issued.text
+
+    redeemed = await client.post(
+        f"{API}/secretarial/engagement-invitations/redeem",
+        json={"code": issued.json()["code"], "entity_id": entity_id},
+        headers=admin_headers,
+    )
+    assert redeemed.status_code == 200, redeemed.text
+    assert redeemed.json()["granted_user_ids"] == [asker["id"]]
+
+    switched = await client.post(
+        f"{API}/auth/switch-company", json={"company_id": client_company["id"]}, headers=asker_headers
+    )
+    assert switched.status_code == 200, switched.text
+    refused = await client.post(
+        f"{API}/auth/switch-company", json={"company_id": client_company["id"]}, headers=colleague_headers
+    )
+    assert refused.status_code == 403, "a colleague who did not ask is not granted access"
+    _ = colleague
+
+
 async def test_an_issuer_cannot_redeem_its_own_invitation(ctx):
     """Otherwise a firm could issue a request and accept it itself, which would make
     the whole handshake decorative."""

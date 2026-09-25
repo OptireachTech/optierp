@@ -510,7 +510,11 @@ const pendingInvitations = computed(() => invitations.value.filter((i) => i.stat
 
         <label class="mt-3 block text-sm">
           <span class="mb-1 block text-gray-700">
-            User IDs at the firm who should get access (comma separated)
+            {{
+              preview.side === "firm"
+                ? "Firm users to give access to (optional — leave blank for the person at the firm who asked)"
+                : "Colleagues to give access to as well (optional — leave blank for just you)"
+            }}
           </span>
           <input
             v-model="redeemUserIds"
