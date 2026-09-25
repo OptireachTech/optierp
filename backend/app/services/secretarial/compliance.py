@@ -48,6 +48,10 @@ logger = get_logger(__name__)
 
 _DOCTYPE = "Secretarial Compliance Item"
 
+# The note the engine writes on a row whose applicability it could not settle. It is the engine's
+# own, so the engine may retire it once the figures arrive; anything a person typed is left alone.
+UNDECIDED_NOTE = "Applicability could not be decided automatically"
+
 # Statuses the sweep is allowed to move automatically. Anything a human has picked
 # up (in_progress, pending_review, filed…) is left alone.
 _AUTO_STATUSES = ("upcoming", "due", "overdue")
@@ -116,6 +120,17 @@ async def generate_calendar(
                 rule.applicability, predicate_context
             )
             if verdict == applicability_engine.Verdict.NOT_APPLICABLE:
+                stale = existing.get(rule.code)
+                if stale is not None and (stale.notes or "").startswith(UNDECIDED_NOTE):
+                    # Added earlier as "cannot tell"; the figures now say no. Nothing is removed
+                    # on the strength of a number moving, but the row must stop saying it is
+                    # undecided.
+                    stale.notes = (
+                        "Now judged not applicable from the figures entered: "
+                        + "; ".join(reasons)
+                        + " Mark it not applicable if you agree."
+                    )
+                    stale.modified_by = user.id
                 skipped += 1
                 continue
             if verdict == applicability_engine.Verdict.UNKNOWN:
@@ -155,8 +170,7 @@ async def generate_calendar(
                         due_on=due_on,
                         status="overdue" if due_on < date.today() else "upcoming",
                         notes=(
-                            "Applicability could not be decided automatically: "
-                            + "; ".join(reasons)
+                            UNDECIDED_NOTE + ": " + "; ".join(reasons)
                             if verdict == applicability_engine.Verdict.UNKNOWN
                             else None
                         ),
@@ -172,6 +186,15 @@ async def generate_calendar(
                 row.title = rule.title
                 row.modified_by = user.id
                 refreshed += 1
+
+            if (
+                row is not None
+                and verdict == applicability_engine.Verdict.APPLIES
+                and (row.notes or "").startswith(UNDECIDED_NOTE)
+            ):
+                # The doubt that put the flag there has been settled: it applies.
+                row.notes = None
+                row.modified_by = user.id
 
     await db.flush()
     await db.commit()

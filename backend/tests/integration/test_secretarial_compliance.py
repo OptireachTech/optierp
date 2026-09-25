@@ -280,6 +280,41 @@ async def test_saving_new_figures_adds_a_newly_applicable_obligation_without_pre
     assert await _items(client, headers, other) == []
 
 
+async def test_the_undecided_flag_is_retired_once_the_figures_settle_it(ctx):
+    """A row added because applicability could not be decided must stop saying so when it can be.
+    If the figures say it applies the flag goes; if they say it does not, the row stays (nothing
+    is removed on the strength of a number) but now says why it probably should not."""
+    client, company, headers = ctx
+    applies = await _entity(client, headers, name="Big Co Pvt Ltd", cin="U29100MH2016PTC500010")
+    exempt = await _entity(client, headers, name="Small Co Pvt Ltd", cin="U29100MH2016PTC500011")
+    csr = {"gte": ["facts.net_profit", 50_000_000]}
+    await _publish(client, headers, await _rule(company["id"], "T-CSR", due={"anchor": "fy_end"}, applicability=csr))
+
+    for entity_id in (applies, exempt):
+        await _generate(client, headers, entity_id)
+        [row] = await _items(client, headers, entity_id)
+        assert "could not be decided" in row["notes"], "no figures yet: added and flagged"
+
+    await _set_facts(client, headers, applies, FY, net_profit="60000000")
+    [row] = await _items(client, headers, applies)
+    assert row["notes"] is None, "it applies, so the doubt is gone"
+
+    await _set_facts(client, headers, exempt, FY, net_profit="1000000")
+    [row] = await _items(client, headers, exempt)
+    assert row["rule_code"] == "T-CSR", "the row is not removed on the strength of a number"
+    assert row["notes"].startswith("Now judged not applicable")
+    assert "could not be decided" not in row["notes"]
+
+    # A note a person wrote is never touched by the engine.
+    typed = await client.patch(
+        f"{API}/secretarial/compliance/items/{row['id']}", json={"notes": "Confirmed with the auditor"}, headers=headers
+    )
+    assert typed.status_code == 200, typed.text
+    await _set_facts(client, headers, exempt, FY, net_profit="2000000")
+    [row] = await _items(client, headers, exempt)
+    assert row["notes"] == "Confirmed with the auditor"
+
+
 # --- Statuses roll with the calendar, and only the ones nobody has touched ---------
 
 
