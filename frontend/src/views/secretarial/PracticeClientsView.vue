@@ -50,7 +50,7 @@ const RELATIONSHIP_HINT: Record<string, string> = {
 // --- Handing a managed client their own account -----------------------------------
 
 const ACCESS_LABEL: Record<string, string> = {
-  none: "None — a clean hand-off",
+  none: "None — statutory records only",
   derived_only: "Summary figures only",
   reports_read: "Financial statements (read)",
   ledger_read: "Full books (read-only)",
