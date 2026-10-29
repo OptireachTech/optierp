@@ -475,6 +475,11 @@ async def extract_document(
     messages = [{"role": "user", "content": _user_content(mime, b64, file_name)}]
     completer = complete or openai_complete
     text = await completer(messages, cfg)
+    if cfg.ocr_log_raw_response:
+        # Deliberately before parsing: this is the only place the model's own words
+        # survive, and it separates "the model misread the page" from "we matched
+        # its output to the wrong item".
+        logger.info("ocr_raw_model_response", file_name=file_name, raw_response=text)
     payload = parse_model_json(text)
     lines = lines_from_payload(payload, catalog)
     unmatched = sum(1 for line in lines if not line.matched)

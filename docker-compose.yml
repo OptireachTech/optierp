@@ -81,6 +81,8 @@ services:
       OCR_API_KEY: "${OCR_API_KEY:-}"
       OCR_API_BASE: "${OCR_API_BASE:-https://api.openai.com/v1}"
       OCR_MODEL: "${OCR_MODEL:-gpt-4o-mini}"
+      # Set true locally to log the model's raw reply before parsing/matching.
+      OCR_LOG_RAW_RESPONSE: "${OCR_LOG_RAW_RESPONSE:-false}"
       # Object storage (Privacy Phase 2 — attachments). Internal vs. public endpoint:
       # the backend reaches MinIO over the compose network at "minio", but a presigned
       # URL has to be signed for whatever host the browser can actually hit.

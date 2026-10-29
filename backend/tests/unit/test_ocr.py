@@ -128,6 +128,7 @@ async def test_extract_document_uses_injected_completer():
         ocr_max_bytes=1024,
         ocr_api_base="https://api.openai.com/v1",
         ocr_timeout_seconds=5,
+        ocr_log_raw_response=False,
     )
 
     async def fake_complete(messages, _settings):
