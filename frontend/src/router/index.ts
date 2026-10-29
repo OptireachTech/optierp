@@ -265,6 +265,11 @@ const routes: RouteRecordRaw[] = [
         name: "reports",
         component: () => import("@/views/accounts/ReportsView.vue"),
       },
+      {
+        path: "analytics-reports",
+        name: "analytics-reports",
+        component: () => import("@/views/analytics/ReportRunnerView.vue"),
+      },
       // Module 03 — Stock
       { path: "items", name: "items", component: () => import("@/views/stock/ItemsView.vue") },
       { path: "items/new", name: "item-new", component: () => import("@/views/stock/ItemFormView.vue") },
