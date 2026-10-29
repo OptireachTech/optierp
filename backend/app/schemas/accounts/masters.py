@@ -46,6 +46,8 @@ class SupplierCreate(BaseModel):
     default_currency: str | None = None
     payable_account_id: uuid.UUID | None = None
     tax_category_id: uuid.UUID | None = None
+    msme_category: str | None = Field(default=None, pattern="^(Micro|Small|Medium)$")
+    udyam_number: str | None = Field(default=None, pattern=r"^UDYAM-[A-Z]{2}-\d{2}-\d{7}$")
 
 
 class SupplierResponse(DocumentMeta):
@@ -58,6 +60,8 @@ class SupplierResponse(DocumentMeta):
     tax_category_id: uuid.UUID | None
     payment_terms_template_id: uuid.UUID | None = None
     supplier_group_id: uuid.UUID | None = None
+    msme_category: str | None = None
+    udyam_number: str | None = None
     notes: str | None = None
     disabled: bool
     company_id: uuid.UUID

@@ -18,7 +18,9 @@ _CENT = Decimal("0.01")
 
 def money(value: Decimal | int | float | str) -> Decimal:
     """Round to 2 places (half up) for display columns; sums are kept unrounded until then."""
-    return Decimal(value).quantize(_CENT, rounding=ROUND_HALF_UP)
+    rounded = Decimal(value).quantize(_CENT, rounding=ROUND_HALF_UP)
+    # A rounded or multiplied-by-minus-one zero is "-0.00", which the screen would print as "-₹0.00".
+    return rounded if rounded != ZERO else Decimal("0.00")
 
 
 def safe_div(numerator: Decimal, denominator: Decimal) -> Decimal | None:
@@ -101,6 +103,46 @@ def previous_period(p: Period) -> Period:
     return Period(end - timedelta(days=p.days - 1), end)
 
 
+@dataclass(frozen=True)
+class Comparison:
+    """A period set against the one before it and against the same dates a year earlier."""
+
+    current: Period
+    previous: Period
+    last_year: Period
+
+
+def comparison(p: Period) -> Comparison:
+    return Comparison(current=p, previous=previous_period(p), last_year=same_period_last_year(p))
+
+
+PeriodBasis = ("month", "quarter", "year")
+
+
+def containing_period(basis: str, d: date) -> Period:
+    """The whole calendar month, Indian-FY quarter (Apr–Jun …) or Indian FY that contains ``d``."""
+    if basis == "month":
+        return month_of(d)
+    if basis == "quarter":
+        first_month = (d.month - 1) // 3 * 3 + 1  # Indian FY quarters are the calendar quarters
+        return Period(date(d.year, first_month, 1), month_of(date(d.year, first_month + 2, 1)).to_date)
+    if basis == "year":
+        return indian_fy(d)
+    raise ValueError(f"basis must be one of {PeriodBasis}")
+
+
+def trailing_periods(to_date: date, basis: str, count: int) -> list[Period]:
+    """``count`` consecutive periods, oldest first. The newest runs from the start of its period
+    to ``to_date``; earlier ones are complete, so a part-period is shorter than the rest."""
+    if count < 1:
+        raise ValueError("count must be at least 1")
+    newest = containing_period(basis, to_date)
+    out = [Period(newest.from_date, to_date)]
+    for _ in range(count - 1):
+        out.append(containing_period(basis, out[-1].from_date - timedelta(days=1)))
+    return out[::-1]
+
+
 def month_starts(p: Period) -> list[date]:
     """First day of every month the period touches, in order."""
     out, cur = [], p.from_date.replace(day=1)
@@ -129,6 +171,19 @@ INVENTORY_TURNOVER = Formula(
 HHI = Formula(
     "HHI", "HHI = sum of squared revenue shares (in %) of each customer; 10,000 = one customer"
 )
+
+
+CURRENT_RATIO = Formula("Current ratio", "Current ratio = current assets ÷ current liabilities")
+QUICK_RATIO = Formula("Quick ratio", "Quick ratio = (current assets − stock) ÷ current liabilities")
+CASH_RATIO = Formula("Cash ratio", "Cash ratio = (cash + bank) ÷ current liabilities")
+GROSS_MARGIN = Formula("Gross margin", "Gross margin % = (income − cost of goods sold) ÷ income × 100")
+NET_MARGIN = Formula("Net margin", "Net margin % = net profit ÷ income × 100")
+ROE = Formula("Return on equity", "Return on equity % = net profit ÷ net worth × 100 (net worth = assets − liabilities)")
+ROA = Formula("Return on assets", "Return on assets % = net profit ÷ total assets × 100")
+LIABILITIES_TO_EQUITY = Formula(
+    "Liabilities to equity", "Liabilities to equity = total liabilities ÷ net worth (net worth = assets − liabilities)"
+)
+ASSET_TURNOVER = Formula("Asset turnover", "Asset turnover = income ÷ total assets")
 
 
 def days_ratio(balance: Decimal, flow: Decimal, days: int) -> Decimal | None:

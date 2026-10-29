@@ -157,3 +157,36 @@ def test_menu_lists_owner_categories_first_and_unknown_ones_last():
     assert categories[0] == "Executive" and categories[-1] == "Accounts"
     assert categories == sorted(categories, key=registry._category_rank)
     assert registry.all_reports()[0].id == "daily-flash"  # the screen opens on the owner's snapshot
+
+
+def test_containing_period_for_month_quarter_and_year():
+    d = date(2026, 11, 17)
+    assert common.containing_period("month", d) == common.Period(date(2026, 11, 1), date(2026, 11, 30))
+    assert common.containing_period("quarter", d) == common.Period(date(2026, 10, 1), date(2026, 12, 31))
+    assert common.containing_period("year", d) == common.Period(date(2026, 4, 1), date(2027, 3, 31))
+    # the Jan-Mar quarter belongs to the previous financial year but is still one calendar quarter
+    assert common.containing_period("quarter", date(2027, 2, 3)) == common.Period(date(2027, 1, 1), date(2027, 3, 31))
+    with pytest.raises(ValueError):
+        common.containing_period("week", d)
+
+
+def test_trailing_periods_end_on_the_chosen_date_and_step_back_whole_periods():
+    quarters = common.trailing_periods(date(2026, 11, 17), "quarter", 3)
+    assert quarters == [
+        common.Period(date(2026, 4, 1), date(2026, 6, 30)),
+        common.Period(date(2026, 7, 1), date(2026, 9, 30)),
+        common.Period(date(2026, 10, 1), date(2026, 11, 17)),  # the newest runs only to the chosen date
+    ]
+    months = common.trailing_periods(date(2027, 1, 31), "month", 3)
+    assert [m.from_date for m in months] == [date(2026, 11, 1), date(2026, 12, 1), date(2027, 1, 1)]
+    years = common.trailing_periods(date(2027, 3, 31), "year", 2)
+    assert years[0] == common.Period(date(2025, 4, 1), date(2026, 3, 31)) and years[1].to_date == date(2027, 3, 31)
+    assert common.trailing_periods(date(2026, 6, 30), "month", 1) == [common.Period(date(2026, 6, 1), date(2026, 6, 30))]
+    with pytest.raises(ValueError):
+        common.trailing_periods(date(2026, 6, 30), "month", 0)
+
+
+def test_comparison_gives_the_previous_period_and_the_same_dates_last_year():
+    c = common.comparison(common.Period(date(2026, 6, 1), date(2026, 6, 30)))
+    assert c.previous == common.Period(date(2026, 5, 2), date(2026, 5, 31))  # same 30 days, ending the day before
+    assert c.last_year == common.Period(date(2025, 6, 1), date(2025, 6, 30))
