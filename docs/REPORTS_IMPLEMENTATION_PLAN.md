@@ -73,7 +73,63 @@ Every report added later ships with at least one test against hand-computed numb
 
 ## Status (2026-10-29)
 
-**Phase 0 and Phase 1 are built and tested** (all 16 Wave-1 reports plus the foundation).
+**Phase 0, Phase 1 and Phase 2 are built and tested** (the foundation, all 16 Wave-1 reports and all 13 Wave-2 reports —
+30 registered reports in total). Phase 2 is described in its own section just below; Phase 1 follows it.
+
+### Phase 2 — built (Wave 2: owner-grade analysis)
+
+| Report | Id | Module |
+|---|---|---|
+| A1 Owner KPI Scorecard | `owner-kpi-scorecard` | `services/reports/scorecard.py` |
+| A3 Exceptions & Alerts | `exceptions-alerts` | `alerts.py` |
+| B1 Sales Analysis, C1 Purchase Analysis | `sales-analysis`, `purchase-analysis` | `analysis.py` (+ `dimensions.py`) |
+| C8 MSME 45-day Payment Tracker | `msme-payment-tracker` | `msme.py` |
+| D4 Working Capital Cycle, E1 Financial Ratios | `working-capital-cycle`, `financial-ratios` | `ratios.py` |
+| E2 Comparative Statements | `comparative-statements` | `comparative.py` |
+| F4 Inventory Turnover | `inventory-turnover` | `inventory.py` |
+| G1 Production Cost Variance | `production-cost-variance` | `production.py` |
+| H1 Asset Movement Schedule | `asset-movement-schedule` | `assets.py` |
+| I2 ITC at Risk | `itc-at-risk` | `itc.py` |
+| I6 TDS Payable vs Deposited | `tds-payable-vs-deposited` | `tds.py` |
+
+Shared building blocks added: period comparison and trailing-period helpers and the ratio formula texts in `common.py`;
+`financials.py` (balance-sheet position and profit-and-loss result straight from the ledger, used by A1, D4, E1);
+`dimensions.py` (the group-by-dimension query behind B1 and C1). One migration: `0117_supplier_msme` (supplier
+`msme_category` and `udyam_number`; the two fields are on the supplier form through its descriptor).
+
+**Tests added:** 37 integration tests (`tests/integration/test_analytics_{financial_statements,trade_analysis,alerts,scorecard,msme,inventory_turnover,production_variance,asset_schedule,tax_reports,access_wave2}.py`),
+7 unit tests (the period helpers and the usage / price variance split), all with hand-computed numbers. Cross-checks to the
+existing screens: E2 columns equal the single-period Profit & Loss; B1's total equals the Sales Register for every
+dimension; H1's closing net block equals the Fixed Asset Register; B1/C1 purchase side equals the Purchase Register.
+Each report is in the permission test (403 without the right `report` right) and the company-isolation test, and the
+whole analytics suite is added to the row-level-security wrapper (`tests/rls/test_rls_analytics.py`).
+
+**Decisions and limits found while building Phase 2**
+- *The India chart files capital under Liabilities.* "Shareholders Funds" and "Reserves and Surplus" sit under the Liability
+  root, so a naive "liabilities" figure includes share capital. `financials.balance_class` treats anything under a
+  "Capital Account" group as Equity; net worth is assets − liabilities. E1 and E2 both rely on it.
+- *A free-text purchase line posts to Cost of Goods Sold* (the item-less default expense account), so a service business
+  that buys that way shows cost of goods sold. Ratios follow the ledger; set expense accounts on items to separate them.
+- *Alerts needs the broad permission.* A3 reads receivables, payables, cash, stock and orders, so it is registered under
+  `GL Entry` / `report`, not `Sales Invoice`, to keep a sales-only user from seeing cash and supplier data through it.
+- *Margins, ratios and days are not annualised* and the newest column of a comparison runs only to the chosen date.
+- *Inventory turnover is stock-ledger based* (cost of goods delivered or invoiced from stock plus materials issued or
+  consumed; transfers excluded), so it can differ from D4's days of inventory, which uses cost of goods sold booked in the accounts.
+- *G1 compares materials only.* Labour and overhead are booked at the Work Order's planned flat rate, so they cannot vary and are
+  shown for reference. Variance is split into usage (quantity) and price against the BOM rate copied onto the Work Order.
+- *C8:* the 45-day deadline is measured from the supplier's bill date (posting date if none), or the bill's own due date if
+  sooner. The 15-day limit that applies with no written agreement, and s.16 interest, are not applied. Bills settled by journal
+  or debit note have no payment date and are not listed as "paid late".
+- *I2 works from the books only.* The GSTR-2B file is not stored, so "booked but missing from 2B" stays on the GSTR-2B
+  Reconciliation screen. I2 flags credit on bills from suppliers without a valid GSTIN (reverse-charge bills excepted) and the
+  Rule 37 180-day reversal (proportional to the unpaid part), with a 30-day warning. It cannot tell whether credit was already claimed.
+- *I6 reads the TDS ledger accounts*: credits are deductions, debits are deposits (a reversal also counts as a debit), applied
+  oldest first; due on the 7th of the next month (30 April for March). Challan numbers and 1.5% a month interest are not calculated.
+  The existing `TaxChallan` records income-tax challans, not TDS deposits, so it is not the source.
+- *The browser check was not run this time* (the Playwright connection failed); the existing "every report runs with default
+  parameters" spec covers the new reports automatically, and its floor was raised to 30.
+
+### Phase 0 and Phase 1
 
 | Report | Id | Module |
 |---|---|---|
@@ -123,7 +179,7 @@ printed above every result).
 
 ---
 
-## Phase 1 — Wave 1: Quick wins (P0, small effort, pure SQL on data we already hold)
+## Phase 1 — Wave 1: Quick wins (P0, small effort, pure SQL on data we already hold) — BUILT
 
 Reports: **A2** Daily Flash, **A6** Data Quality, **B2** Sales Trend, **B3** Top Customers/Pareto, **B7** Credit Limit
 Utilisation, **B8** Open Sales Orders, **C3** Open Purchase Orders, **C7** Payables Due Schedule, **D1** Cash & Bank Position,
@@ -149,7 +205,7 @@ Decisions to settle while building:
 
 ---
 
-## Phase 2 — Wave 2: Owner-grade analysis (P0, medium effort)
+## Phase 2 — Wave 2: Owner-grade analysis (P0, medium effort) — BUILT (see Status)
 
 Reports: **A1** Owner KPI Scorecard, **A3** Exceptions & Alerts, **B1** Sales Analysis, **C1** Purchase Analysis, **C8** MSME 45-day
 tracker, **D4** Working Capital Cycle, **E1** Financial Ratios, **E2** Comparative Statements, **F4** Inventory Turnover,

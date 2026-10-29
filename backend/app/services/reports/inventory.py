@@ -5,12 +5,12 @@ from collections import defaultdict
 from datetime import date, timedelta
 from decimal import Decimal
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ValidationError
 from app.models.accounts import Account, GLEntry
-from app.models.stock import Batch, Bin, Item, ItemGroup, StockLedgerEntry
+from app.models.stock import Batch, Bin, Item, ItemGroup, StockEntry, StockLedgerEntry
 from app.schemas.report_envelope import ChartHint, Column, ReportResult
 from app.services import stock_reports
 from app.services.reports import common
@@ -363,4 +363,171 @@ async def batch_expiry(
             "Days left is negative for batches that have already expired. Disabled batches and batches with no "
             "expiry date are left out.",
         ],
+    )
+
+
+# --- F4 Inventory Turnover --------------------------------------------------------------
+
+# Stock that left for a sale or was used up. Transfers between warehouses, receipts, returns to
+# suppliers and reconciliations are not consumption and are left out.
+_SALES_VOUCHERS = ("Delivery Note", "Sales Invoice")
+_CONSUMING_PURPOSES = ("Material Issue", "Manufacture")
+
+
+async def _cost_issued(db: AsyncSession, company_id: uuid.UUID, period: common.Period) -> dict[uuid.UUID, Decimal]:
+    """Cost of stock sold or consumed per item. Sales returns come back in as positive entries and
+    cancellations reverse the original, so both net off."""
+    rows = (
+        await db.execute(
+            select(StockLedgerEntry.item_id, -func.sum(StockLedgerEntry.stock_value_difference))
+            .outerjoin(
+                StockEntry,
+                and_(StockLedgerEntry.voucher_type == "Stock Entry", StockEntry.id == StockLedgerEntry.voucher_id),
+            )
+            .where(
+                StockLedgerEntry.company_id == company_id,
+                StockLedgerEntry.posting_date >= period.from_date,
+                StockLedgerEntry.posting_date <= period.to_date,
+                or_(
+                    StockLedgerEntry.voucher_type.in_(_SALES_VOUCHERS),
+                    and_(StockLedgerEntry.actual_qty < 0, StockEntry.purpose.in_(_CONSUMING_PURPOSES)),
+                ),
+            )
+            .group_by(StockLedgerEntry.item_id)
+        )
+    ).all()
+    return {item_id: Decimal(cost) for item_id, cost in rows}
+
+
+async def _value_by_item(db: AsyncSession, company_id: uuid.UUID, as_of: date) -> dict[uuid.UUID, Decimal]:
+    today = date.today()
+    out: dict[uuid.UUID, Decimal] = defaultdict(Decimal)
+    for b in await stock_reports.stock_balance(db, company_id, as_of=None if as_of >= today else as_of):
+        out[b.item_id] += b.stock_value
+    return out
+
+
+@register_report(
+    id="inventory-turnover",
+    title="Inventory Turnover",
+    description="How fast stock sells or is used: turnover and days of stock per item or item group, "
+    "from the cost of stock issued against average stock value.",
+    category="Inventory",
+    permission=("Stock Ledger Entry", "report"),
+    params=(
+        Param("from_date", "From", "date"),
+        Param("to_date", "To", "date"),
+        Param("group_by", "Group by", "str", default="item", choices=("item", "item_group")),
+        Param("top_n", "Show top", "int", default=50),
+    ),
+)
+async def inventory_turnover(
+    db: AsyncSession,
+    company_id: uuid.UUID,
+    *,
+    from_date: date | None = None,
+    to_date: date | None = None,
+    group_by: str = "item",
+    top_n: int = 50,
+) -> ReportResult:
+    to_date = to_date or date.today()
+    from_date = from_date or common.indian_fy(to_date).from_date
+    if from_date > to_date:
+        raise ValidationError("from_date must be on or before to_date")
+    if top_n < 1:
+        raise ValidationError("top_n must be at least 1")
+    period = common.Period(from_date, to_date)
+
+    issued = await _cost_issued(db, company_id, period)
+    opening = await _value_by_item(db, company_id, from_date - timedelta(days=1))
+    closing = await _value_by_item(db, company_id, to_date)
+    item_ids = set(issued) | set(opening) | set(closing)
+    items = (
+        {
+            i.id: (i, g)
+            for i, g in (
+                await db.execute(
+                    select(Item, ItemGroup.item_group_name)
+                    .outerjoin(ItemGroup, ItemGroup.id == Item.item_group_id)
+                    .where(Item.company_id == company_id, Item.id.in_(list(item_ids)))
+                )
+            ).all()
+        }
+        if item_ids
+        else {}
+    )
+
+    members: dict[str, dict] = {}
+    for item_id in item_ids:
+        item, group = items[item_id]
+        key = item.item_code if group_by == "item" else (group or _NO_GROUP)
+        m = members.setdefault(
+            key,
+            {"label": item.item_name if group_by == "item" else key, "code": key, "issued": ZERO,
+             "opening": ZERO, "closing": ZERO, "items": 0},
+        )
+        m["issued"] += issued.get(item_id, ZERO)
+        m["opening"] += opening.get(item_id, ZERO)
+        m["closing"] += closing.get(item_id, ZERO)
+        m["items"] += 1
+
+    rows, total_issued, total_avg = [], ZERO, ZERO
+    for m in members.values():
+        average = (m["opening"] + m["closing"]) / 2
+        total_issued += m["issued"]
+        total_avg += average
+        if m["issued"] == ZERO and average <= ZERO:
+            continue
+        rows.append(
+            {
+                "code": m["code"], "name": m["label"], "items": m["items"],
+                "cost_issued": money(m["issued"]), "average_stock": money(average),
+                "turnover": _pct(common.turnover(m["issued"], average)),
+                "days_of_stock": _pct(common.days_ratio(average, m["issued"], period.days)),
+                "flag": "No stock used in the period" if m["issued"] <= ZERO < average else None,
+            }
+        )
+    rows.sort(key=lambda r: (-r["average_stock"], r["code"]))
+    shown = rows[:top_n]
+    columns = [Column(key="code", label="Code" if group_by == "item" else "Item group")]
+    if group_by == "item":
+        columns.append(Column(key="name", label="Item"))
+    else:
+        columns.append(Column(key="items", label="Items", type="int"))
+    columns += [
+        Column(key="cost_issued", label="Cost of stock used", type="money"),
+        Column(key="average_stock", label="Average stock value", type="money"),
+        Column(key="turnover", label="Turnover (times)", type="qty"),
+        Column(key="days_of_stock", label="Days of stock", type="qty"),
+        Column(key="flag", label="Flag"),
+    ]
+    return ReportResult(
+        id="inventory-turnover",
+        title="Inventory Turnover",
+        from_date=from_date,
+        to_date=to_date,
+        filters={"group_by": group_by, "top_n": top_n},
+        columns=columns,
+        rows=shown,
+        totals={
+            "cost_of_stock_used": money(total_issued),
+            "average_stock_value": money(total_avg),
+            "overall_turnover": _pct(common.turnover(total_issued, total_avg)),
+            "overall_days_of_stock": _pct(common.days_ratio(total_avg, total_issued, period.days)),
+            "members": len(rows),
+        },
+        total_types={"overall_turnover": "qty", "overall_days_of_stock": "qty", "members": "int"},
+        notes=[
+            common.INVENTORY_TURNOVER.text,
+            "Cost of stock used = the stock-ledger value of goods delivered or invoiced from stock (net of sales "
+            "returns) plus materials issued or consumed in manufacturing. Transfers between warehouses, purchase "
+            "returns and stock reconciliations are not counted.",
+            "Average stock = (value at the start + value at the end) ÷ 2, from the stock ledger. Days of stock = "
+            "average stock ÷ cost of stock used × days in the period.",
+            "This is stock-ledger based, so it can differ from the Working Capital Cycle, which uses the cost of "
+            "goods sold booked in the accounts. Turnover is not annualised.",
+            "Rows are listed by average stock value, largest first; a blank turnover means nothing was used.",
+            *([f"Showing the top {top_n} of {len(rows)}; the totals cover all of them."] if len(rows) > top_n else []),
+        ],
+        chart=ChartHint(kind="bar", x="code", y=["turnover"]),
     )
