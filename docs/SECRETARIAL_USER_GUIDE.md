@@ -65,8 +65,9 @@ The work then runs in one direction:
 
 Each step feeds the next, and that is the point. You enter the appointment once. The notice,
 the minutes and the resolution all come out of the same entry, so item four in the notice is
-item four in the minutes. The register updates itself. The calendar knows DIR-12 is now due
-in thirty days, and reminds you before it is.
+item four in the minutes. The register updates itself. The *Director appointment* checklist
+puts DIR-12 — due in thirty days — on your work board. (The yearly calendar does not yet create
+event-driven forms such as DIR-12 by itself; PAS-3 after an allotment is the exception.)
 
 The one screen element that is always visible is the **entity picker** in the sidebar.
 Everything you generate is scoped to the entity showing there. If you run several companies,
@@ -369,6 +370,12 @@ Dates are computed, not looked up. For a 31 March year end:
 | MSME-1 (first half) | 31 Oct | Anchored to year *start* |
 | DIR-3 KYC | 30 Sep | Fixed; a DIN not filed for is deactivated |
 
+Two things to know about these dates. The AGM-linked ones (AOC-4, MGT-7, ADT-1) are counted from
+the last day the AGM may legally be held; if the AGM is held earlier the real deadline is earlier,
+and the calendar does not move when you record the meeting. And the DIR-3 KYC rule should be
+checked against the current Rules before real use — see
+[SECRETARIAL_EXPLAINED.md §6.4](SECRETARIAL_EXPLAINED.md#64-points-for-the-reviewing-company-secretary).
+
 ### Which rules apply to you
 
 Open **Financial figures**. Under the figures, **What applies this year** lists every rule that
@@ -429,8 +436,9 @@ switched on second signatures for waivers, it goes to a colleague to approve fir
 6. File DIR-12 on the MCA portal. Come back to **Filings → Record**, enter the SRN and the
    date, and attach the challan.
 
-The calendar row closes itself when the filing is recorded. The register of directors is
-already updated from step 1.
+Recording the filing keeps the proof beside the resolution behind it. There is no calendar row
+for DIR-12 to close — the checklist step is the reminder. The register of directors is already
+updated from step 1.
 
 ### Use case 2 — "It's AGM season"
 

@@ -448,6 +448,10 @@ the firm inside Mango (T-F1), it appears here, attributed to the firm.
 Mango's account.
 *Expect:* refused with a clear message about the engagement (not a crash). As Priya **Resume**:
 Rahul can get in again. *Why it matters:* pause is not revoke — the record and the roster row stay.
+*If Rahul is already inside Mango's account when Priya pauses:* his sign-in token is renewed every
+15 minutes, and at the next renewal the app tries to step back into Mango. The paused grant refuses,
+so he is returned to his own firm — banner gone, client picker back, no error. While the grant is
+active the renewal is invisible and he stays inside.
 
 **T-F4 — The firm asks a client (an invitation the client answers).**
 1. As Rahul → sidebar **Setup → Client access** (not "…& MCA data") → **Ask a client for access**
@@ -709,6 +713,8 @@ python -m scripts.check_secretarial_demo       # expect 32 of 32
 | **PDF** fails, **Word** works | WeasyPrint's native libraries are not installed on Windows — see §8 |
 | Health check fails after testing | Expected — you changed the data. Reset (above) |
 | `docker` errors | You do not need Docker for this guide |
+| Vikram, Kavita or Sunita say "Incorrect email or password", or the data looks older or smaller than this guide describes (for example a firm called "OptiReach Secretarial LLP", or no Riverdale) | The UI is talking to a **different backend**. Docker Desktop publishes its own backend on port 8000, with its own older database, and on Windows `localhost` reaches it before the local `uvicorn`. The dev server now proxies to `127.0.0.1:8000`, which prefers the local API. Make sure the local API is running (§1), or stop Docker's: `docker compose stop backend` |
+| Signed in as a business owner but the sidebar shows "Working on" and someone else's clients | An older build of the page kept the previous person's client list after sign-out. Hard-refresh the page (Ctrl+Shift+R). Fixed in the current build |
 
 ---
 
