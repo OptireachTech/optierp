@@ -3,6 +3,7 @@
 from fastapi import APIRouter
 
 from app.api.v1 import auth
+from app.api.v1.analytics import reports as analytics_reports
 from app.api.v1.assets import assets as assets_module, reports as assets_reports
 from app.api.v1.compliance import (
     e_documents as compliance_e_documents,
@@ -157,6 +158,9 @@ api_v1_router.include_router(quotations.router)
 api_v1_router.include_router(sales_orders.router)
 api_v1_router.include_router(cm_plans.router)
 api_v1_router.include_router(selling_workspace.router)
+
+# Module — Analytics (owner-level reports: one catalogue, one report shape)
+api_v1_router.include_router(analytics_reports.router)
 
 # Module — Assets (fixed-asset register + depreciation)
 api_v1_router.include_router(assets_module.router)
