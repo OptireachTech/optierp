@@ -8,6 +8,7 @@ import { useRouter } from "vue-router";
 import { brand } from "@/brand";
 import { useAuthStore } from "@/stores/auth";
 import { useModuleFlagsStore, type ModuleFlags } from "@/stores/moduleFlags";
+import { useSecretarialStore } from "@/stores/secretarial";
 
 interface Tile {
   label: string;
@@ -33,6 +34,7 @@ const ALL_TILES: Tile[] = [
 const router = useRouter();
 const auth = useAuthStore();
 const flags = useModuleFlagsStore();
+const secretarial = useSecretarialStore();
 
 const tiles = computed(() =>
   ALL_TILES.filter((t) => !t.flag || flags.flags[t.flag] !== false),
@@ -47,6 +49,7 @@ function open(tile: Tile): void {
 }
 async function logout(): Promise<void> {
   await auth.logout();
+  secretarial.reset();
   void router.push({ name: "login" });
 }
 </script>
