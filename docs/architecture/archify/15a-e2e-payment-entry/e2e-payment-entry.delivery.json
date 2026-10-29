@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "70a60370-7743-4992-9917-04b67bda1ef7",
+  "status": "current",
+  "command": "deliver",
+  "type": "sequence",
+  "input": "C:\\Users\\Milin\\Desktop\\OptiReach\\optierp-mig\\docs\\architecture\\archify\\15a-e2e-payment-entry\\candidate.json",
+  "output": "C:\\Users\\Milin\\Desktop\\OptiReach\\optierp-mig\\docs\\architecture\\archify\\15a-e2e-payment-entry\\e2e-payment-entry.html",
+  "specification": {
+    "sha256": "94b258ca3f197b51bec7412d869fa1364cfd71f53a6eb030f8ee8ef0fb9b704b",
+    "bytes": 6410
+  },
+  "artifact": {
+    "sha256": "ebbc23232de2fac3dbedad79733068dbc067c2e5b4789d4fe026af0025e0eae5",
+    "bytes": 760405
+  }
+}

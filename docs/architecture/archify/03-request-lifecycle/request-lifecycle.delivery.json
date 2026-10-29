@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "bec34805-cd17-42ed-b6a4-637820f6339b",
+  "status": "current",
+  "command": "deliver",
+  "type": "sequence",
+  "input": "C:\\Users\\Milin\\Desktop\\OptiReach\\optierp-mig\\docs\\architecture\\archify\\03-request-lifecycle\\candidate.json",
+  "output": "C:\\Users\\Milin\\Desktop\\OptiReach\\optierp-mig\\docs\\architecture\\archify\\03-request-lifecycle\\request-lifecycle.html",
+  "specification": {
+    "sha256": "1843a1f4292c2741a470edda9eaa3cdd9fb5212997f49916240b9924c2a33865",
+    "bytes": 9122
+  },
+  "artifact": {
+    "sha256": "fb0f076807850cbf4288c64fdff3fc831c58b32ff67ea0b53ae844b05171a1da",
+    "bytes": 771702
+  }
+}

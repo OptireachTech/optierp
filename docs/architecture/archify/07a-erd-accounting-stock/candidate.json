@@ -1,0 +1,490 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "07a — PostgreSQL ERD: Accounting + Stock Core",
+    "output": "docs/architecture/archify/07a-erd-accounting-stock/erd-accounting-stock.html",
+    "quality_profile": "showcase",
+    "legend": {
+      "mode": "auto",
+      "entries": {
+        "database": {
+          "label": "Tenant table (RLS)"
+        },
+        "security": {
+          "label": "Append-only ledger"
+        },
+        "backend": {
+          "label": "Child / line table (no RLS)"
+        },
+        "external": {
+          "label": "Tenant root"
+        }
+      }
+    },
+    "repository": {
+      "url": "https://github.com/milinkanu/optierp-mig.git",
+      "provider": "github",
+      "link_mode": "web",
+      "revision": "d1a3e2faabfe4fa9c7ca3def7582fdac054dcd89"
+    },
+    "views": [
+      {
+        "id": "invoice",
+        "label": "Sales invoice",
+        "focus": [
+          "sii",
+          "si",
+          "sit",
+          "customers",
+          "items",
+          "accounts"
+        ],
+        "note": "Header + lines + tax rows; lines carry no company_id."
+      },
+      {
+        "id": "ledger",
+        "label": "Ledgers",
+        "focus": [
+          "gl",
+          "accounts",
+          "fy",
+          "sle",
+          "items",
+          "warehouses"
+        ],
+        "note": "Both ledgers are INSERT-only; links back to vouchers are polymorphic."
+      }
+    ],
+    "animation": "trace"
+  },
+  "components": [
+    {
+      "id": "items",
+      "type": "database",
+      "label": "items",
+      "sublabel": "item_code · valuation",
+      "pos": [
+        40,
+        60
+      ],
+      "size": [
+        180,
+        66
+      ],
+      "tag": "uq (company, item_code)",
+      "sources": [
+        {
+          "path": "backend/app/models/stock.py",
+          "line": 114,
+          "end_line": 120
+        }
+      ]
+    },
+    {
+      "id": "sii",
+      "type": "backend",
+      "label": "sales_invoice_items",
+      "sublabel": "qty · rate · income_account",
+      "pos": [
+        320,
+        60
+      ],
+      "size": [
+        180,
+        66
+      ],
+      "tag": "no company_id",
+      "sources": [
+        {
+          "path": "backend/app/models/accounts/invoicing.py",
+          "line": 79,
+          "end_line": 100
+        }
+      ]
+    },
+    {
+      "id": "si",
+      "type": "database",
+      "label": "sales_invoices",
+      "sublabel": "docstatus · outstanding",
+      "pos": [
+        600,
+        60
+      ],
+      "size": [
+        180,
+        66
+      ],
+      "tag": "uq (company, name)",
+      "sources": [
+        {
+          "path": "backend/app/models/accounts/invoicing.py",
+          "line": 20,
+          "end_line": 26
+        }
+      ]
+    },
+    {
+      "id": "customers",
+      "type": "database",
+      "label": "customers",
+      "sublabel": "receivable_account_id",
+      "pos": [
+        1160,
+        60
+      ],
+      "size": [
+        180,
+        66
+      ],
+      "sources": [
+        {
+          "path": "backend/app/models/selling.py",
+          "line": 41,
+          "end_line": 45
+        }
+      ]
+    },
+    {
+      "id": "sle",
+      "type": "security",
+      "label": "stock_ledger_entries",
+      "sublabel": "qty · valuation · voucher",
+      "pos": [
+        40,
+        280
+      ],
+      "size": [
+        180,
+        66
+      ],
+      "tag": "UPDATE/DELETE blocked",
+      "sources": [
+        {
+          "path": "backend/app/models/stock.py",
+          "line": 422,
+          "end_line": 430
+        },
+        {
+          "path": "backend/migrations/versions/0004_stock.py",
+          "line": 355,
+          "end_line": 370
+        }
+      ]
+    },
+    {
+      "id": "sit",
+      "type": "backend",
+      "label": "sales_invoice_taxes",
+      "sublabel": "account_head · amount",
+      "pos": [
+        320,
+        280
+      ],
+      "size": [
+        180,
+        66
+      ],
+      "tag": "no company_id",
+      "sources": [
+        {
+          "path": "backend/app/models/accounts/invoicing.py",
+          "line": 102,
+          "end_line": 110
+        }
+      ]
+    },
+    {
+      "id": "accounts",
+      "type": "database",
+      "label": "accounts",
+      "sublabel": "ltree path · root_type",
+      "pos": [
+        600,
+        280
+      ],
+      "size": [
+        180,
+        66
+      ],
+      "tag": "tree, leaf posts",
+      "sources": [
+        {
+          "path": "backend/app/models/accounts/masters.py",
+          "line": 22,
+          "end_line": 40
+        }
+      ]
+    },
+    {
+      "id": "gl",
+      "type": "security",
+      "label": "gl_entries",
+      "sublabel": "debit · credit · voucher",
+      "pos": [
+        880,
+        280
+      ],
+      "size": [
+        180,
+        66
+      ],
+      "tag": "balance trigger",
+      "sources": [
+        {
+          "path": "backend/app/models/accounts/gl.py",
+          "line": 30,
+          "end_line": 37
+        },
+        {
+          "path": "backend/migrations/versions/0002_accounts.py",
+          "line": 448,
+          "end_line": 489
+        }
+      ]
+    },
+    {
+      "id": "fy",
+      "type": "database",
+      "label": "fiscal_years",
+      "sublabel": "start · end · is_closed",
+      "pos": [
+        1160,
+        280
+      ],
+      "size": [
+        180,
+        66
+      ],
+      "sources": [
+        {
+          "path": "backend/app/models/accounts/masters.py",
+          "line": 75,
+          "end_line": 85
+        }
+      ]
+    },
+    {
+      "id": "warehouses",
+      "type": "database",
+      "label": "warehouses",
+      "sublabel": "tree · account_id",
+      "pos": [
+        40,
+        500
+      ],
+      "size": [
+        180,
+        66
+      ],
+      "sources": [
+        {
+          "path": "backend/app/models/stock.py",
+          "line": 91,
+          "end_line": 96
+        }
+      ]
+    },
+    {
+      "id": "pe",
+      "type": "database",
+      "label": "payment_entries",
+      "sublabel": "paid_from · paid_to",
+      "pos": [
+        600,
+        500
+      ],
+      "size": [
+        180,
+        66
+      ],
+      "sources": [
+        {
+          "path": "backend/app/models/accounts/payments.py",
+          "line": 22,
+          "end_line": 30
+        }
+      ]
+    },
+    {
+      "id": "per",
+      "type": "backend",
+      "label": "payment_entry_refs",
+      "sublabel": "reference_doctype/id",
+      "pos": [
+        880,
+        500
+      ],
+      "size": [
+        180,
+        66
+      ],
+      "tag": "polymorphic",
+      "sources": [
+        {
+          "path": "backend/app/models/accounts/payments.py",
+          "line": 82,
+          "end_line": 95
+        }
+      ]
+    },
+    {
+      "id": "companies",
+      "type": "external",
+      "label": "companies",
+      "sublabel": "tenant root · no RLS",
+      "pos": [
+        1160,
+        500
+      ],
+      "size": [
+        180,
+        66
+      ],
+      "tag": "≈30 default accounts",
+      "sources": [
+        {
+          "path": "backend/app/models/core.py",
+          "line": 36,
+          "end_line": 60
+        }
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "f-sii-items",
+      "from": "sii",
+      "to": "items",
+      "label": "N:1 item_id"
+    },
+    {
+      "id": "f-sii-si",
+      "from": "sii",
+      "to": "si",
+      "label": "N:1 invoice_id",
+      "variant": "emphasis"
+    },
+    {
+      "id": "f-si-cust",
+      "from": "si",
+      "to": "customers",
+      "label": "N:1 customer_id",
+      "variant": "emphasis"
+    },
+    {
+      "id": "f-sit-si",
+      "from": "sit",
+      "to": "si",
+      "label": "N:1 invoice_id",
+      "fromSide": "top",
+      "toSide": "left"
+    },
+    {
+      "id": "f-sit-acc",
+      "from": "sit",
+      "to": "accounts",
+      "label": "N:1 account_head"
+    },
+    {
+      "id": "f-si-acc",
+      "from": "si",
+      "to": "accounts",
+      "label": "N:1 debit_to",
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "f-gl-acc",
+      "from": "gl",
+      "to": "accounts",
+      "label": "N:1 account_id",
+      "variant": "emphasis"
+    },
+    {
+      "id": "f-gl-fy",
+      "from": "gl",
+      "to": "fy",
+      "label": "N:1"
+    },
+    {
+      "id": "p-gl-si",
+      "from": "gl",
+      "to": "si",
+      "label": "voucher (no FK)",
+      "variant": "dashed",
+      "fromSide": "top",
+      "toSide": "right"
+    },
+    {
+      "id": "f-sle-items",
+      "from": "sle",
+      "to": "items",
+      "label": "N:1 item_id",
+      "fromSide": "top",
+      "toSide": "bottom"
+    },
+    {
+      "id": "f-sle-wh",
+      "from": "sle",
+      "to": "warehouses",
+      "label": "N:1",
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "f-pe-acc",
+      "from": "pe",
+      "to": "accounts",
+      "label": "N:1 paid_from/to",
+      "fromSide": "top",
+      "toSide": "bottom"
+    },
+    {
+      "id": "f-per-pe",
+      "from": "per",
+      "to": "pe",
+      "label": "N:1"
+    },
+    {
+      "id": "f-fy-co",
+      "from": "fy",
+      "to": "companies",
+      "label": "N:1 company_id",
+      "variant": "dashed",
+      "fromSide": "bottom",
+      "toSide": "top"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "emerald",
+      "title": "Every table (DocumentMixin)",
+      "items": [
+        "id uuid PK · creation · modified · docstatus 0/1/2",
+        "owner / modified_by → users",
+        "Tenant tables: company_id → companies ON DELETE CASCADE, indexed"
+      ]
+    },
+    {
+      "dot": "cyan",
+      "title": "Integrity in the database",
+      "items": [
+        "gl_entries: deferred constraint trigger, Σdebit = Σcredit per voucher",
+        "gl_entries + stock_ledger_entries: UPDATE/DELETE raise",
+        "Vouchers: partial index (company_id, docstatus) WHERE docstatus < 2",
+        "gl_entries: ix voucher, account+date, party, company+date"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Modelled in code, not FKs",
+      "items": [
+        "gl / SLE → voucher: voucher_type + voucher_id",
+        "payment refs → invoice: reference_doctype + id",
+        "Line tables inherit tenancy from their parent"
+      ]
+    }
+  ]
+}

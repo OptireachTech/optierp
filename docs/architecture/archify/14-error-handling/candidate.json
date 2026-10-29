@@ -1,0 +1,556 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "14 — Error Handling Flow",
+    "output": "docs/architecture/archify/14-error-handling/error-handling.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/milinkanu/optierp-mig.git",
+      "provider": "github",
+      "link_mode": "web",
+      "revision": "d1a3e2faabfe4fa9c7ca3def7582fdac054dcd89"
+    },
+    "legend": {
+      "mode": "auto",
+      "entries": {
+        "frontend": {
+          "label": "Raised by"
+        },
+        "backend": {
+          "label": "Handler"
+        },
+        "database": {
+          "label": "Database"
+        },
+        "security": {
+          "label": "Exception"
+        },
+        "messagebus": {
+          "label": "Async"
+        },
+        "external": {
+          "label": "HTTP response"
+        }
+      }
+    },
+    "animation": "trace"
+  },
+  "lanes": [
+    {
+      "id": "raised",
+      "label": "Raised by"
+    },
+    {
+      "id": "exc",
+      "label": "Exception"
+    },
+    {
+      "id": "handler",
+      "label": "Handler (app/main.py)"
+    },
+    {
+      "id": "resp",
+      "label": "HTTP response"
+    }
+  ],
+  "phases": [
+    {
+      "id": "p-in",
+      "label": "Input + identity",
+      "fromCol": 0,
+      "toCol": 2,
+      "variant": "security"
+    },
+    {
+      "id": "p-logic",
+      "label": "Business logic",
+      "fromCol": 3,
+      "toCol": 4
+    },
+    {
+      "id": "p-db",
+      "label": "Database",
+      "fromCol": 5,
+      "toCol": 5,
+      "variant": "dashed"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "r-val",
+      "lane": "raised",
+      "col": 0,
+      "type": "frontend",
+      "label": "Body / query parse",
+      "sublabel": "Pydantic schemas",
+      "width": 160,
+      "sources": [
+        {
+          "path": "backend/app/main.py",
+          "line": 154,
+          "end_line": 167
+        }
+      ]
+    },
+    {
+      "id": "x-val",
+      "lane": "exc",
+      "col": 0,
+      "type": "security",
+      "label": "RequestValidation",
+      "sublabel": "FastAPI built-in",
+      "width": 160,
+      "sources": [
+        {
+          "path": "backend/app/main.py",
+          "line": 9
+        }
+      ]
+    },
+    {
+      "id": "h-val",
+      "lane": "handler",
+      "col": 0,
+      "type": "backend",
+      "label": "validation handler",
+      "sublabel": "first error only",
+      "width": 160,
+      "sources": [
+        {
+          "path": "backend/app/main.py",
+          "line": 154,
+          "end_line": 167
+        }
+      ]
+    },
+    {
+      "id": "o-val",
+      "lane": "resp",
+      "col": 0,
+      "type": "external",
+      "label": "422 ERR_VALIDATION",
+      "sublabel": "+ field path",
+      "width": 160
+    },
+    {
+      "id": "r-authn",
+      "lane": "raised",
+      "col": 1,
+      "type": "frontend",
+      "label": "JWT decode · limits",
+      "sublabel": "security / rate_limit",
+      "width": 160,
+      "sources": [
+        {
+          "path": "backend/app/core/security.py",
+          "line": 111,
+          "end_line": 149
+        },
+        {
+          "path": "backend/app/core/rate_limit.py",
+          "line": 57,
+          "end_line": 60
+        }
+      ]
+    },
+    {
+      "id": "x-authn",
+      "lane": "exc",
+      "col": 1,
+      "type": "security",
+      "label": "AuthenticationError",
+      "sublabel": "RateLimitedError",
+      "width": 160,
+      "sources": [
+        {
+          "path": "backend/app/core/exceptions.py",
+          "line": 49,
+          "end_line": 57
+        }
+      ]
+    },
+    {
+      "id": "h-authn",
+      "lane": "handler",
+      "col": 1,
+      "type": "backend",
+      "label": "app_error_handler",
+      "sublabel": "exc.envelope()",
+      "width": 160,
+      "sources": [
+        {
+          "path": "backend/app/main.py",
+          "line": 126,
+          "end_line": 128
+        }
+      ]
+    },
+    {
+      "id": "o-authn",
+      "lane": "resp",
+      "col": 1,
+      "type": "external",
+      "label": "401 / 429",
+      "sublabel": "ERR_TOKEN_EXPIRED …",
+      "width": 160
+    },
+    {
+      "id": "r-authz",
+      "lane": "raised",
+      "col": 2,
+      "type": "frontend",
+      "label": "require_permission",
+      "sublabel": "+ entity scope",
+      "width": 160,
+      "sources": [
+        {
+          "path": "backend/app/core/permissions.py",
+          "line": 117,
+          "end_line": 120
+        },
+        {
+          "path": "backend/app/services/secretarial/common.py",
+          "line": 93,
+          "end_line": 97
+        }
+      ]
+    },
+    {
+      "id": "x-authz",
+      "lane": "exc",
+      "col": 2,
+      "type": "security",
+      "label": "PermissionDenied",
+      "sublabel": "or NotFoundError",
+      "width": 160,
+      "sources": [
+        {
+          "path": "backend/app/core/exceptions.py",
+          "line": 27,
+          "end_line": 46
+        }
+      ]
+    },
+    {
+      "id": "h-authz",
+      "lane": "handler",
+      "col": 2,
+      "type": "backend",
+      "label": "app_error_handler",
+      "sublabel": "exc.envelope()",
+      "width": 160,
+      "sources": [
+        {
+          "path": "backend/app/main.py",
+          "line": 126,
+          "end_line": 128
+        }
+      ]
+    },
+    {
+      "id": "o-authz",
+      "lane": "resp",
+      "col": 2,
+      "type": "external",
+      "label": "403 / 404",
+      "sublabel": "404 hides existence",
+      "width": 160
+    },
+    {
+      "id": "r-biz",
+      "lane": "raised",
+      "col": 3,
+      "type": "frontend",
+      "label": "Services",
+      "sublabel": "require_draft · gl checks",
+      "width": 160,
+      "sources": [
+        {
+          "path": "backend/app/services/accounts_common.py",
+          "line": 642,
+          "end_line": 649
+        },
+        {
+          "path": "backend/app/services/gl.py",
+          "line": 223,
+          "end_line": 241
+        }
+      ]
+    },
+    {
+      "id": "x-biz",
+      "lane": "exc",
+      "col": 3,
+      "type": "security",
+      "label": "Validation · Docstatus",
+      "sublabel": "Duplicate · Workflow",
+      "width": 160,
+      "sources": [
+        {
+          "path": "backend/app/core/exceptions.py",
+          "line": 32,
+          "end_line": 68
+        }
+      ]
+    },
+    {
+      "id": "h-biz",
+      "lane": "handler",
+      "col": 3,
+      "type": "backend",
+      "label": "app_error_handler",
+      "sublabel": "exc.envelope()",
+      "width": 160,
+      "sources": [
+        {
+          "path": "backend/app/main.py",
+          "line": 126,
+          "end_line": 128
+        }
+      ]
+    },
+    {
+      "id": "o-biz",
+      "lane": "resp",
+      "col": 3,
+      "type": "external",
+      "label": "422 / 409",
+      "sublabel": "{detail, code, field}",
+      "width": 160
+    },
+    {
+      "id": "r-appr",
+      "lane": "raised",
+      "col": 4,
+      "type": "frontend",
+      "label": "approvals.guard",
+      "sublabel": "maker–checker",
+      "width": 160,
+      "sources": [
+        {
+          "path": "backend/app/services/secretarial/approvals.py",
+          "line": 117,
+          "end_line": 186
+        }
+      ]
+    },
+    {
+      "id": "x-appr",
+      "lane": "exc",
+      "col": 4,
+      "type": "security",
+      "label": "ApprovalRequired",
+      "sublabel": "not an AppError",
+      "width": 160,
+      "sources": [
+        {
+          "path": "backend/app/services/secretarial/approvals.py",
+          "line": 74,
+          "end_line": 84
+        }
+      ]
+    },
+    {
+      "id": "h-appr",
+      "lane": "handler",
+      "col": 4,
+      "type": "backend",
+      "label": "approval handler",
+      "sublabel": "request already committed",
+      "width": 160,
+      "sources": [
+        {
+          "path": "backend/app/main.py",
+          "line": 130,
+          "end_line": 152
+        }
+      ]
+    },
+    {
+      "id": "o-appr",
+      "lane": "resp",
+      "col": 4,
+      "type": "external",
+      "label": "202 + approval_id",
+      "sublabel": "ERR_APPROVAL_REQUIRED",
+      "width": 160
+    },
+    {
+      "id": "r-db",
+      "lane": "raised",
+      "col": 5,
+      "type": "frontend",
+      "label": "flush / COMMIT",
+      "sublabel": "constraint · trigger · RLS",
+      "width": 160,
+      "sources": [
+        {
+          "path": "backend/migrations/versions/0002_accounts.py",
+          "line": 449,
+          "end_line": 489
+        }
+      ]
+    },
+    {
+      "id": "x-db",
+      "lane": "exc",
+      "col": 5,
+      "type": "security",
+      "label": "IntegrityError",
+      "sublabel": "DBAPIError",
+      "width": 160,
+      "sources": [
+        {
+          "path": "backend/app/services/registry.py",
+          "line": 193,
+          "end_line": 198,
+          "label": "only mapped here"
+        }
+      ]
+    },
+    {
+      "id": "h-db",
+      "lane": "handler",
+      "col": 5,
+      "type": "backend",
+      "label": "No handler",
+      "sublabel": "Starlette default",
+      "width": 160,
+      "icon": "failure",
+      "sources": [
+        {
+          "path": "backend/app/main.py",
+          "line": 126,
+          "end_line": 167
+        }
+      ]
+    },
+    {
+      "id": "o-db",
+      "lane": "resp",
+      "col": 5,
+      "type": "external",
+      "label": "500",
+      "sublabel": "plain text, no trace id",
+      "width": 160,
+      "icon": "failure"
+    }
+  ],
+  "edges": [
+    {
+      "from": "r-val",
+      "to": "x-val"
+    },
+    {
+      "from": "x-val",
+      "to": "h-val"
+    },
+    {
+      "from": "h-val",
+      "to": "o-val",
+      "variant": "emphasis"
+    },
+    {
+      "from": "r-authn",
+      "to": "x-authn",
+      "variant": "security"
+    },
+    {
+      "from": "x-authn",
+      "to": "h-authn"
+    },
+    {
+      "from": "h-authn",
+      "to": "o-authn",
+      "variant": "emphasis"
+    },
+    {
+      "from": "r-authz",
+      "to": "x-authz",
+      "variant": "security"
+    },
+    {
+      "from": "x-authz",
+      "to": "h-authz"
+    },
+    {
+      "from": "h-authz",
+      "to": "o-authz",
+      "variant": "emphasis"
+    },
+    {
+      "from": "r-biz",
+      "to": "x-biz"
+    },
+    {
+      "from": "x-biz",
+      "to": "h-biz"
+    },
+    {
+      "from": "h-biz",
+      "to": "o-biz",
+      "variant": "emphasis"
+    },
+    {
+      "from": "r-appr",
+      "to": "x-appr"
+    },
+    {
+      "from": "x-appr",
+      "to": "h-appr"
+    },
+    {
+      "from": "h-appr",
+      "to": "o-appr",
+      "variant": "emphasis"
+    },
+    {
+      "from": "r-db",
+      "to": "x-db",
+      "variant": "dashed"
+    },
+    {
+      "from": "x-db",
+      "to": "h-db",
+      "variant": "dashed",
+      "role": "error"
+    },
+    {
+      "from": "h-db",
+      "to": "o-db",
+      "variant": "dashed",
+      "role": "error"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "violet",
+      "title": "Hierarchy (core/exceptions.py)",
+      "items": [
+        "AppError 400 → NotFound 404 · Validation 422 · Duplicate 409",
+        "PermissionDenied 403 · Authentication 401 · RateLimited 429",
+        "Docstatus 409 · Workflow 409",
+        "Envelope: {detail, code, field}"
+      ]
+    },
+    {
+      "dot": "cyan",
+      "title": "Transaction + audit on failure",
+      "items": [
+        "Exception before commit → session closes → ROLLBACK",
+        "The audit row rolls back with the change it described",
+        "Engine flush: IntegrityError → rollback → 409 Duplicate"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Logging",
+      "items": [
+        "structlog JSON with trace_id contextvar",
+        "4xx AppErrors are not logged",
+        "500s: no envelope, no X-Trace-Id header (middleware never resumes)"
+      ]
+    }
+  ]
+}

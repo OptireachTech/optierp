@@ -1,0 +1,343 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "09 — Database Session + Transaction Flow",
+    "output": "docs/architecture/archify/09-db-session-transactions/db-session-transactions.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/milinkanu/optierp-mig.git",
+      "provider": "github",
+      "link_mode": "web",
+      "revision": "d1a3e2faabfe4fa9c7ca3def7582fdac054dcd89"
+    },
+    "legend": {
+      "mode": "auto",
+      "entries": {
+        "frontend": {
+          "label": "HTTP request"
+        },
+        "backend": {
+          "label": "Session step"
+        },
+        "database": {
+          "label": "Transaction step"
+        },
+        "security": {
+          "label": "Tenant / failure"
+        },
+        "messagebus": {
+          "label": "Async"
+        },
+        "external": {
+          "label": "External"
+        }
+      }
+    },
+    "animation": "trace"
+  },
+  "lanes": [
+    {
+      "id": "session",
+      "label": "Session (FastAPI dependency)"
+    },
+    {
+      "id": "txn",
+      "label": "Postgres transaction"
+    },
+    {
+      "id": "failure",
+      "label": "Failure path",
+      "variant": "exception"
+    }
+  ],
+  "phases": [
+    {
+      "id": "ph-open",
+      "label": "Open",
+      "fromCol": 0,
+      "toCol": 1
+    },
+    {
+      "id": "ph-work",
+      "label": "Work",
+      "fromCol": 2,
+      "toCol": 3,
+      "variant": "emphasis"
+    },
+    {
+      "id": "ph-end",
+      "label": "Finish",
+      "fromCol": 4,
+      "toCol": 5
+    }
+  ],
+  "mainPath": [
+    "req",
+    "getdb",
+    "guc",
+    "queries",
+    "commit",
+    "close"
+  ],
+  "nodes": [
+    {
+      "id": "req",
+      "lane": "session",
+      "col": 0,
+      "type": "frontend",
+      "label": "HTTP request",
+      "sublabel": "router Depends()",
+      "width": 136,
+      "sources": [
+        {
+          "path": "backend/app/api/v1/accounts/sales_invoices.py",
+          "line": 108,
+          "end_line": 112
+        }
+      ]
+    },
+    {
+      "id": "getdb",
+      "lane": "session",
+      "col": 1,
+      "type": "backend",
+      "label": "get_db()",
+      "sublabel": "async_session_factory",
+      "tag": "pool checkout",
+      "width": 136,
+      "sources": [
+        {
+          "path": "backend/app/core/database.py",
+          "line": 38,
+          "end_line": 51
+        }
+      ]
+    },
+    {
+      "id": "guc",
+      "lane": "txn",
+      "col": 2,
+      "type": "security",
+      "label": "BEGIN + GUC",
+      "sublabel": "set_company_context",
+      "tag": "after_begin hook",
+      "width": 136,
+      "sources": [
+        {
+          "path": "backend/app/core/database.py",
+          "line": 73,
+          "end_line": 103
+        }
+      ]
+    },
+    {
+      "id": "queries",
+      "lane": "txn",
+      "col": 3,
+      "type": "database",
+      "label": "Service work",
+      "sublabel": "select · add · flush",
+      "tag": "autoflush off",
+      "width": 136,
+      "sources": [
+        {
+          "path": "backend/app/services/sales_invoice.py",
+          "line": 498,
+          "end_line": 557
+        }
+      ]
+    },
+    {
+      "id": "commit",
+      "lane": "txn",
+      "col": 4,
+      "type": "database",
+      "label": "COMMIT",
+      "sublabel": "called by the service",
+      "tag": "deferred triggers fire",
+      "width": 136,
+      "sources": [
+        {
+          "path": "backend/app/services/sales_invoice.py",
+          "line": 558,
+          "end_line": 563
+        }
+      ]
+    },
+    {
+      "id": "close",
+      "lane": "session",
+      "col": 5,
+      "type": "backend",
+      "label": "Session closed",
+      "sublabel": "conn back to pool",
+      "width": 136,
+      "icon": "success",
+      "sources": [
+        {
+          "path": "backend/app/core/database.py",
+          "line": 48,
+          "end_line": 51
+        }
+      ]
+    },
+    {
+      "id": "err",
+      "lane": "failure",
+      "col": 3,
+      "type": "security",
+      "label": "Exception",
+      "sublabel": "AppError or DB error",
+      "width": 136,
+      "icon": "failure",
+      "sources": [
+        {
+          "path": "backend/app/core/exceptions.py",
+          "line": 10,
+          "end_line": 68
+        }
+      ]
+    },
+    {
+      "id": "rollback",
+      "lane": "failure",
+      "col": 4,
+      "type": "security",
+      "label": "ROLLBACK",
+      "sublabel": "close without commit",
+      "width": 136,
+      "sources": [
+        {
+          "path": "backend/app/core/database.py",
+          "line": 48,
+          "end_line": 51
+        },
+        {
+          "path": "backend/app/services/registry.py",
+          "line": 193,
+          "end_line": 198,
+          "label": "explicit rollback"
+        }
+      ]
+    },
+    {
+      "id": "errresp",
+      "lane": "failure",
+      "col": 5,
+      "type": "security",
+      "label": "Error response",
+      "sublabel": "handler → JSON",
+      "width": 136,
+      "sources": [
+        {
+          "path": "backend/app/main.py",
+          "line": 126,
+          "end_line": 167
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "from": "req",
+      "to": "getdb",
+      "label": "Depends",
+      "variant": "emphasis",
+      "role": "main"
+    },
+    {
+      "id": "e2",
+      "from": "getdb",
+      "to": "guc",
+      "label": "get_tenant_db",
+      "variant": "security",
+      "role": "main"
+    },
+    {
+      "id": "e3",
+      "from": "guc",
+      "to": "queries",
+      "label": "GUC live",
+      "variant": "emphasis",
+      "role": "main"
+    },
+    {
+      "id": "e4",
+      "from": "queries",
+      "to": "commit",
+      "label": "db.commit()",
+      "variant": "emphasis",
+      "role": "main"
+    },
+    {
+      "id": "e5",
+      "from": "commit",
+      "to": "close",
+      "label": "request ends",
+      "variant": "emphasis",
+      "role": "main"
+    },
+    {
+      "id": "e6",
+      "from": "commit",
+      "to": "guc",
+      "label": "next txn re-arms",
+      "variant": "dashed",
+      "role": "return"
+    },
+    {
+      "id": "e7",
+      "from": "queries",
+      "to": "err",
+      "label": "raise",
+      "variant": "security",
+      "role": "error"
+    },
+    {
+      "id": "e8",
+      "from": "err",
+      "to": "rollback",
+      "variant": "security",
+      "role": "error"
+    },
+    {
+      "id": "e9",
+      "from": "rollback",
+      "to": "errresp",
+      "variant": "security",
+      "role": "error"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Scope",
+      "items": [
+        "Session: request-scoped, one per request (dependency cache)",
+        "Transaction: service-scoped, explicit db.commit()",
+        "Several commits per request are allowed and occur",
+        "No savepoints / begin_nested anywhere"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "Engine + pool",
+      "items": [
+        "create_async_engine(asyncpg), pool_pre_ping",
+        "Default pool size; expire_on_commit=False",
+        "GUC is txn-local, so a pooled connection never leaks a tenant"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Commit-then-raise cases",
+      "items": [
+        "approvals.guard commits the request, then raises → 202",
+        "Tier-3 GET reads commit their audit READ rows",
+        "Background tasks open their own session + GUC"
+      ]
+    }
+  ]
+}

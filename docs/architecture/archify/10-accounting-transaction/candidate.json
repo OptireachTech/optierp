@@ -1,0 +1,337 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "10 — Accounting Transaction: Sales Invoice → GL",
+    "output": "docs/architecture/archify/10-accounting-transaction/accounting-transaction.html",
+    "quality_profile": "showcase",
+    "column_fit": "spread",
+    "viewBox": [
+      1020,
+      658
+    ],
+    "repository": {
+      "url": "https://github.com/milinkanu/optierp-mig.git",
+      "provider": "github",
+      "link_mode": "web",
+      "revision": "d1a3e2faabfe4fa9c7ca3def7582fdac054dcd89"
+    },
+    "legend": {
+      "mode": "auto",
+      "entries": {
+        "default": {
+          "label": "call / query"
+        },
+        "emphasis": {
+          "label": "main path"
+        },
+        "security": {
+          "label": "auth · tenant · RBAC"
+        },
+        "dashed": {
+          "label": "side effect / alternative"
+        },
+        "return": {
+          "label": "return"
+        }
+      }
+    },
+    "animation": "trace"
+  },
+  "participants": [
+    {
+      "id": "client",
+      "type": "frontend",
+      "label": "Vue SPA",
+      "sublabel": "invoice form",
+      "sources": [
+        {
+          "path": "frontend/src/api/client.ts",
+          "line": 1,
+          "end_line": 12
+        }
+      ]
+    },
+    {
+      "id": "api",
+      "type": "backend",
+      "label": "Router",
+      "sublabel": "sales_invoices",
+      "sources": [
+        {
+          "path": "backend/app/api/v1/accounts/sales_invoices.py",
+          "line": 24,
+          "end_line": 115
+        }
+      ]
+    },
+    {
+      "id": "svc",
+      "type": "backend",
+      "label": "Invoice svc",
+      "sublabel": "sales_invoice",
+      "sources": [
+        {
+          "path": "backend/app/services/sales_invoice.py",
+          "line": 189,
+          "end_line": 397
+        },
+        {
+          "path": "backend/app/services/sales_invoice.py",
+          "line": 435,
+          "end_line": 563,
+          "label": "GL rows + submit"
+        }
+      ]
+    },
+    {
+      "id": "tax",
+      "type": "backend",
+      "label": "Tax engine",
+      "sublabel": "taxes_and_totals",
+      "sources": [
+        {
+          "path": "backend/app/services/taxes_and_totals.py",
+          "line": 556
+        },
+        {
+          "path": "backend/app/services/sales_invoice.py",
+          "line": 148,
+          "end_line": 170,
+          "label": "GST template resolve"
+        }
+      ]
+    },
+    {
+      "id": "gl",
+      "type": "security",
+      "label": "GL service",
+      "sublabel": "gl.py",
+      "sources": [
+        {
+          "path": "backend/app/services/gl.py",
+          "line": 210,
+          "end_line": 287
+        }
+      ]
+    },
+    {
+      "id": "pg",
+      "type": "database",
+      "label": "PostgreSQL",
+      "sublabel": "gl_entries",
+      "sources": [
+        {
+          "path": "backend/migrations/versions/0002_accounts.py",
+          "line": 448,
+          "end_line": 489
+        }
+      ]
+    }
+  ],
+  "segments": [
+    {
+      "from": 150,
+      "to": 306,
+      "label": "Create draft"
+    },
+    {
+      "from": 316,
+      "to": 530,
+      "label": "Submit + post"
+    }
+  ],
+  "messages": [
+    {
+      "id": "c-req",
+      "from": "client",
+      "to": "api",
+      "y": 160,
+      "label": "POST /sales-invoices",
+      "variant": "emphasis",
+      "note": "require_permission('Sales Invoice', 'create')"
+    },
+    {
+      "id": "c-svc",
+      "from": "api",
+      "to": "svc",
+      "y": 188,
+      "label": "create_sales_invoice()",
+      "variant": "default"
+    },
+    {
+      "id": "c-gst",
+      "from": "svc",
+      "to": "tax",
+      "y": 216,
+      "label": "resolve GST rows",
+      "variant": "default",
+      "note": "HSN rate; IGST vs CGST+SGST by company ↔ place of supply"
+    },
+    {
+      "id": "c-tot",
+      "from": "svc",
+      "to": "tax",
+      "y": 244,
+      "label": "calculate totals",
+      "variant": "default",
+      "note": "net, taxes, rounding, grand total; TCS = base_net × rate"
+    },
+    {
+      "id": "c-ins",
+      "from": "svc",
+      "to": "pg",
+      "y": 272,
+      "label": "INSERT draft · COMMIT",
+      "variant": "emphasis",
+      "note": "series name, docstatus 0, audit INSERT row"
+    },
+    {
+      "id": "c-ok",
+      "from": "api",
+      "to": "client",
+      "y": 300,
+      "label": "draft invoice",
+      "variant": "return"
+    },
+    {
+      "id": "s-req",
+      "from": "client",
+      "to": "api",
+      "y": 328,
+      "label": "POST …/{id}/submit",
+      "variant": "emphasis",
+      "note": "requires 'submit' action"
+    },
+    {
+      "id": "s-svc",
+      "from": "api",
+      "to": "svc",
+      "y": 356,
+      "label": "submit_sales_invoice()",
+      "variant": "default",
+      "note": "require_draft; no row lock taken"
+    },
+    {
+      "id": "s-rows",
+      "from": "svc",
+      "to": "gl",
+      "y": 384,
+      "label": "make_gl_entries",
+      "variant": "emphasis",
+      "note": "Dr receivable (+TCS) · Cr income per line · Cr tax heads · ± round-off"
+    },
+    {
+      "id": "s-val",
+      "from": "gl",
+      "to": "pg",
+      "y": 412,
+      "label": "FY · frozen · accounts",
+      "variant": "security",
+      "note": "leaf + same company + not frozen; budget Stop/Warn; Σdr = Σcr"
+    },
+    {
+      "id": "s-ins",
+      "from": "gl",
+      "to": "pg",
+      "y": 440,
+      "label": "INSERT gl_entries",
+      "variant": "emphasis",
+      "note": "flush only — still inside the service's transaction"
+    },
+    {
+      "id": "s-inv",
+      "from": "svc",
+      "to": "pg",
+      "y": 468,
+      "label": "status · outstanding",
+      "variant": "default",
+      "note": "credit note lowers the original invoice's outstanding"
+    },
+    {
+      "id": "s-commit",
+      "from": "svc",
+      "to": "pg",
+      "y": 496,
+      "label": "audit SUBMIT · COMMIT",
+      "variant": "emphasis",
+      "note": "deferred trigger re-checks balance per voucher"
+    },
+    {
+      "id": "s-ok",
+      "from": "api",
+      "to": "client",
+      "y": 524,
+      "label": "submitted invoice",
+      "variant": "return"
+    }
+  ],
+  "activations": [
+    {
+      "participant": "api",
+      "from": 156,
+      "to": 304,
+      "type": "backend"
+    },
+    {
+      "participant": "svc",
+      "from": 184,
+      "to": 278,
+      "type": "backend"
+    },
+    {
+      "participant": "tax",
+      "from": 212,
+      "to": 250,
+      "type": "backend"
+    },
+    {
+      "participant": "api",
+      "from": 324,
+      "to": 528,
+      "type": "backend"
+    },
+    {
+      "participant": "svc",
+      "from": 352,
+      "to": 502,
+      "type": "backend"
+    },
+    {
+      "participant": "gl",
+      "from": 380,
+      "to": 446,
+      "type": "security"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "emerald",
+      "title": "Posting (base currency)",
+      "items": [
+        "Dr customer receivable = grand total (+ TCS)",
+        "Cr each line's income account (base_net_amount)",
+        "Cr each tax account head (base_tax_amount)",
+        "Negatives flip sides (returns/credit notes)"
+      ]
+    },
+    {
+      "dot": "cyan",
+      "title": "Atomicity",
+      "items": [
+        "GL rows, invoice status, audit row: one transaction",
+        "Balance checked in Python and by deferred DB trigger",
+        "Cancel = reversing rows (is_cancellation), never UPDATE"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Not in this flow",
+      "items": [
+        "No event or job is emitted on submit",
+        "No SELECT … FOR UPDATE on the invoice",
+        "Stock moves belong to Delivery Note, not the invoice"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,673 @@
+<title>How OptiReach ERP Works</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,800&family=Source+Sans+3:wght@400;600&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* Layout: one reading column of chapters; each chapter = plain-words text beside a live "stage" you can play with. */
+:root{
+  --bg:#f3f6f4; --panel:#ffffff; --ink:#16232b; --muted:#566670; --line:#d5dfdb;
+  --accent:#0d7a69; --accent-soft:#d6efe9; --amber:#b7780a; --amber-soft:#fbefd4;
+  --red:#c03a3a; --red-soft:#f8dddd; --blue:#2b62c9; --blue-soft:#dde7fa;
+  --display:"Bricolage Grotesque", "Segoe UI", system-ui, sans-serif;
+  --body:"Source Sans 3", "Segoe UI", system-ui, sans-serif;
+  --mono:"JetBrains Mono", ui-monospace, Consolas, monospace;
+  --radius:12px;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#0f1519; --panel:#172127; --ink:#e4ece9; --muted:#9aaab0; --line:#2a3840;
+  --accent:#3cc3a7; --accent-soft:#163a34; --amber:#e3a83a; --amber-soft:#3a2d12;
+  --red:#ef7272; --red-soft:#3d1c1e; --blue:#7aa5ff; --blue-soft:#1b2a47; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#0f1519; --panel:#172127; --ink:#e4ece9; --muted:#9aaab0; --line:#2a3840;
+  --accent:#3cc3a7; --accent-soft:#163a34; --amber:#e3a83a; --amber-soft:#3a2d12;
+  --red:#ef7272; --red-soft:#3d1c1e; --blue:#7aa5ff; --blue-soft:#1b2a47; color-scheme:dark}
+
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font:17px/1.6 var(--body);padding-inline:16px;padding-block:0 64px}
+.wrap{max-width:1120px;margin:0 auto}
+h1,h2,h3{font-family:var(--display);text-wrap:balance;line-height:1.15;margin:0}
+code,.code{font-family:var(--mono);font-size:.78em}
+p{margin:0}
+button{font:inherit;cursor:pointer}
+:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+
+/* header */
+header.hero{padding-block:48px 24px;display:grid;gap:14px}
+.eyebrow{font:600 12px/1 var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--accent)}
+.hero h1{font-size:clamp(34px,6vw,60px);font-weight:800;letter-spacing:-.02em}
+.hero p{max-width:62ch;color:var(--muted);font-size:19px}
+.legend{display:flex;flex-wrap:wrap;gap:10px 18px;font-size:14px;color:var(--muted)}
+.legend span{display:inline-flex;gap:6px;align-items:center}
+.dot{width:10px;height:10px;border-radius:50%;display:inline-block}
+
+/* chapter nav */
+nav.chapters{position:sticky;top:env(safe-area-inset-top,0px);z-index:5;background:var(--bg);border-bottom:1px solid var(--line);margin-inline:-16px;padding:8px 16px}
+nav.chapters .rail{display:flex;gap:6px;overflow-x:auto;scrollbar-width:thin;max-width:1120px;margin:0 auto}
+nav.chapters a{flex:none;text-decoration:none;color:var(--muted);font-size:14px;padding:6px 10px;border-radius:999px;border:1px solid transparent;white-space:nowrap}
+nav.chapters a:hover{color:var(--ink);border-color:var(--line)}
+nav.chapters a.on{color:var(--accent);border-color:var(--accent);background:var(--accent-soft)}
+
+/* chapter */
+section.ch{padding-block:56px 8px;scroll-margin-top:64px;display:grid;gap:18px}
+.ch-head{display:grid;gap:8px;max-width:68ch}
+.ch-num{font:600 13px/1 var(--mono);color:var(--muted)}
+.ch-head h2{font-size:clamp(26px,3.6vw,36px);font-weight:800}
+.ch-head p{color:var(--muted)}
+.stage{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:18px;display:grid;gap:14px;min-width:0}
+.controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.btn{border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:8px 14px;border-radius:8px;font-size:15px;font-weight:600}
+.btn:hover{border-color:var(--accent)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--panel)}
+.btn.warn{border-color:var(--red);color:var(--red)}
+.btn[aria-pressed="true"]{background:var(--accent-soft);border-color:var(--accent);color:var(--accent)}
+.caption{background:var(--bg);border-radius:8px;padding:12px 14px;min-height:84px;display:grid;gap:4px}
+.caption b{font-family:var(--display);font-size:18px}
+.caption .code{color:var(--muted)}
+.svgbox{overflow-x:auto}
+svg text{font-family:var(--body);fill:var(--ink)}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:18px}
+@media (max-width:800px){.two{grid-template-columns:1fr}}
+.note{font-size:14px;color:var(--muted)}
+.pill{display:inline-block;font:600 12px/1 var(--mono);padding:5px 8px;border-radius:999px}
+.pill.ok{background:var(--accent-soft);color:var(--accent)}
+.pill.bad{background:var(--red-soft);color:var(--red)}
+.pill.plan{background:var(--amber-soft);color:var(--amber)}
+.pill.info{background:var(--blue-soft);color:var(--blue)}
+
+/* journey svg */
+.stop rect{fill:var(--panel);stroke:var(--line);stroke-width:2;transition:fill .3s,stroke .3s}
+.stop.active rect{fill:var(--accent-soft);stroke:var(--accent)}
+.stop{cursor:pointer}
+.stop text.t{font-weight:600;font-size:15px}
+.stop text.s{font-size:12px;fill:var(--muted)}
+.wire{stroke:var(--line);stroke-width:3;fill:none}
+.wire.side{stroke-dasharray:5 5}
+#packet{fill:var(--accent)}
+#packetGlow{fill:var(--accent);opacity:.25}
+
+/* login */
+.steps{list-style:none;margin:0;padding:0;display:grid;gap:6px;align-content:start}
+.steps li button{width:100%;text-align:left;border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:10px 12px;color:var(--ink);display:flex;gap:10px;align-items:baseline}
+.steps li button .n{font:600 13px var(--mono);color:var(--muted)}
+.steps li button[aria-current="step"]{border-color:var(--accent);background:var(--accent-soft)}
+.badge-stage{position:relative;min-height:300px;display:grid;place-items:center;gap:12px;background:var(--bg);border-radius:10px;padding:16px;overflow:hidden}
+.badge{width:min(300px,100%);background:var(--panel);border:2px solid var(--accent);border-radius:14px;padding:14px 16px;display:grid;gap:6px;transition:transform .5s cubic-bezier(.2,.8,.2,1),opacity .4s,border-color .3s}
+.badge .row{display:flex;justify-content:space-between;gap:12px;font-size:14px}
+.badge .row span:first-child{color:var(--muted)}
+.badge h3{font-size:18px;display:flex;justify-content:space-between;align-items:center}
+.timer{font:600 14px var(--mono);color:var(--accent)}
+.ticket{width:min(220px,90%);border:2px dashed var(--amber);border-radius:10px;padding:8px 12px;font-size:14px;background:var(--amber-soft);color:var(--ink);transition:transform .5s,opacity .5s}
+.ticket.torn{transform:rotate(-8deg) translateY(10px);opacity:.35;text-decoration:line-through}
+.hidden-soft{opacity:.15;transform:translateY(16px) scale(.96);filter:grayscale(1)}
+.lock-msg{font-size:14px;color:var(--muted);text-align:center;max-width:36ch}
+
+/* permission */
+.picker{display:grid;gap:10px}
+.picker .lbl{font:600 12px var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.checks{display:grid;gap:10px}
+.check{display:grid;grid-template-columns:28px 1fr;gap:10px;align-items:start;padding:10px 12px;border-radius:8px;background:var(--bg);opacity:.45;transition:opacity .3s,background .3s}
+.check.lit{opacity:1}
+.check .ic{width:28px;height:28px;border-radius:50%;display:grid;place-items:center;font:700 14px var(--mono);background:var(--line);color:var(--ink)}
+.check.yes .ic{background:var(--accent);color:var(--panel)}
+.check.no .ic{background:var(--red);color:var(--panel)}
+.check.skip .ic{background:var(--line);color:var(--muted)}
+.verdict{font-family:var(--display);font-size:24px;font-weight:800;padding:10px 14px;border-radius:10px;transition:background .3s,color .3s}
+.verdict.allow{background:var(--accent-soft);color:var(--accent)}
+.verdict.deny{background:var(--red-soft);color:var(--red)}
+
+/* tenants */
+.table-wrap{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:15px;font-variant-numeric:tabular-nums}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line)}
+th{font:600 12px var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+tbody tr{transition:opacity .45s,transform .45s}
+tbody tr.gone{opacity:0;transform:translateX(24px)}
+tbody tr.vanished{display:none}
+.co{display:inline-flex;align-items:center;gap:6px}
+.stamp{display:inline-flex;gap:8px;align-items:center;padding:8px 12px;border-radius:8px;border:2px solid var(--accent);font:600 14px var(--mono);transition:border-color .3s,color .3s}
+.stamp.empty{border-color:var(--red);color:var(--red)}
+.empty-msg{padding:14px;border-radius:8px;background:var(--red-soft);color:var(--ink)}
+
+/* ledger */
+.invoice{background:var(--bg);border-radius:10px;padding:14px;display:grid;gap:6px;font-size:15px}
+.invoice .r{display:flex;justify-content:space-between;font-variant-numeric:tabular-nums}
+.invoice .tot{border-top:1px solid var(--line);padding-top:6px;font-weight:600}
+.ledger td.num{text-align:right;font-family:var(--mono);font-size:14px}
+.ledger tr.new{animation:slideIn .5s ease both}
+.ledger tr.rev td{color:var(--muted)}
+.ledger tr.bad td{color:var(--red)}
+@keyframes slideIn{from{opacity:0;transform:translateY(-8px)}to{opacity:1;transform:none}}
+.scale{display:grid;grid-template-columns:auto 1fr auto;gap:8px;align-items:center;font:600 14px var(--mono)}
+.bar{height:14px;border-radius:7px;background:var(--line);position:relative;overflow:hidden}
+.bar i{position:absolute;inset:0 auto 0 0;background:var(--blue);transition:width .5s}
+.bar.cr i{background:var(--accent)}
+.result{padding:10px 14px;border-radius:8px;font-weight:600}
+.result.ok{background:var(--accent-soft);color:var(--accent)}
+.result.bad{background:var(--red-soft);color:var(--red);animation:shake .4s}
+@keyframes shake{25%{transform:translateX(-6px)}50%{transform:translateX(6px)}75%{transform:translateX(-3px)}}
+
+/* clock */
+.clock-wrap{display:grid;grid-template-columns:minmax(0,320px) minmax(0,1fr);gap:18px;align-items:center}
+@media (max-width:760px){.clock-wrap{grid-template-columns:1fr}}
+.clock svg{width:100%;max-width:320px;height:auto;display:block;margin:0 auto}
+.face{fill:var(--bg);stroke:var(--line);stroke-width:2}
+.tick{stroke:var(--line);stroke-width:2}
+.hand{stroke:var(--ink);stroke-width:3;stroke-linecap:round}
+.job-dot{cursor:pointer;stroke:var(--panel);stroke-width:3;transition:r .2s}
+.job-dot.ok{fill:var(--accent)} .job-dot.bad{fill:var(--red)}
+.job-dot.fire{animation:fire .9s ease}
+@keyframes fire{50%{r:15}}
+.hourlbl{font:600 11px var(--mono);fill:var(--muted)}
+
+/* outside */
+.ext{display:grid;gap:8px}
+.ext-row{display:grid;grid-template-columns:minmax(0,1.1fr) 130px minmax(0,1fr) 110px;gap:10px;align-items:center;padding:10px 12px;border-radius:8px;background:var(--bg)}
+.ext-row .line{height:4px;border-radius:2px;background:var(--line);position:relative;overflow:hidden}
+.ext-row.live .line::after{content:"";position:absolute;top:-3px;width:10px;height:10px;border-radius:50%;background:var(--accent);animation:pulse 1.6s linear infinite}
+.ext-row.fake .line{background:repeating-linear-gradient(90deg,var(--line) 0 6px,transparent 6px 12px)}
+@keyframes pulse{from{left:-10px}to{left:100%}}
+@media (max-width:700px){.ext-row{grid-template-columns:1fr auto}.ext-row .line,.ext-row .far{display:none}}
+
+/* errors */
+.err-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px}
+.err-out{display:grid;grid-template-columns:auto 1fr;gap:14px;align-items:start;background:var(--bg);border-radius:10px;padding:14px}
+.code-chip{font:800 34px/1 var(--display);padding:10px 14px;border-radius:10px;background:var(--blue-soft);color:var(--blue)}
+.code-chip.r{background:var(--red-soft);color:var(--red)}
+.code-chip.g{background:var(--accent-soft);color:var(--accent)}
+
+/* fixes + links */
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:12px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:16px;display:grid;gap:8px;align-content:start}
+.card h3{font-size:19px}
+.card p{font-size:15px;color:var(--muted)}
+.card.sev-crit{border-top:4px solid var(--red)} .card.sev-high{border-top:4px solid var(--amber)} .card.sev-med{border-top:4px solid var(--blue)}
+.dlinks{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:8px}
+.dlinks a{display:grid;gap:2px;text-decoration:none;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px;transition:border-color .2s,transform .2s}
+.dlinks a:hover{border-color:var(--accent);transform:translateY(-2px)}
+.dlinks a small{color:var(--muted);font-size:13px}
+.dlinks a span{font:600 12px var(--mono);color:var(--accent)}
+footer{margin-top:56px;color:var(--muted);font-size:14px;border-top:1px solid var(--line);padding-top:16px}
+
+/* in-page diagram viewer */
+.viewer{position:fixed;inset:0;z-index:20;background:var(--bg);display:grid;grid-template-rows:auto 1fr;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+.viewer-bar{display:flex;gap:8px;align-items:center;padding:8px 16px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.viewer-bar b{font-family:var(--display);font-size:17px;flex:1;min-width:0}
+.viewer iframe{width:100%;height:100%;border:0;background:var(--panel)}
+.dlinks button.dl{display:grid;gap:2px;text-align:left;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px;transition:border-color .2s,transform .2s}
+.dlinks button.dl:hover{border-color:var(--accent);transform:translateY(-2px)}
+.dlinks button.dl small{color:var(--muted);font-size:13px}
+.dlinks button.dl span{font:600 12px var(--mono);color:var(--accent)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+
+<div class="wrap">
+<header class="hero">
+  <div class="eyebrow">OptiReach ERP · a guided tour of the inside</div>
+  <h1>How OptiReach ERP works, one click at a time</h1>
+  <p>Ten short chapters. Each one has a small scene you can play with. Everything is in plain words; the real names from the code are shown in small grey print, so engineers can find them.</p>
+  <div class="legend">
+    <span><i class="dot" style="background:var(--accent)"></i>works today</span>
+    <span><i class="dot" style="background:var(--amber)"></i>pretend / planned</span>
+    <span><i class="dot" style="background:var(--red)"></i>problem found</span>
+  </div>
+</header>
+</div>
+
+<nav class="chapters" aria-label="Chapters"><div class="rail" id="rail"></div></nav>
+
+<main class="wrap">
+
+<!-- 1 -->
+<section class="ch" id="journey" data-title="1 · One click">
+  <div class="ch-head">
+    <div class="ch-num">Chapter 1</div>
+    <h2>The journey of one click</h2>
+    <p>When you press “Submit” on an invoice, your request travels through six stops before anything is saved. Press Play to follow it, or click any stop.</p>
+  </div>
+  <div class="stage">
+    <div class="controls">
+      <button class="btn primary" id="jPlay">▶ Play the journey</button>
+      <button class="btn" id="jStep">Next stop</button>
+      <button class="btn" id="jReset">Start over</button>
+    </div>
+    <div class="svgbox">
+      <svg id="jSvg" viewBox="0 0 980 300" width="100%" style="min-width:720px" role="img" aria-label="Path of a request from the browser to the database">
+        <path class="wire" d="M95 120 H895"/><path class="wire side" id="jPath" d="M95 62 H895"/>
+        <path class="wire side" d="M555 155 V215"/><path class="wire side" d="M715 155 V215"/>
+        <g id="jStops"></g>
+        <circle id="packetGlow" r="16" cx="95" cy="62"/>
+        <circle id="packet" r="8" cx="95" cy="62"/>
+      </svg>
+    </div>
+    <div class="caption" id="jCap" aria-live="polite"><b>Ready.</b><span>Press Play. A green dot will carry your click from the browser to the database.</span></div>
+  </div>
+</section>
+
+<!-- 2 -->
+<section class="ch" id="login" data-title="2 · Logging in">
+  <div class="ch-head">
+    <div class="ch-num">Chapter 2</div>
+    <h2>Logging in: a badge and a renewal ticket</h2>
+    <p>Logging in is like arriving at an office. You get a visitor badge that works for 15 minutes, and a renewal ticket that lets you get a fresh badge for a week.</p>
+  </div>
+  <div class="stage two">
+    <ol class="steps" id="lSteps"></ol>
+    <div class="badge-stage">
+      <div class="badge" id="badge">
+        <h3>Visitor badge <span class="timer" id="bTimer">15:00</span></h3>
+        <div class="row"><span>Person</span><span>Priya (accountant)</span></div>
+        <div class="row"><span>Company</span><span id="bCo">Mango Appliances</span></div>
+        <div class="row"><span>Roles</span><span id="bRoles">Accounts User</span></div>
+        <div class="row" id="bActRow" hidden><span>Acting for</span><span>Patel &amp; Co (CS firm)</span></div>
+      </div>
+      <div class="ticket" id="ticket">🎟 Renewal ticket · 7 days · kept in a locked cookie</div>
+      <p class="lock-msg" id="lMsg"></p>
+    </div>
+  </div>
+</section>
+
+<!-- 3 -->
+<section class="ch" id="perm" data-title="3 · Permissions">
+  <div class="ch-head">
+    <div class="ch-num">Chapter 3</div>
+    <h2>Who is allowed to do what</h2>
+    <p>Every action asks two quick questions. Pick a person and an action and watch the checks run. These are the real roles and rules the system ships with.</p>
+  </div>
+  <div class="stage two">
+    <div class="picker">
+      <div class="lbl">Who</div><div class="chips" id="pWho"></div>
+      <div class="lbl">Wants to</div><div class="chips" id="pWhat"></div>
+      <p class="note">Rules come from the <code>role_permissions</code> table. The check is <code>require_permission(doctype, action)</code>.</p>
+    </div>
+    <div class="checks">
+      <div class="check" id="c1"><span class="ic">1</span><div><b>Is this person a System Manager?</b><div class="note">Company admins skip every rule.</div></div></div>
+      <div class="check" id="c2"><span class="ic">2</span><div><b>Does a rule let their role do this?</b><div class="note" id="c2n">Looks for a row: role + document type + action.</div></div></div>
+      <div class="verdict" id="verdict" aria-live="polite">Pick a person and an action</div>
+      <p class="note" id="pWhy"></p>
+    </div>
+  </div>
+</section>
+
+<!-- 4 -->
+<section class="ch" id="tenants" data-title="4 · Companies kept apart">
+  <div class="ch-head">
+    <div class="ch-num">Chapter 4</div>
+    <h2>Keeping each company's data apart</h2>
+    <p>Many companies share one database. Each request carries a stamp saying which company it is for, and the database itself hides every row with a different stamp. Switch company and watch the rows.</p>
+  </div>
+  <div class="stage">
+    <div class="controls">
+      <span class="note">You are working in:</span>
+      <button class="btn" data-co="Mango" aria-pressed="true">Mango Appliances</button>
+      <button class="btn" data-co="OptiReach" aria-pressed="false">OptiReach Demo</button>
+      <button class="btn warn" id="tForget" aria-pressed="false">Job forgets the stamp</button>
+    </div>
+    <div class="controls"><span class="stamp" id="tStamp">app.company_id = Mango Appliances</span><span class="note">set by <code>get_tenant_db</code>, read by the database rule <code>company_isolation</code></span></div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Invoice</th><th>Company</th><th>Customer</th><th>Amount</th></tr></thead>
+      <tbody id="tRows"></tbody>
+    </table></div>
+    <div class="empty-msg" id="tEmpty" hidden><b>Nothing is visible.</b> With no stamp, the database shows zero rows, so the job finds nothing to do and quietly finishes. This is what happens today in the tax-reminder job and the stuck-import cleanup (see chapter 9).</div>
+    <p class="note">Two locks, on purpose: the app adds “WHERE company = …” to its own queries, and the database applies its own rule even if the app forgets. Line items, users and the audit log are not covered by the database rule; for those, only the app's filter stands guard.</p>
+  </div>
+</section>
+
+<!-- 5 -->
+<section class="ch" id="money" data-title="5 · Recording money">
+  <div class="ch-head">
+    <div class="ch-num">Chapter 5</div>
+    <h2>Recording money: every rupee in, every rupee out</h2>
+    <p>Accounting rule: whatever goes on the left (debit) must equal what goes on the right (credit). Submit this invoice and watch the ledger lines appear. Then try to break it.</p>
+  </div>
+  <div class="stage two">
+    <div style="display:grid;gap:12px;align-content:start">
+      <div class="invoice">
+        <div class="r"><span>Invoice SINV-0042 · Sharma Traders</span><span></span></div>
+        <div class="r"><span>Refrigerator, 1 unit</span><span>₹10,000</span></div>
+        <div class="r"><span>CGST 9%</span><span>₹900</span></div>
+        <div class="r"><span>SGST 9%</span><span>₹900</span></div>
+        <div class="r tot"><span>Customer owes</span><span>₹11,800</span></div>
+      </div>
+      <div class="controls">
+        <button class="btn primary" id="mSubmit">Submit invoice</button>
+        <button class="btn warn" id="mBreak">Try an unbalanced entry</button>
+        <button class="btn" id="mCancel">Cancel the invoice</button>
+        <button class="btn" id="mReset">Reset</button>
+      </div>
+      <p class="note">Only one file in the code is allowed to write ledger lines: <code>services/gl.py</code>. The database also refuses to edit or delete them.</p>
+    </div>
+    <div style="display:grid;gap:12px;min-width:0">
+      <div class="table-wrap"><table class="ledger">
+        <thead><tr><th>Account</th><th style="text-align:right">Debit</th><th style="text-align:right">Credit</th></tr></thead>
+        <tbody id="mRows"><tr><td colspan="3" class="note">Ledger is empty. Submit the invoice.</td></tr></tbody>
+      </table></div>
+      <div class="scale"><span>Debit</span><div class="bar"><i id="mDr" style="width:0"></i></div><span id="mDrT">₹0</span></div>
+      <div class="scale"><span>Credit</span><div class="bar cr"><i id="mCr" style="width:0"></i></div><span id="mCrT">₹0</span></div>
+      <div id="mResult" aria-live="polite"></div>
+    </div>
+  </div>
+</section>
+
+<!-- 6 -->
+<section class="ch" id="jobs" data-title="6 · Automatic jobs">
+  <div class="ch-head">
+    <div class="ch-num">Chapter 6</div>
+    <h2>Work that happens on its own</h2>
+    <p>A built-in timer runs five jobs every day without anyone clicking. Press Run a day to watch the clock sweep; click a dot to see what that job does.</p>
+  </div>
+  <div class="stage clock-wrap">
+    <div class="clock">
+      <svg id="clock" viewBox="0 0 300 300" role="img" aria-label="24-hour clock showing when jobs run">
+        <circle class="face" cx="150" cy="150" r="128"/>
+        <g id="ticks"></g>
+        <line class="hand" id="hand" x1="150" y1="150" x2="150" y2="36"/>
+        <circle cx="150" cy="150" r="5" fill="var(--ink)"/>
+        <g id="jobDots"></g>
+      </svg>
+    </div>
+    <div style="display:grid;gap:12px;min-width:0">
+      <div class="controls"><button class="btn primary" id="cRun">▶ Run a day</button><span class="note" id="cTime">00:00</span></div>
+      <div class="caption" id="cCap" aria-live="polite"><b>Click a dot</b><span>Green jobs work. Red jobs forget the company stamp from chapter 4, so they quietly do nothing.</span></div>
+      <p class="note">The timer lives inside the app itself (<code>APScheduler</code>). There is no separate worker or queue, so if you run two copies of the app, every job runs twice. They are written so that running twice is harmless.</p>
+    </div>
+  </div>
+</section>
+
+<!-- 7 -->
+<section class="ch" id="outside" data-title="7 · Outside world">
+  <div class="ch-head">
+    <div class="ch-num">Chapter 7</div>
+    <h2>Talking to the outside world</h2>
+    <p>Only three connections actually leave the building today. The government ones stop at a file you upload yourself, or a pretend reply.</p>
+  </div>
+  <div class="stage ext" id="ext"></div>
+</section>
+
+<!-- 8 -->
+<section class="ch" id="errors" data-title="8 · When things go wrong">
+  <div class="ch-head">
+    <div class="ch-num">Chapter 8</div>
+    <h2>When something goes wrong</h2>
+    <p>Pick a situation. You will see the code the app sends back, what the screen tells the person, and what happens to their data.</p>
+  </div>
+  <div class="stage">
+    <div class="err-grid" id="errBtns"></div>
+    <div class="err-out" id="errOut" aria-live="polite"><span class="code-chip">?</span><div><b>Choose a situation above.</b></div></div>
+  </div>
+</section>
+
+<!-- 9 -->
+<section class="ch" id="fixes" data-title="9 · What needs fixing">
+  <div class="ch-head">
+    <div class="ch-num">Chapter 9</div>
+    <h2>What needs fixing</h2>
+    <p>Found by reading the code on 6 October 2026, not yet tested against a running system. Each one names the test that would confirm it.</p>
+  </div>
+  <div class="cards">
+    <div class="card sev-crit"><span class="pill bad">Critical</span><h3>One company's admin can manage another company's users</h3><p>The user list and the user editor do not check which company a user belongs to, and the database rule from chapter 4 does not cover users. A company admin could see everyone, reset someone else's password, or make themselves admin elsewhere.</p><code>services/user.py · users / user_roles</code></div>
+    <div class="card sev-high"><span class="pill bad">High</span><h3>Login lets you name any company</h3><p>Switching company checks you belong there; logging in does not. Anyone with an “everywhere” role gets in anywhere.</p><code>api/v1/auth.py: login()</code></div>
+    <div class="card sev-high"><span class="pill bad">High</span><h3>Two automatic jobs silently do nothing</h3><p>The tax-reminder job and the stuck-import cleanup forget the company stamp, so they see no data. Reminders are not sent; crashed imports stay stuck.</p><code>jobs/tax_reminders.py · migration/background.py</code></div>
+    <div class="card sev-med"><span class="pill info">Medium</span><h3>Two clicks at once can post twice</h3><p>Submitting an invoice or a payment does not lock the record first. Two submits at the same moment could both go through.</p><code>sales_invoice.py · payment_entry.py</code></div>
+  </div>
+</section>
+
+<!-- 10 -->
+<section class="ch" id="deeper" data-title="10 · Detailed diagrams">
+  <div class="ch-head">
+    <div class="ch-num">Chapter 10</div>
+    <h2>Go deeper: the detailed diagrams</h2>
+    <p>Eighteen engineering diagrams with animated traces. Open one (it opens right here), press <b>P</b> to play its story, or click any box to see the exact lines of code behind it.</p>
+  </div>
+  <div class="dlinks" id="dlinks"></div>
+</section>
+
+<footer>Generated from the OptiReach ERP repository at commit d1a3e2f (branch feat/secretarial-complete). Example names and amounts in the scenes are illustrations; roles, rules and behaviour are taken from the code.</footer>
+</main>
+
+<div class="viewer" id="viewer" hidden role="dialog" aria-modal="true" aria-labelledby="vTitle">
+  <div class="viewer-bar">
+    <button class="btn" id="vBack" type="button">← Back to the guide</button>
+    <b id="vTitle"></b>
+    <button class="btn" id="vPrev" type="button">‹ Previous</button>
+    <button class="btn" id="vNext" type="button">Next ›</button>
+  </div>
+  <iframe id="vFrame" title="Detailed diagram"></iframe>
+</div>
+
+<script>
+(function(){
+"use strict";
+const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const $ = (s, r=document) => r.querySelector(s);
+const el = (tag, attrs={}, html="") => { const e=document.createElement(tag); for(const k in attrs) e.setAttribute(k, attrs[k]); if(html) e.innerHTML=html; return e; };
+const NS = "http://www.w3.org/2000/svg";
+const svgEl = (tag, attrs={}) => { const e=document.createElementNS(NS, tag); for(const k in attrs) e.setAttribute(k, attrs[k]); return e; };
+const wait = ms => new Promise(r => setTimeout(r, reduce ? 0 : ms));
+
+/* ---------- chapter nav ---------- */
+const rail = $("#rail");
+const sections = [...document.querySelectorAll("section.ch")];
+sections.forEach(s => { const a = el("a", {href:"#"+s.id}); a.textContent = s.dataset.title; rail.appendChild(a); });
+const links = [...rail.querySelectorAll("a")];
+const io = new IntersectionObserver(es => {
+  es.forEach(e => { if(e.isIntersecting){ links.forEach(l => l.classList.toggle("on", l.getAttribute("href")==="#"+e.target.id)); const on = rail.querySelector(".on"); if(on) on.scrollIntoView({block:"nearest", inline:"center"}); } });
+}, {rootMargin:"-40% 0px -55% 0px"});
+sections.forEach(s => io.observe(s));
+
+/* ---------- 1. journey ---------- */
+const STOPS = [
+  {x:95,  t:"Your browser", s:"the screen you use", head:"1 · Your browser", body:"The app on your screen sends the click to the server, together with your 15-minute badge (chapter 2).", code:"frontend/src/api/client.ts"},
+  {x:255, t:"Front door", s:"nginx", head:"2 · The front door", body:"A doorman passes every request that starts with /api to the backend. It also serves the app's pages.", code:"frontend/nginx.conf"},
+  {x:415, t:"Backend app", s:"FastAPI", head:"3 · The backend receives it", body:"The backend gives the request a tracking number (shown in every reply as X-Trace-Id) and notes your IP address for the audit trail.", code:"app/main.py · request_context"},
+  {x:575, t:"Checks", s:"badge · company · rules", head:"4 · Security checks", body:"Is the badge real and unexpired? Which company is this for (the stamp from chapter 4)? Is this person allowed (chapter 3)? Failed logins are counted in Redis to slow down guessing.", code:"get_current_user · get_tenant_db · require_permission"},
+  {x:735, t:"Business rules", s:"services", head:"5 · Business rules", body:"The invoice service works out the ledger lines, checks the year is open and the totals balance, and writes an audit note. Files go to file storage; emails go out by mail.", code:"services/sales_invoice.py · services/gl.py"},
+  {x:895, t:"Database", s:"PostgreSQL", head:"6 · Saved, all together", body:"Everything is saved in one go: the ledger lines, the invoice's new status and the audit note. If anything fails, none of it is saved.", code:"db.commit() · deferred balance trigger"}
+];
+const SIDES = [{x:575, t:"Attempt counter", s:"Redis"},{x:735, t:"Files · email · OCR", s:"MinIO · SMTP · vision AI"}];
+const jStops = $("#jStops");
+const W=130, H=70;
+function addBox(parent, cx, cy, t, s, w, h){ const g=svgEl("g",{class:"stop", tabindex:"0", role:"button"}); g.appendChild(svgEl("rect",{x:cx-w/2,y:cy-h/2,width:w,height:h,rx:10})); const a=svgEl("text",{x:cx,y:cy-4,"text-anchor":"middle",class:"t"}); a.textContent=t; const b=svgEl("text",{x:cx,y:cy+16,"text-anchor":"middle",class:"s"}); b.textContent=s; g.append(a,b); parent.appendChild(g); return g; }
+const stopEls = STOPS.map((st,i) => { const g = addBox(jStops, st.x, 120, st.t, st.s, W, H); g.setAttribute("aria-label", st.head); g.addEventListener("click", () => goStop(i, false)); g.addEventListener("keydown", e => { if(e.key==="Enter"||e.key===" "){ e.preventDefault(); goStop(i,false);} }); return g; });
+SIDES.forEach(sd => { const g = addBox(jStops, sd.x, 250, sd.t, sd.s, 150, 56); g.style.cursor="default"; g.removeAttribute("tabindex"); g.removeAttribute("role"); });
+const packet=$("#packet"), glow=$("#packetGlow"), jCap=$("#jCap");
+let jIdx=-1, jBusy=false, jX=95;
+function moveTo(x){ return new Promise(res => { const from=jX, dur=reduce?0:650, t0=performance.now(); function f(now){ const p=dur?Math.min(1,(now-t0)/dur):1; const e=p<.5?2*p*p:1-Math.pow(-2*p+2,2)/2; jX=from+(x-from)*e; packet.setAttribute("cx",jX); glow.setAttribute("cx",jX); if(p<1) requestAnimationFrame(f); else res(); } requestAnimationFrame(f); }); }
+function showStop(i){ stopEls.forEach((g,k)=>g.classList.toggle("active",k===i)); const st=STOPS[i]; jCap.innerHTML = `<b>${st.head}</b><span>${st.body}</span><span class="code">In the code: ${st.code}</span>`; }
+async function goStop(i, animate=true){ if(jBusy) return; jBusy=true; jIdx=i; if(animate) await moveTo(STOPS[i].x); else { jX=STOPS[i].x; packet.setAttribute("cx",jX); glow.setAttribute("cx",jX); } showStop(i); jBusy=false; }
+$("#jStep").onclick = () => goStop(Math.min(jIdx+1, STOPS.length-1));
+$("#jReset").onclick = () => { jIdx=-1; jX=95; packet.setAttribute("cx",95); glow.setAttribute("cx",95); stopEls.forEach(g=>g.classList.remove("active")); jCap.innerHTML="<b>Ready.</b><span>Press Play. A green dot will carry your click from the browser to the database.</span>"; };
+$("#jPlay").onclick = async () => { $("#jReset").onclick(); for(let i=0;i<STOPS.length;i++){ await goStop(i); await wait(1500); } };
+
+/* ---------- 2. login ---------- */
+const LSTEPS = [
+  {t:"You type your email and password", msg:"Your password is never stored as typed. It is scrambled (bcrypt) and compared with the scrambled copy. Ten wrong tries a minute from one address are blocked.", badge:false, ticket:false, code:"services/user.py · authenticate()"},
+  {t:"You receive a badge and a ticket", msg:"The badge proves who you are for 15 minutes. The renewal ticket lives in a cookie the page's scripts cannot read.", badge:true, ticket:true, code:"create_access_token · issue_refresh_token"},
+  {t:"Every click shows the badge", msg:"The server checks the badge's tamper-proof signature and expiry. It does not need the database for this, which keeps every click fast.", badge:true, ticket:true, pulse:true, code:"decode_token()"},
+  {t:"The badge runs out", msg:"The app quietly trades the ticket for a new badge and a new ticket. The old ticket is torn up. If anyone tries a torn ticket again, every session for that person is ended, because the ticket was probably stolen.", badge:true, ticket:true, renew:true, code:"rotate_refresh_token · reuse detection"},
+  {t:"You switch to a client's company", msg:"A CS firm employee switches into a client's books. They get a new badge for that company, marked “acting for” their firm, so the audit log shows who looked. Only works if the client granted access.", badge:true, ticket:true, sw:true, code:"/auth/switch-company · acting_company_id"}
+];
+const lSteps=$("#lSteps"), badge=$("#badge"), ticket=$("#ticket"), lMsg=$("#lMsg"), bTimer=$("#bTimer");
+let timerId=null;
+LSTEPS.forEach((s,i)=>{ const li=el("li"); const b=el("button",{type:"button"},`<span class="n">${i+1}</span><span>${s.t}</span>`); b.onclick=()=>lGo(i); li.appendChild(b); lSteps.appendChild(li); });
+function countdown(from){ clearInterval(timerId); let s=from; const draw=()=>{ bTimer.textContent=String(Math.floor(s/60)).padStart(2,"0")+":"+String(s%60).padStart(2,"0"); }; draw(); if(reduce) return; timerId=setInterval(()=>{ s=Math.max(0,s-37); draw(); if(s===0){ clearInterval(timerId); badge.style.borderColor="var(--red)"; } },120); }
+async function lGo(i){
+  const s=LSTEPS[i];
+  [...lSteps.querySelectorAll("button")].forEach((b,k)=>{ if(k===i) b.setAttribute("aria-current","step"); else b.removeAttribute("aria-current"); });
+  badge.style.borderColor="var(--accent)";
+  badge.classList.toggle("hidden-soft", !s.badge); ticket.classList.toggle("hidden-soft", !s.ticket); ticket.classList.remove("torn");
+  $("#bCo").textContent="Mango Appliances"; $("#bRoles").textContent="Accounts User"; $("#bActRow").hidden=true;
+  lMsg.innerHTML = s.msg + `<br><span class="code">In the code: ${s.code}</span>`;
+  clearInterval(timerId); bTimer.textContent="15:00";
+  if(s.pulse){ badge.animate?.([{transform:"scale(1)"},{transform:"scale(1.04)"},{transform:"scale(1)"}],{duration:reduce?0:600,iterations:2}); }
+  if(s.renew){ countdown(15*60); await wait(3200); ticket.classList.add("torn"); await wait(700); ticket.classList.remove("torn"); ticket.animate?.([{opacity:0,transform:"translateY(12px)"},{opacity:1,transform:"none"}],{duration:reduce?0:500}); badge.style.borderColor="var(--accent)"; bTimer.textContent="15:00"; }
+  if(s.sw){ badge.animate?.([{transform:"rotateY(0)"},{transform:"rotateY(90deg)"},{transform:"rotateY(0)"}],{duration:reduce?0:700}); await wait(350); $("#bCo").textContent="Sharma Traders (client)"; $("#bRoles").textContent="Delegated CS Ledger"; $("#bActRow").hidden=false; }
+}
+lGo(0);
+
+/* ---------- 3. permissions ---------- */
+const WHO = {
+  "Priya · Accounts User": {sm:false, rules:{"Sales Invoice":["read","write","create","submit","print","email","report"],"GL Entry":["read","report"]}},
+  "Arjun · Accounts Manager": {sm:false, rules:{"Sales Invoice":["read","write","create","submit","cancel","amend","print","email","report"],"GL Entry":["read","report"]}},
+  "Patel & Co · outside CS firm": {sm:false, role:"Delegated CS Ledger", rules:{"Sales Invoice":["read","report"],"GL Entry":["read","report"]}},
+  "Meera · company admin": {sm:true, rules:{}}
+};
+const WHAT = {
+  "view an invoice": ["Sales Invoice","read"],
+  "submit an invoice": ["Sales Invoice","submit"],
+  "cancel a posted invoice": ["Sales Invoice","cancel"],
+  "open the trial balance": ["GL Entry","report"],
+  "add or edit users": ["User","write"]
+};
+let who=Object.keys(WHO)[0], what=Object.keys(WHAT)[0];
+function chipset(box, obj, get, set){ Object.keys(obj).forEach(k=>{ const b=el("button",{class:"btn",type:"button","aria-pressed":"false"}); b.textContent=k; b.onclick=()=>{ set(k); [...box.children].forEach(c=>c.setAttribute("aria-pressed", c===b)); runCheck(); }; box.appendChild(b); }); box.children[0].setAttribute("aria-pressed","true"); }
+chipset($("#pWho"), WHO, ()=>who, v=>who=v); chipset($("#pWhat"), WHAT, ()=>what, v=>what=v);
+let runId=0;
+async function runCheck(){
+  const my=++runId; const p=WHO[who]; const [dt,act]=WHAT[what];
+  const c1=$("#c1"), c2=$("#c2"), v=$("#verdict"), why=$("#pWhy");
+  [c1,c2].forEach(c=>{ c.className="check"; c.querySelector(".ic").textContent=c===c1?"1":"2"; });
+  v.className="verdict"; v.textContent="Checking…"; why.textContent="";
+  $("#c2n").textContent = `Looks for a row: ${p.role||who.split("· ")[1]} + “${dt}” + ${act}.`;
+  await wait(500); if(my!==runId) return;
+  c1.classList.add("lit", p.sm?"yes":"no"); c1.querySelector(".ic").textContent = p.sm?"✓":"✗";
+  await wait(600); if(my!==runId) return;
+  let ok;
+  if(p.sm){ c2.classList.add("lit","skip"); c2.querySelector(".ic").textContent="–"; ok=true; why.textContent="Company admins are System Managers, so every rule is skipped."; if(dt==="User") why.textContent += " Note: the user pages do not limit this to the admin's own company (chapter 9)."; }
+  else { const has=(p.rules[dt]||[]).includes(act); c2.classList.add("lit", has?"yes":"no"); c2.querySelector(".ic").textContent = has?"✓":"✗"; ok=has;
+    why.textContent = has ? `${p.role||who.split("· ")[1]} is allowed to ${act} “${dt}”.` :
+      (dt==="User" ? "Only company admins may manage users." :
+       act==="cancel" ? "Only managers may cancel a posted invoice. Users can create and submit, not reverse." :
+       p.role ? "An outside firm's ledger access is read-only by design. There is no way to turn it into write access." : "No rule grants this.");
+  }
+  await wait(300); if(my!==runId) return;
+  v.className = "verdict " + (ok?"allow":"deny"); v.textContent = ok ? "Allowed" : "Refused · 403";
+}
+runCheck();
+
+/* ---------- 4. tenants ---------- */
+const ROWS = [
+  ["SINV-0042","Mango","Sharma Traders","₹11,800"],["SINV-0043","Mango","Kumar Electricals","₹54,280"],
+  ["INV-1007","OptiReach","Nair Exports","₹2,36,000"],["SINV-0044","Mango","Gupta Stores","₹8,260"],
+  ["INV-1008","OptiReach","Iyer Textiles","₹17,700"],["INV-1009","OptiReach","Bose & Sons","₹94,400"]
+];
+const CONAME = {Mango:"Mango Appliances", OptiReach:"OptiReach Demo"};
+const CODOT = {Mango:"var(--blue)", OptiReach:"var(--amber)"};
+const tRows=$("#tRows");
+ROWS.forEach(r=>{ const tr=el("tr",{"data-co":r[1]},`<td><code>${r[0]}</code></td><td><span class="co"><i class="dot" style="background:${CODOT[r[1]]}"></i>${CONAME[r[1]]}</span></td><td>${r[2]}</td><td>${r[3]}</td>`); tRows.appendChild(tr); });
+let co="Mango", forgot=false;
+function renderT(){
+  const stamp=$("#tStamp");
+  stamp.classList.toggle("empty", forgot);
+  stamp.textContent = forgot ? "app.company_id = (empty)" : "app.company_id = "+CONAME[co];
+  [...tRows.children].forEach(tr=>{ const show = !forgot && tr.dataset.co===co; if(show){ tr.classList.remove("vanished"); requestAnimationFrame(()=>tr.classList.remove("gone")); } else { tr.classList.add("gone"); setTimeout(()=>{ if(tr.classList.contains("gone")) tr.classList.add("vanished"); }, reduce?0:450); } });
+  $("#tEmpty").hidden = !forgot;
+}
+document.querySelectorAll("[data-co]").forEach(b=>{ if(b.tagName!=="BUTTON") return; b.onclick=()=>{ co=b.dataset.co; forgot=false; $("#tForget").setAttribute("aria-pressed","false"); document.querySelectorAll("button[data-co]").forEach(x=>x.setAttribute("aria-pressed", x===b)); renderT(); }; });
+$("#tForget").onclick=()=>{ forgot=!forgot; $("#tForget").setAttribute("aria-pressed", forgot); renderT(); };
+renderT();
+
+/* ---------- 5. ledger ---------- */
+const POST = [["Sharma Traders (receivable)",11800,0],["Sales – refrigerators",0,10000],["Output CGST",0,900],["Output SGST",0,900]];
+const mRows=$("#mRows"); let lines=[], posted=false, cancelled=false, busy=false;
+const fmt = n => n ? "₹"+n.toLocaleString("en-IN") : "";
+function drawTotals(){ const dr=lines.reduce((a,l)=>a+l[1],0), cr=lines.reduce((a,l)=>a+l[2],0), m=Math.max(dr,cr,1); $("#mDr").style.width=(dr/m*100)+"%"; $("#mCr").style.width=(cr/m*100)+"%"; $("#mDrT").textContent="₹"+dr.toLocaleString("en-IN"); $("#mCrT").textContent="₹"+cr.toLocaleString("en-IN"); return [dr,cr]; }
+function addLine(l, cls){ if(!lines.length) mRows.innerHTML=""; lines.push(l); const tr=el("tr",{class:"new "+(cls||"")},`<td>${l[0]}</td><td class="num">${fmt(l[1])}</td><td class="num">${fmt(l[2])}</td>`); mRows.appendChild(tr); return tr; }
+function result(ok, html){ const r=$("#mResult"); r.className="result "+(ok?"ok":"bad"); r.innerHTML=html; }
+$("#mSubmit").onclick = async ()=>{ if(busy||posted) return; busy=true; $("#mResult").className=""; $("#mResult").textContent="";
+  for(const l of POST){ addLine(l); drawTotals(); await wait(550); }
+  posted=true; busy=false; result(true,"Balanced: ₹11,800 = ₹11,800. Saved together with the invoice's new status and an audit note.");
+};
+$("#mBreak").onclick = async ()=>{ if(busy) return; busy=true; const before=lines.slice(); const rowsBefore=mRows.innerHTML;
+  const a=addLine(["Sharma Traders (receivable)",11800,0],"bad"); drawTotals(); await wait(500);
+  const b=addLine(["Sales – refrigerators",0,10000],"bad"); drawTotals(); await wait(600);
+  result(false,"Refused: debits ₹11,800 ≠ credits ₹10,000. Checked twice: by the app, and by the database itself when saving. Nothing was saved.");
+  await wait(2200); a.remove(); b.remove(); lines=before; if(!lines.length) mRows.innerHTML=rowsBefore; drawTotals(); busy=false;
+};
+$("#mCancel").onclick = async ()=>{ if(busy||!posted||cancelled) { if(!posted) result(false,"Submit the invoice first. A draft has no ledger lines to reverse."); return; } busy=true;
+  for(const l of POST){ addLine(["Reversal: "+l[0], l[2], l[1]],"rev"); drawTotals(); await wait(450); }
+  cancelled=true; busy=false; result(true,"Cancelled by adding mirror-image lines. The original lines stay forever; the database refuses edits and deletes.");
+};
+$("#mReset").onclick = ()=>{ if(busy) return; lines=[]; posted=cancelled=false; mRows.innerHTML='<tr><td colspan="3" class="note">Ledger is empty. Submit the invoice.</td></tr>'; drawTotals(); $("#mResult").className=""; $("#mResult").textContent=""; };
+
+/* ---------- 6. clock ---------- */
+const JOBS = [
+  {h:2, ok:true, t:"Subscription billing", d:"Creates the invoices for every subscription that is due, and moves its “next bill date” in the same save, so a rerun never bills twice.", code:"jobs/subscription.py"},
+  {h:3, ok:true, t:"Asset depreciation", d:"Books the month's wear-and-tear on fixed assets as a journal entry, and marks that month as done.", code:"jobs/assets.py"},
+  {h:7, ok:false, t:"Advance-tax reminders", d:"Should email companies before an advance-tax instalment is due. It never sets the company stamp, so it sees no data and sends nothing.", code:"jobs/tax_reminders.py"},
+  {h:8, ok:true, t:"Company-law nightly run", d:"Updates filing statuses, emails deadline reminders, refreshes CS firms' client lists, expires circular resolutions. Sets the stamp for each company.", code:"jobs/secretarial_reminders.py"},
+  {h:null, ok:false, t:"Stuck-import cleanup · every 10 minutes", d:"Should mark imports as failed when they stop responding (for example after a restart). It also forgets the stamp, so a crashed import can stay “Importing” forever.", code:"services/migration/background.py"}
+];
+const ticks=$("#ticks"), dots=$("#jobDots"), hand=$("#hand");
+const pos=(h,r)=>{ const a=(h/24)*2*Math.PI - Math.PI/2; return [150+r*Math.cos(a), 150+r*Math.sin(a)]; };
+for(let h=0;h<24;h++){ const [x1,y1]=pos(h,118),[x2,y2]=pos(h,h%6?124:110); ticks.appendChild(svgEl("line",{x1,y1,x2,y2,class:"tick"})); if(h%6===0){ const [x,y]=pos(h,96); const t=svgEl("text",{x,y:y+4,"text-anchor":"middle",class:"hourlbl"}); t.textContent=String(h).padStart(2,"0"); ticks.appendChild(t);} }
+const reaperRing=svgEl("circle",{cx:150,cy:150,r:138,fill:"none",stroke:"var(--red)","stroke-width":3,"stroke-dasharray":"2 9",opacity:.7,style:"cursor:pointer"}); ticks.appendChild(reaperRing);
+const cCap=$("#cCap");
+function showJob(j){ cCap.innerHTML=`<b>${j.h!==null?String(j.h).padStart(2,"0")+":00 · ":""}${j.t} <span class="pill ${j.ok?"ok":"bad"}">${j.ok?"works":"does nothing"}</span></b><span>${j.d}</span><span class="code">In the code: ${j.code}</span>`; }
+const dotEls=JOBS.map(j=>{ if(j.h===null){ reaperRing.addEventListener("click",()=>showJob(j)); return null; } const [x,y]=pos(j.h,128); const c=svgEl("circle",{cx:x,cy:y,r:10,class:"job-dot "+(j.ok?"ok":"bad"),tabindex:"0",role:"button","aria-label":j.t}); c.addEventListener("click",()=>showJob(j)); c.addEventListener("keydown",e=>{ if(e.key==="Enter"||e.key===" "){e.preventDefault();showJob(j);} }); dots.appendChild(c); return c; });
+let sweeping=false;
+$("#cRun").onclick=()=>{ if(sweeping) return; sweeping=true; const dur=reduce?0:9000, t0=performance.now(); const fired=new Set();
+  function f(now){ const p=dur?Math.min(1,(now-t0)/dur):1; const hr=p*24; const [x,y]=pos(hr,114); hand.setAttribute("x2",x); hand.setAttribute("y2",y);
+    $("#cTime").textContent=String(Math.floor(hr)%24).padStart(2,"0")+":"+String(Math.floor((hr%1)*60)).padStart(2,"0");
+    JOBS.forEach((j,i)=>{ if(j.h!==null && hr>=j.h && !fired.has(i)){ fired.add(i); const d=dotEls[i]; d.classList.remove("fire"); void d.getBBox(); d.classList.add("fire"); showJob(j); } });
+    if(p<1) requestAnimationFrame(f); else sweeping=false; }
+  requestAnimationFrame(f); };
+
+/* ---------- 7. outside ---------- */
+const EXT = [
+  ["Reading scanned invoices", "live", "Vision AI service (OpenAI-compatible)", "Sends the image, gets line items back. Gives up after 90 seconds. Nothing is saved until you accept the rows."],
+  ["Attachments", "live", "File storage (MinIO / S3)", "Files are private. You get a link that works for 5 minutes."],
+  ["Emails", "live", "Mail server (SMTP)", "Sent straight away. If it fails, the email log says “Failed”. No automatic retry."],
+  ["GST e-invoice and e-way bill", "fake", "Government GST portal", "Builds the exact file the portal wants. You upload it yourself; nothing is sent."],
+  ["Company-law (MCA) data", "fake", "MCA portal", "You export a spreadsheet from the portal and import it here. No live connection."],
+  ["Income-tax e-filing", "fake", "Income-tax portal", "A practice mode returns a made-up acknowledgement. Not filed."],
+  ["PAN/KYC checks, bank feeds, payments", "none", "—", "Not built yet."]
+];
+const ext=$("#ext");
+EXT.forEach(([what,kind,where,d])=>{ const pill = kind==="live"?'<span class="pill ok">live</span>':kind==="fake"?'<span class="pill plan">pretend</span>':'<span class="pill bad">not built</span>';
+  ext.appendChild(el("div",{class:"ext-row "+kind},`<div><b>${what}</b><div class="note">${d}</div></div><div class="line" aria-hidden="true"></div><div class="far note">${where}</div><div>${pill}</div>`)); });
+
+/* ---------- 8. errors ---------- */
+const ERRS = [
+  ["A required field is empty","422","b","“Validation error” with the name of the field.","Nothing saved."],
+  ["Badge expired","401","b","Nothing, if the renewal ticket still works: the app renews and retries by itself.","Nothing lost."],
+  ["Not allowed","403","r","“Insufficient permissions: requires submit on Sales Invoice.”","Nothing saved."],
+  ["Record belongs to someone else","404","b","“Not found”. Saying “forbidden” would reveal the record exists.","Nothing shown."],
+  ["Editing a submitted invoice","409","r","“Only draft documents can be modified.”","Nothing saved. Cancel it instead (chapter 5)."],
+  ["Too many login attempts","429","r","“Too many attempts — try again in under 60 seconds.”","Login paused for that address."],
+  ["Needs a second person's approval","202","g","“Submitted for approval. Someone else at your firm has to approve this.”","The request is saved and waits for a checker."],
+  ["Database refuses the save","500","r","A plain “Internal Server Error”, without a tracking number. Rough edge.","Nothing saved, all-or-nothing still holds."]
+];
+const errBtns=$("#errBtns"), errOut=$("#errOut");
+ERRS.forEach((e,i)=>{ const b=el("button",{class:"btn",type:"button","aria-pressed":"false"}); b.textContent=e[0]; b.onclick=()=>{ [...errBtns.children].forEach(c=>c.setAttribute("aria-pressed",c===b)); errOut.innerHTML=`<span class="code-chip ${e[2]==="r"?"r":e[2]==="g"?"g":""}">${e[1]}</span><div style="display:grid;gap:4px"><b>${e[0]}</b><span>Screen shows: ${e[3]}</span><span class="note">Your data: ${e[4]}</span></div>`; errOut.animate?.([{opacity:.3,transform:"translateY(6px)"},{opacity:1,transform:"none"}],{duration:reduce?0:300}); }; errBtns.appendChild(b); });
+
+/* ---------- 10. diagram links ---------- */
+const D = [
+ ["01-overall-architecture","Overall architecture","Everything on one page"],
+ ["02-repository-structure","Where the code lives","Which folder to open for a change"],
+ ["03-request-lifecycle","A request, step by step","Chapter 1 in full detail"],
+ ["04-authentication-jwt","Logging in","Chapter 2 in full detail"],
+ ["05-rbac-permission-evaluation","Permission checks","Chapter 3 in full detail"],
+ ["06-multitenant-rls","Companies kept apart","Chapter 4 in full detail"],
+ ["07a-erd-accounting-stock","Money and stock tables","How the tables connect"],
+ ["07b-erd-security-rbac","Users, roles, access tables","How the tables connect"],
+ ["08-repository-pattern","How code reads the database","Services, engine, ledgers"],
+ ["09-db-session-transactions","Saving all-or-nothing","Begin, save, undo"],
+ ["10-accounting-transaction","Invoice to ledger","Chapter 5 in full detail"],
+ ["11-event-driven","Events: built, unused, planned","What happens after a save"],
+ ["12-background-jobs","Automatic jobs","Chapter 6 in full detail"],
+ ["13-external-integrations","Outside connections","Chapter 7 in full detail"],
+ ["14-error-handling","Error handling","Chapter 8 in full detail"],
+ ["15a-e2e-payment-entry","Story: recording a payment","Every layer, end to end"],
+ ["15b-e2e-delegated-access","Story: a CS firm reads a client's books","Every layer, end to end"],
+ ["15c-e2e-async-import","Story: importing from Tally","Background work, end to end"]
+];
+const dl=$("#dlinks");
+const viewer=$("#viewer"), vFrame=$("#vFrame"); let vIdx=0, lastFocus=null;
+function openD(i){ vIdx=(i+D.length)%D.length; const [slug,t]=D[vIdx]; $("#vTitle").textContent=slug.split("-")[0]+" · "+t; vFrame.src="diagrams/"+slug+".html"; if(viewer.hidden){ lastFocus=document.activeElement; viewer.hidden=false; document.body.style.overflow="hidden"; } $("#vBack").focus(); }
+function closeD(){ viewer.hidden=true; vFrame.src="about:blank"; document.body.style.overflow=""; lastFocus?.focus(); }
+$("#vBack").onclick=closeD; $("#vPrev").onclick=()=>openD(vIdx-1); $("#vNext").onclick=()=>openD(vIdx+1);
+document.addEventListener("keydown",e=>{ if(e.key==="Escape" && !viewer.hidden) closeD(); });
+D.forEach(([slug,t,s],i)=>{ const b=el("button",{class:"dl",type:"button"},`<span>${slug.split("-")[0]}</span><b>${t}</b><small>${s}</small>`); b.onclick=()=>openD(i); dl.appendChild(b); });
+})();
+</script>

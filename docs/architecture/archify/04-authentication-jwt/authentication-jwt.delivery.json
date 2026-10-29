@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "ca61cdf9-dffb-4586-ac2a-28fab0bb0a9e",
+  "status": "current",
+  "command": "deliver",
+  "type": "sequence",
+  "input": "C:\\Users\\Milin\\Desktop\\OptiReach\\optierp-mig\\docs\\architecture\\archify\\04-authentication-jwt\\candidate.json",
+  "output": "C:\\Users\\Milin\\Desktop\\OptiReach\\optierp-mig\\docs\\architecture\\archify\\04-authentication-jwt\\authentication-jwt.html",
+  "specification": {
+    "sha256": "b78fad16e37af3156568359a60a42b3fd761a70a15fd489b8ea330496b76379b",
+    "bytes": 8022
+  },
+  "artifact": {
+    "sha256": "752a217be95aa49245c88689b3471ef945afbab6f79d104f531b437fc84d383e",
+    "bytes": 765765
+  }
+}

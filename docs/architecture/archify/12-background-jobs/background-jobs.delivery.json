@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "c44826e6-0e13-456b-9aa7-001a59843e26",
+  "status": "current",
+  "command": "deliver",
+  "type": "workflow",
+  "input": "C:\\Users\\Milin\\Desktop\\OptiReach\\optierp-mig\\docs\\architecture\\archify\\12-background-jobs\\candidate.json",
+  "output": "C:\\Users\\Milin\\Desktop\\OptiReach\\optierp-mig\\docs\\architecture\\archify\\12-background-jobs\\background-jobs.html",
+  "specification": {
+    "sha256": "18a9c43dd321e9b946821a8ee8cab3342a4acba73ce38ed1757122a97404c457",
+    "bytes": 12632
+  },
+  "artifact": {
+    "sha256": "cb7c2e62f0adc4c9c37bc65a363c3d1530633f39d6b5c62b8d9519e7c015200e",
+    "bytes": 783850
+  }
+}

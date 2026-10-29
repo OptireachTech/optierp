@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "529ab2c8-80da-4801-a599-a5b23f7c6e9b",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "C:\\Users\\Milin\\Desktop\\OptiReach\\optierp-mig\\docs\\architecture\\archify\\07b-erd-security-rbac\\candidate.json",
+  "output": "C:\\Users\\Milin\\Desktop\\OptiReach\\optierp-mig\\docs\\architecture\\archify\\07b-erd-security-rbac\\erd-security-rbac.html",
+  "specification": {
+    "sha256": "383a46c4c7ee33f00de82d21b32c36acab1929a603f71b81cb632a671154659d",
+    "bytes": 9892
+  },
+  "artifact": {
+    "sha256": "e621a579f11cdf38794cad44e28dae7fd0a3d575f517440fab2c2c55f3da8f3f",
+    "bytes": 774017
+  }
+}

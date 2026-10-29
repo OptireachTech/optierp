@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "264d22d2-06a4-4f56-850b-4b8de06f9e4b",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "C:\\Users\\Milin\\Desktop\\OptiReach\\optierp-mig\\docs\\architecture\\archify\\07a-erd-accounting-stock\\candidate.json",
+  "output": "C:\\Users\\Milin\\Desktop\\OptiReach\\optierp-mig\\docs\\architecture\\archify\\07a-erd-accounting-stock\\erd-accounting-stock.html",
+  "specification": {
+    "sha256": "11025f4cffb2f9bf82afe74e015388e479180e01bf601f7951534d740a1d8b0a",
+    "bytes": 10589
+  },
+  "artifact": {
+    "sha256": "0bac8d8d53442ef7e6baa5ff0f31ae9d80c0ab87504f1fd63380a97c8b09a840",
+    "bytes": 777745
+  }
+}

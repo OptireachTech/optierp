@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "5311af3b-90cd-4c63-a9e6-3865c30bbccd",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "C:\\Users\\Milin\\Desktop\\OptiReach\\optierp-mig\\docs\\architecture\\archify\\08-repository-pattern\\candidate.json",
+  "output": "C:\\Users\\Milin\\Desktop\\OptiReach\\optierp-mig\\docs\\architecture\\archify\\08-repository-pattern\\repository-pattern.html",
+  "specification": {
+    "sha256": "bd645fd9e9a67a2e99d4c8bf973f91d76d02dfe968939a2e8004947b8046aec1",
+    "bytes": 9066
+  },
+  "artifact": {
+    "sha256": "96abdc6ae1e8fd6447eaa8484a7a24b9cd923c2a00c124efee292afe05a7cc0e",
+    "bytes": 770159
+  }
+}
