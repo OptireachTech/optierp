@@ -2,7 +2,7 @@
 // and the httpOnly refresh cookie (managed by the browser).
 
 import { defineStore } from "pinia";
-import { api, setAccessToken } from "@/api/client";
+import { api, setAccessToken, setActiveCompany } from "@/api/client";
 import type { TokenResponse, User } from "@/types/core";
 
 interface AuthState {
@@ -32,6 +32,7 @@ export const useAuthStore = defineStore("auth", {
   actions: {
     applyToken(token: TokenResponse) {
       setAccessToken(token.access_token);
+      setActiveCompany(token.company_id);
       this.userId = token.user_id;
       this.email = token.email;
       this.fullName = token.full_name;
@@ -66,6 +67,7 @@ export const useAuthStore = defineStore("auth", {
         await api.post("/auth/logout");
       } finally {
         setAccessToken(null);
+        setActiveCompany(null);
         this.$reset();
         this.initialized = true;
       }

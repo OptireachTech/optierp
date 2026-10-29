@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { brand } from "@/brand";
 import ApprovalToast from "@/components/secretarial/ApprovalToast.vue";
@@ -9,6 +9,7 @@ import { WORKSPACES, type WsNavGroup } from "@/config/workspaces";
 import { useAuthStore } from "@/stores/auth";
 import { useModuleFlagsStore } from "@/stores/moduleFlags";
 import { useSecretarialStore } from "@/stores/secretarial";
+import type { TokenResponse } from "@/types/core";
 
 const route = useRoute();
 const router = useRouter();
@@ -26,7 +27,22 @@ onMounted(() => {
     sidebarCollapsed.value = false;
   }
   void flags.load();
+  window.addEventListener("auth:company-changed", onCompanyChanged);
 });
+
+onUnmounted(() => {
+  window.removeEventListener("auth:company-changed", onCompanyChanged);
+});
+
+// A silent token refresh could not step back into the client's account (the grant was
+// paused or revoked), so the session is now in the user's own company. Say so: end the
+// visit and reload what the module shows, instead of leaving the client's records on
+// screen under a token that can no longer read them.
+function onCompanyChanged(e: Event): void {
+  auth.applyToken((e as CustomEvent<TokenResponse>).detail);
+  secretarial.clearDelegated();
+  void secretarial.load(true);
+}
 
 function toggleSidebar(): void {
   sidebarCollapsed.value = !sidebarCollapsed.value;
@@ -162,6 +178,7 @@ function isActive(to: string): boolean {
 
 async function logout(): Promise<void> {
   await auth.logout();
+  secretarial.reset();
   void router.push({ name: "login" });
 }
 </script>
