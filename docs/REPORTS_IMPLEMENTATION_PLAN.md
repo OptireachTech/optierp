@@ -85,6 +85,21 @@ clip the bubble). **A new report must add its columns to `column_help.py`**: `te
 runs every report, and every choice of its choice parameters, and fails on any column with no (or a one-line) explanation.
 Summary tiles above the table do not have icons yet; their meaning is in the report's notes.
 
+### Excel and PDF downloads — built
+`GET /analytics/reports/{id}/export?format=xlsx|pdf` (plus the report's own parameters) runs the report with the same permission
+check and returns a file; the screen's **Export Excel** / **Export PDF** buttons (next to Export CSV) call it with the parameters of the
+report currently on screen. `services/reports/export.py` builds both from the standard result, so every present and future report
+is downloadable with no per-report code. The workbook has real numbers and dates (not text), number formats per column type, frozen
+header, headline figures, notes, and a second sheet "Column guide" (the info-icon text). Text that starts with "=" is stored as text,
+never as a formula. The PDF is landscape A4 from `print_formats/analytics_report.html` through the existing WeasyPrint helper, with page
+numbers, Indian digit grouping and the same notes and guide. CSV stays a client-side export of the visible table.
+- *PDF needs WeasyPrint's native libraries* (Pango/GTK), which the Docker image has and a plain Windows Python does not; there the
+  endpoint answers 501 "PDF generation requires WeasyPrint" and the screen shows a plain message (the PDF helper now treats a failed library
+  load like a missing package). The PDF layout was checked by generating a file inside the project's backend image and viewing it.
+- *Tests:* 12 unit (grouping, cell formats, workbook contents, HTML escaping, file names) and 5 integration (workbook equals the report,
+  PDF path with the engine stubbed, 501 path, every report downloads as Excel, permission / format / unknown-report checks); e2e downloads a
+  real workbook and either a PDF or the friendly message.
+
 ### Phase 3 — built (Wave 3: forward-looking)
 
 | Report | Id | Module |

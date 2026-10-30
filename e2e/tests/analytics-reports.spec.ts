@@ -117,6 +117,38 @@ test("Export CSV downloads the table that is on screen", async ({ page }) => {
   expect(header).toBe("Account,Type,Currency,Balance");
 });
 
+test("Export Excel downloads a real workbook of the report on screen", async ({ page }) => {
+  await page.goto("/analytics-reports");
+  await open(page, "Cash & Bank Position");
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export Excel" }).click();
+  const file = await download;
+  expect(file.suggestedFilename()).toMatch(/^cash-bank-position-\d{4}-\d\d-\d\d\.xlsx$/);
+  const stream = await file.createReadStream();
+  const chunks: Buffer[] = [];
+  for await (const chunk of stream) chunks.push(chunk as Buffer);
+  const bytes = Buffer.concat(chunks);
+  expect(bytes.subarray(0, 2).toString()).toBe("PK"); // an .xlsx file is a zip archive
+  expect(bytes.length).toBeGreaterThan(2000);
+});
+
+test("Export PDF downloads a PDF, or says plainly that the PDF engine is missing", async ({ page }) => {
+  await page.goto("/analytics-reports");
+  await open(page, "Cash & Bank Position");
+  const download = page.waitForEvent("download", { timeout: 10_000 }).catch(() => null);
+  await page.getByRole("button", { name: "Export PDF" }).click();
+  const file = await download;
+  if (file) {
+    expect(file.suggestedFilename()).toMatch(/\.pdf$/);
+    const stream = await file.createReadStream();
+    const chunks: Buffer[] = [];
+    for await (const chunk of stream) chunks.push(chunk as Buffer);
+    expect(Buffer.concat(chunks).subarray(0, 5).toString()).toBe("%PDF-");
+  } else {
+    await expect(errorBanner(page)).toContainText("PDF engine is not installed");
+  }
+});
+
 test("the period a report covers is shown even when the date boxes are left blank", async ({ page }) => {
   await page.goto("/analytics-reports");
   await open(page, "Top Customers (Pareto / ABC)");

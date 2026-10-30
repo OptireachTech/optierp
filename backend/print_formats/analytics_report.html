@@ -1,0 +1,64 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  @page { size: A4 landscape; margin: 14mm 12mm; @bottom-right { content: "Page " counter(page) " of " counter(pages); font-size: 8px; color: #999; } }
+  body { font-family: "Helvetica Neue", Arial, sans-serif; font-size: 10px; color: #1a1a1a; }
+  .company { font-size: 11px; color: #4F46E5; font-weight: 700; }
+  h1 { font-size: 16px; margin: 2px 0 2px; }
+  h2 { font-size: 11px; margin: 14px 0 4px; text-transform: uppercase; letter-spacing: .05em; color: #444; }
+  .muted { color: #666; }
+  table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+  th { background: #f3f4f6; text-align: left; padding: 5px 6px; font-size: 8.5px; text-transform: uppercase; letter-spacing: .03em; }
+  td { padding: 4px 6px; border-bottom: 1px solid #e5e7eb; vertical-align: top; }
+  th.num, td.num { text-align: right; white-space: nowrap; }
+  tr { page-break-inside: avoid; }
+  .figures { margin-top: 8px; }
+  .figure { display: inline-block; border: 1px solid #e5e7eb; border-radius: 4px; padding: 4px 9px; margin: 0 6px 6px 0; }
+  .figure .label { font-size: 8px; text-transform: uppercase; color: #666; }
+  .figure .value { font-size: 12px; font-weight: 700; }
+  ul.notes { margin: 4px 0 0 14px; padding: 0; color: #333; }
+  ul.notes li { margin-bottom: 2px; }
+  .guide td:first-child { width: 22%; font-weight: 600; }
+  .empty { padding: 14px 6px; color: #888; }
+</style>
+</head>
+<body>
+  <div class="company">{{ company_name }}</div>
+  <h1>{{ title }}</h1>
+  {% if period %}<div class="muted">Showing: {{ period }}</div>{% endif %}
+  <div class="muted">Generated {{ generated_on }}</div>
+
+  {% if figures %}
+  <div class="figures">
+    {% for f in figures %}<div class="figure"><div class="label">{{ f.label }}</div><div class="value">{{ f.text }}</div></div>{% endfor %}
+  </div>
+  {% endif %}
+
+  <table>
+    <thead>
+      <tr>{% for c in columns %}<th class="{{ 'num' if c.num }}">{{ c.label }}</th>{% endfor %}</tr>
+    </thead>
+    <tbody>
+      {% for row in rows %}
+      <tr>{% for cell in row %}<td class="{{ 'num' if cell.num }}">{{ cell.text }}</td>{% endfor %}</tr>
+      {% else %}
+      <tr><td class="empty" colspan="{{ columns | length }}">No records for this selection.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+
+  {% if notes %}
+  <h2>Notes</h2>
+  <ul class="notes">{% for n in notes %}<li>{{ n }}</li>{% endfor %}</ul>
+  {% endif %}
+
+  {% if guide %}
+  <h2>Column guide</h2>
+  <table class="guide">
+    <tbody>{% for g in guide %}<tr><td>{{ g.label }}</td><td>{{ g.text }}</td></tr>{% endfor %}</tbody>
+  </table>
+  {% endif %}
+</body>
+</html>
