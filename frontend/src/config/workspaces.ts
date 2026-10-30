@@ -415,6 +415,7 @@ const ACCOUNTING: WorkspaceConfig = {
       items: [
         { label: "Financial Reports", to: "/reports" },
         { label: "Gross Profit", to: "/reports?tab=gross-profit" },
+        { label: "Business Reports", to: "/analytics-reports" },
       ],
     },
   ],

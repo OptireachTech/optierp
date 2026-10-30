@@ -461,6 +461,11 @@ register(
                       "intra-state (CGST+SGST) vs inter-state (IGST) GST on invoices.", sensitivity="standard"),
             FieldSpec("tax_category_id", "Tax Category", "Link", options="tax-category",
                       help="Manual fallback used only when no GSTIN is set.", sensitivity="standard"),
+            FieldSpec("msme_category", "MSME Category", "Select", options="Micro\nSmall\nMedium",
+                      help="Micro and Small suppliers must be paid within 45 days (MSMED Act); the MSME 45-day "
+                      "tracker report watches them.", sensitivity="standard"),
+            FieldSpec("udyam_number", "Udyam Registration No.", "Data", depends_on="msme_category",
+                      help="Format UDYAM-XX-00-0000000.", sensitivity="standard"),
             FieldSpec("default_currency", "Billing Currency", "Data", sensitivity="standard"),
             FieldSpec(
                 "payment_terms_template_id", "Default Payment Terms", "Link",

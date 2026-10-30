@@ -51,6 +51,10 @@ class Supplier(Base, DocumentMixin, CompanyScopedMixin):
         UUID(as_uuid=True),
         ForeignKey("supplier_groups.id", use_alter=True, name="fk_supplier_group", ondelete="SET NULL"),
     )
+    # MSMED Act: payments to Micro and Small suppliers are due within 45 days (s.43B(h) of the
+    # Income-tax Act disallows the expense if paid later). Medium is recorded but not covered.
+    msme_category: Mapped[str | None] = mapped_column(String(10))  # Micro | Small | Medium
+    udyam_number: Mapped[str | None] = mapped_column(String(30))  # UDYAM-XX-00-0000000
     on_hold: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     hold_type: Mapped[str | None] = mapped_column(String(20))  # All | Invoices | Payments
     release_date: Mapped[date | None] = mapped_column(Date)
