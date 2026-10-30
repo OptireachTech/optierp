@@ -101,8 +101,16 @@ def _category_rank(category: str) -> tuple[int, str]:
     return (CATEGORY_ORDER.index(category) if category in CATEGORY_ORDER else len(CATEGORY_ORDER), category)
 
 
+# Reports that lead their category, in this order (the screen opens on the first report of the first category).
+PINNED_FIRST = ("daily-flash", "owner-kpi-scorecard", "business-health-score", "exceptions-alerts")
+
+
+def _pin_rank(report_id: str) -> int:
+    return PINNED_FIRST.index(report_id) if report_id in PINNED_FIRST else len(PINNED_FIRST)
+
+
 def all_reports() -> list[ReportDef]:
-    return sorted(_REGISTRY.values(), key=lambda r: (_category_rank(r.category), r.title))
+    return sorted(_REGISTRY.values(), key=lambda r: (_category_rank(r.category), _pin_rank(r.id), r.title))
 
 
 def get_report(report_id: str) -> ReportDef | None:
