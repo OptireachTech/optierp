@@ -73,9 +73,33 @@ Every report added later ships with at least one test against hand-computed numb
 
 ## Status (2026-10-30)
 
-**Phases 0 to 3 are built and tested, and five batches of Phase 4** (the foundation, all 16 Wave-1 reports, all 13 Wave-2
-reports, the 4 Wave-3 forecasts and 39 Wave-4 reports — 73 registered reports in total). Phase 4 batch 5 is described first, then
-batches 4, 3, 2 and 1, Phase 3, Phase 2; Phase 1 follows.
+**Phases 0 to 3 are built and tested, and six batches of Phase 4** (the foundation, all 16 Wave-1 reports, all 13 Wave-2
+reports, the 4 Wave-3 forecasts and 44 Wave-4 reports — 78 registered reports in total). Everything in the catalogue is built
+except I9 (tax-audit 3CD pack), I10 (related-party transactions) and E11 (consolidation), which wait on scope decisions; B4 is
+covered by B3, E12 by the Day Book, and I5 is a "not tracked" topic. Phase 4 batch 6 is described first, then batches 5 to 1,
+Phase 3, Phase 2; Phase 1 follows.
+
+### Phase 4, batch 6 — built (recurring revenue, currency, serials, health)
+
+| Report | Id | Module |
+|---|---|---|
+| B15 Subscription / Recurring Revenue | `subscription-mrr` | `services/reports/subscriptions.py` |
+| E10 Foreign Currency Exposure | `fx-exposure` | `fx.py` |
+| F10 Serial Number Tracking | `serial-number-tracking` | `serials.py` |
+| A4 Business Health Score | `business-health-score` | `health.py` |
+| A5 Month-End Close Checklist | `month-end-checklist` | `health.py` |
+
+- **B15** converts each plan line to a monthly value (yearly / 12, every-3-months / 3) to give MRR and ARR, new and ended MRR in a window,
+  and subscriptions billing in the next 30 days; upgrades and downgrades are not recorded as events, so there is no expansion figure.
+  **E10** values open foreign-currency invoices at the latest exchange rate (the outstanding amount is kept in company currency, so the
+  amount in currency is that divided by the booking rate) and shows unrealised gain or loss, flagging currencies with no rate.
+  **F10** lists serial numbers with status, warehouse and warranty position (current position only; no location history).
+- **A4** scores liquidity (current ratio), collections (overdue share of receivables), profit trend (gross margin against the previous
+  three months), stock health (idle stock share) and compliance (data-quality errors, overdue TDS) 0-100 with published formulas and
+  weights 25 / 20 / 20 / 15 / 20, leaving out measures with no data. The weights are a judgement; the notes say so.
+  **A5** lists twelve month-end checks (drafts, old bank items, missing HSN, unbilled deliveries, unposted depreciation, unmatched payments,
+  unclosed years, overdue TDS, data errors) with where to fix each; it does not replace stock counts, accruals or statement checks.
+- **Tests:** 10 integration tests (hand-computed, including permission checks); RLS wrapper updated; e2e count 79.
 
 ### Phase 4, batch 5 — built (production, assets, compliance)
 
