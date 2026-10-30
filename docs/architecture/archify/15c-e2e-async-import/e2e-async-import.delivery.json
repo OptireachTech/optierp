@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "696f990d-fb9a-4885-b60e-3a72b0cfbf73",
+  "status": "current",
+  "command": "deliver",
+  "type": "sequence",
+  "input": "C:\\Users\\Milin\\Desktop\\OptiReach\\optierp-mig\\docs\\architecture\\archify\\15c-e2e-async-import\\candidate.json",
+  "output": "C:\\Users\\Milin\\Desktop\\OptiReach\\optierp-mig\\docs\\architecture\\archify\\15c-e2e-async-import\\e2e-async-import.html",
+  "specification": {
+    "sha256": "aa4859412505ffac33a1668ee04362116cf39e2a603d26b12ef4a422f1eadea3",
+    "bytes": 7137
+  },
+  "artifact": {
+    "sha256": "02f1c26b6aeacfc3e0081b897f5aa9cfb109b167f0fad705e5a7b05463c1ae89",
+    "bytes": 763742
+  }
+}

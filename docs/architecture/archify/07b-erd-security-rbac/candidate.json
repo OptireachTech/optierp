@@ -1,0 +1,451 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "07b — PostgreSQL ERD: Security, RBAC + Delegation",
+    "output": "docs/architecture/archify/07b-erd-security-rbac/erd-security-rbac.html",
+    "quality_profile": "showcase",
+    "legend": {
+      "mode": "auto",
+      "entries": {
+        "database": {
+          "label": "Tenant table (RLS)"
+        },
+        "security": {
+          "label": "Global / no RLS"
+        },
+        "external": {
+          "label": "Tenant root"
+        }
+      }
+    },
+    "repository": {
+      "url": "https://github.com/milinkanu/optierp-mig.git",
+      "provider": "github",
+      "link_mode": "web",
+      "revision": "d1a3e2faabfe4fa9c7ca3def7582fdac054dcd89"
+    },
+    "views": [
+      {
+        "id": "rbac",
+        "label": "RBAC",
+        "focus": [
+          "users",
+          "user_roles",
+          "roles",
+          "role_perms"
+        ],
+        "note": "Role grants and per-doctype action flags."
+      },
+      {
+        "id": "delegation",
+        "label": "Delegation",
+        "focus": [
+          "engagements",
+          "uea",
+          "invitations",
+          "se",
+          "companies"
+        ],
+        "note": "A firm reaches one client entity through an engagement."
+      }
+    ],
+    "animation": "trace"
+  },
+  "components": [
+    {
+      "id": "rt",
+      "type": "security",
+      "label": "refresh_tokens",
+      "sublabel": "jti · revoked_at",
+      "pos": [
+        40,
+        60
+      ],
+      "size": [
+        180,
+        66
+      ],
+      "tag": "rotation chain",
+      "sources": [
+        {
+          "path": "backend/app/models/core.py",
+          "line": 172,
+          "end_line": 195
+        }
+      ]
+    },
+    {
+      "id": "users",
+      "type": "security",
+      "label": "users",
+      "sublabel": "email · bcrypt hash",
+      "pos": [
+        320,
+        60
+      ],
+      "size": [
+        180,
+        66
+      ],
+      "tag": "global",
+      "sources": [
+        {
+          "path": "backend/app/models/core.py",
+          "line": 108,
+          "end_line": 133
+        }
+      ]
+    },
+    {
+      "id": "uea",
+      "type": "database",
+      "label": "user_entity_access",
+      "sublabel": "user × entity allow-list",
+      "pos": [
+        600,
+        60
+      ],
+      "size": [
+        180,
+        66
+      ],
+      "tag": "any row = confined",
+      "sources": [
+        {
+          "path": "backend/app/models/secretarial/engagement.py",
+          "line": 314,
+          "end_line": 340
+        },
+        {
+          "path": "backend/migrations/versions/0109_delegation_scope.py",
+          "line": 75,
+          "end_line": 109
+        }
+      ]
+    },
+    {
+      "id": "se",
+      "type": "database",
+      "label": "secretarial_entities",
+      "sublabel": "CIN / LLPIN",
+      "pos": [
+        880,
+        60
+      ],
+      "size": [
+        180,
+        66
+      ],
+      "sources": [
+        {
+          "path": "backend/app/models/secretarial/entity.py",
+          "line": 53,
+          "end_line": 70
+        }
+      ]
+    },
+    {
+      "id": "approvals",
+      "type": "database",
+      "label": "secretarial_approvals",
+      "sublabel": "maker · checker · status",
+      "pos": [
+        1160,
+        60
+      ],
+      "size": [
+        180,
+        66
+      ],
+      "tag": "one live per target",
+      "sources": [
+        {
+          "path": "backend/app/models/secretarial/practice.py",
+          "line": 236,
+          "end_line": 260
+        }
+      ]
+    },
+    {
+      "id": "audit",
+      "type": "security",
+      "label": "audit_logs",
+      "sublabel": "action · before/after",
+      "pos": [
+        40,
+        280
+      ],
+      "size": [
+        180,
+        66
+      ],
+      "tag": "no FKs, no RLS",
+      "sources": [
+        {
+          "path": "backend/app/models/core.py",
+          "line": 467,
+          "end_line": 490
+        }
+      ]
+    },
+    {
+      "id": "user_roles",
+      "type": "security",
+      "label": "user_roles",
+      "sublabel": "company_id NULL = global",
+      "pos": [
+        320,
+        280
+      ],
+      "size": [
+        180,
+        66
+      ],
+      "tag": "uq user·role·company",
+      "sources": [
+        {
+          "path": "backend/app/models/core.py",
+          "line": 144,
+          "end_line": 160
+        }
+      ]
+    },
+    {
+      "id": "engagements",
+      "type": "database",
+      "label": "engagements",
+      "sublabel": "scope · access levels",
+      "pos": [
+        600,
+        280
+      ],
+      "size": [
+        180,
+        66
+      ],
+      "tag": "policy: both parties",
+      "sources": [
+        {
+          "path": "backend/app/models/secretarial/engagement.py",
+          "line": 70,
+          "end_line": 100
+        }
+      ]
+    },
+    {
+      "id": "invitations",
+      "type": "database",
+      "label": "engagement_invitations",
+      "sublabel": "sha256(code) · expiry",
+      "pos": [
+        880,
+        280
+      ],
+      "size": [
+        180,
+        66
+      ],
+      "tag": "unscoped lookup by hash",
+      "sources": [
+        {
+          "path": "backend/app/models/secretarial/engagement.py",
+          "line": 182,
+          "end_line": 210
+        },
+        {
+          "path": "backend/migrations/versions/0109_delegation_scope.py",
+          "line": 112,
+          "end_line": 185
+        }
+      ]
+    },
+    {
+      "id": "role_perms",
+      "type": "security",
+      "label": "role_permissions",
+      "sublabel": "can_* · if_owner · pii",
+      "pos": [
+        40,
+        500
+      ],
+      "size": [
+        180,
+        66
+      ],
+      "tag": "company NULL = all",
+      "sources": [
+        {
+          "path": "backend/app/models/core.py",
+          "line": 198,
+          "end_line": 236
+        }
+      ]
+    },
+    {
+      "id": "roles",
+      "type": "security",
+      "label": "roles",
+      "sublabel": "name PK",
+      "pos": [
+        320,
+        500
+      ],
+      "size": [
+        180,
+        66
+      ],
+      "sources": [
+        {
+          "path": "backend/app/models/core.py",
+          "line": 135,
+          "end_line": 141
+        }
+      ]
+    },
+    {
+      "id": "companies",
+      "type": "external",
+      "label": "companies",
+      "sublabel": "tenant root",
+      "pos": [
+        600,
+        500
+      ],
+      "size": [
+        180,
+        66
+      ],
+      "sources": [
+        {
+          "path": "backend/app/models/core.py",
+          "line": 36,
+          "end_line": 60
+        }
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "f-rt-u",
+      "from": "rt",
+      "to": "users",
+      "label": "N:1"
+    },
+    {
+      "id": "f-uea-u",
+      "from": "uea",
+      "to": "users",
+      "label": "N:1 user_id"
+    },
+    {
+      "id": "f-uea-se",
+      "from": "uea",
+      "to": "se",
+      "label": "N:1"
+    },
+    {
+      "id": "f-ap-se",
+      "from": "approvals",
+      "to": "se",
+      "label": "N:1"
+    },
+    {
+      "id": "f-ur-u",
+      "from": "user_roles",
+      "to": "users",
+      "label": "N:1",
+      "fromSide": "top",
+      "toSide": "bottom",
+      "variant": "emphasis"
+    },
+    {
+      "id": "f-ur-r",
+      "from": "user_roles",
+      "to": "roles",
+      "label": "N:1 role",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "variant": "emphasis"
+    },
+    {
+      "id": "f-rp-r",
+      "from": "role_perms",
+      "to": "roles",
+      "label": "N:1 role",
+      "variant": "emphasis"
+    },
+    {
+      "id": "f-uea-eng",
+      "from": "uea",
+      "to": "engagements",
+      "label": "N:1 CASCADE",
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "f-eng-co",
+      "from": "engagements",
+      "to": "companies",
+      "label": "client + firm",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "variant": "security"
+    },
+    {
+      "id": "f-inv-eng",
+      "from": "invitations",
+      "to": "engagements",
+      "label": "0..1"
+    },
+    {
+      "id": "f-eng-se",
+      "from": "engagements",
+      "to": "se",
+      "label": "N:1 entity",
+      "fromSide": "right",
+      "toSide": "bottom"
+    },
+    {
+      "id": "p-audit-u",
+      "from": "audit",
+      "to": "users",
+      "label": "user_id (no FK)",
+      "variant": "dashed",
+      "fromSide": "top",
+      "toSide": "left"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "violet",
+      "title": "RBAC tables",
+      "items": [
+        "user_roles.role → roles.name (string PK, ON UPDATE CASCADE)",
+        "role_permissions: one row per role × doctype × company",
+        "Flags: can_read … can_export, if_owner, can_read_pii, can_read_restricted",
+        "user_permissions exists but has_permission never reads it",
+        "users / user_roles: no RLS and no tenant filter in services/user.py (gaps S1)"
+      ]
+    },
+    {
+      "dot": "cyan",
+      "title": "Delegation tables",
+      "items": [
+        "engagements: client_company_id + firm_company_id + entity_id",
+        "Engagement roles land in user_roles scoped to the client",
+        "user_entity_access narrows those roles to listed entities",
+        "Invitation code stored as SHA-256 only"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Audit trail",
+      "items": [
+        "audit_logs carries user, company, acting_company, IP",
+        "Tier-2/3 values redacted to [REDACTED] before insert",
+        "Written in the caller's transaction; never updated"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,392 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "03 — Request Lifecycle: POST /sales-invoices/{id}/submit",
+    "output": "docs/architecture/archify/03-request-lifecycle/request-lifecycle.html",
+    "quality_profile": "showcase",
+    "column_fit": "spread",
+    "viewBox": [
+      1020,
+      658
+    ],
+    "repository": {
+      "url": "https://github.com/milinkanu/optierp-mig.git",
+      "provider": "github",
+      "link_mode": "web",
+      "revision": "d1a3e2faabfe4fa9c7ca3def7582fdac054dcd89"
+    },
+    "legend": {
+      "mode": "auto",
+      "entries": {
+        "default": {
+          "label": "call / query"
+        },
+        "emphasis": {
+          "label": "main path"
+        },
+        "security": {
+          "label": "auth · tenant · RBAC"
+        },
+        "dashed": {
+          "label": "side effect / alternative"
+        },
+        "return": {
+          "label": "return"
+        }
+      }
+    },
+    "animation": "trace"
+  },
+  "participants": [
+    {
+      "id": "client",
+      "type": "frontend",
+      "label": "Vue SPA",
+      "sublabel": "axios client",
+      "sources": [
+        {
+          "path": "frontend/src/api/client.ts",
+          "line": 18,
+          "end_line": 26
+        }
+      ]
+    },
+    {
+      "id": "mw",
+      "type": "backend",
+      "label": "Middleware",
+      "sublabel": "request_context",
+      "sources": [
+        {
+          "path": "backend/app/main.py",
+          "line": 66,
+          "end_line": 82
+        }
+      ]
+    },
+    {
+      "id": "deps",
+      "type": "security",
+      "label": "Auth deps",
+      "sublabel": "RBAC check",
+      "sources": [
+        {
+          "path": "backend/app/core/permissions.py",
+          "line": 110,
+          "end_line": 123
+        },
+        {
+          "path": "backend/app/core/security.py",
+          "line": 144,
+          "end_line": 149,
+          "label": "get_current_user"
+        }
+      ]
+    },
+    {
+      "id": "sess",
+      "type": "backend",
+      "label": "Session",
+      "sublabel": "tenant GUC",
+      "sources": [
+        {
+          "path": "backend/app/core/security.py",
+          "line": 152,
+          "end_line": 181
+        },
+        {
+          "path": "backend/app/core/database.py",
+          "line": 48,
+          "end_line": 103
+        }
+      ]
+    },
+    {
+      "id": "handler",
+      "type": "backend",
+      "label": "Endpoint",
+      "sublabel": "submit()",
+      "sources": [
+        {
+          "path": "backend/app/api/v1/accounts/sales_invoices.py",
+          "line": 101,
+          "end_line": 115
+        }
+      ]
+    },
+    {
+      "id": "service",
+      "type": "backend",
+      "label": "Service",
+      "sublabel": "sales_invoice",
+      "sources": [
+        {
+          "path": "backend/app/services/sales_invoice.py",
+          "line": 495,
+          "end_line": 563
+        }
+      ]
+    },
+    {
+      "id": "pg",
+      "type": "database",
+      "label": "PostgreSQL",
+      "sublabel": "erp_app · RLS",
+      "sources": [
+        {
+          "path": "backend/migrations/versions/0002_accounts.py",
+          "line": 448,
+          "end_line": 489
+        }
+      ]
+    },
+    {
+      "id": "errh",
+      "type": "security",
+      "label": "Handlers",
+      "sublabel": "error → JSON",
+      "sources": [
+        {
+          "path": "backend/app/main.py",
+          "line": 126,
+          "end_line": 167
+        }
+      ]
+    }
+  ],
+  "segments": [
+    {
+      "from": 150,
+      "to": 200,
+      "label": "Edge"
+    },
+    {
+      "from": 204,
+      "to": 312,
+      "label": "Dependencies"
+    },
+    {
+      "from": 316,
+      "to": 452,
+      "label": "Service + txn"
+    },
+    {
+      "from": 456,
+      "to": 508,
+      "label": "Response"
+    },
+    {
+      "from": 512,
+      "to": 556,
+      "label": "Failure"
+    }
+  ],
+  "messages": [
+    {
+      "id": "m-req",
+      "from": "client",
+      "to": "mw",
+      "y": 160,
+      "label": "POST …/submit",
+      "variant": "emphasis",
+      "note": "POST /api/v1/sales-invoices/{id}/submit"
+    },
+    {
+      "id": "m-ctx",
+      "from": "mw",
+      "to": "deps",
+      "y": 188,
+      "label": "call_next",
+      "variant": "default",
+      "note": "trace_id + client IP into contextvars"
+    },
+    {
+      "id": "m-tdb",
+      "from": "deps",
+      "to": "sess",
+      "y": 216,
+      "label": "get_tenant_db",
+      "variant": "security",
+      "note": "JWT decoded to CurrentUser (no DB hit); contextvars + request.state published"
+    },
+    {
+      "id": "m-guc",
+      "from": "sess",
+      "to": "pg",
+      "y": 244,
+      "label": "set_config app.company_id",
+      "variant": "security",
+      "note": "pool checkout; autobegin; after_begin re-arms GUC on every later txn"
+    },
+    {
+      "id": "m-perm",
+      "from": "deps",
+      "to": "pg",
+      "y": 272,
+      "label": "SELECT role_permissions",
+      "variant": "security",
+      "note": "has_permission with roles from the JWT; no grant → 403 PermissionDeniedError"
+    },
+    {
+      "id": "m-call",
+      "from": "deps",
+      "to": "handler",
+      "y": 300,
+      "label": "user + session",
+      "variant": "emphasis",
+      "note": "same cached AsyncSession"
+    },
+    {
+      "id": "m-svc",
+      "from": "handler",
+      "to": "service",
+      "y": 328,
+      "label": "submit_sales_invoice()",
+      "variant": "emphasis"
+    },
+    {
+      "id": "m-load",
+      "from": "service",
+      "to": "pg",
+      "y": 356,
+      "label": "SELECT invoice",
+      "variant": "default",
+      "note": "WHERE id AND company_id — explicit filter plus RLS"
+    },
+    {
+      "id": "m-gl",
+      "from": "service",
+      "to": "pg",
+      "y": 384,
+      "label": "INSERT gl_entries",
+      "variant": "emphasis",
+      "note": "flush: GL rows + invoice status/outstanding"
+    },
+    {
+      "id": "m-audit",
+      "from": "service",
+      "to": "pg",
+      "y": 412,
+      "label": "INSERT audit_logs",
+      "variant": "dashed",
+      "note": "log_audit, same transaction"
+    },
+    {
+      "id": "m-commit",
+      "from": "service",
+      "to": "pg",
+      "y": 440,
+      "label": "COMMIT",
+      "variant": "emphasis",
+      "note": "service-owned; deferred trigger re-checks debit = credit"
+    },
+    {
+      "id": "m-ret",
+      "from": "service",
+      "to": "handler",
+      "y": 468,
+      "label": "SalesInvoice",
+      "variant": "return"
+    },
+    {
+      "id": "m-200",
+      "from": "handler",
+      "to": "client",
+      "y": 496,
+      "label": "200 + X-Trace-Id",
+      "variant": "return",
+      "note": "response passes back out through request_context, which stamps X-Trace-Id"
+    },
+    {
+      "id": "f-422",
+      "from": "service",
+      "to": "errh",
+      "y": 524,
+      "label": "AppError / DB error",
+      "variant": "dashed",
+      "note": "AppError → mapped status; IntegrityError has no handler → 500. Uncommitted session closes → ROLLBACK"
+    },
+    {
+      "id": "f-env",
+      "from": "errh",
+      "to": "client",
+      "y": 552,
+      "label": "{detail, code, field}",
+      "variant": "return"
+    }
+  ],
+  "activations": [
+    {
+      "participant": "mw",
+      "from": 155,
+      "to": 194,
+      "type": "backend"
+    },
+    {
+      "participant": "deps",
+      "from": 184,
+      "to": 306,
+      "type": "security"
+    },
+    {
+      "participant": "sess",
+      "from": 212,
+      "to": 250,
+      "type": "backend"
+    },
+    {
+      "participant": "handler",
+      "from": 296,
+      "to": 502,
+      "type": "backend"
+    },
+    {
+      "participant": "service",
+      "from": 324,
+      "to": 474,
+      "type": "backend"
+    },
+    {
+      "participant": "pg",
+      "from": 240,
+      "to": 446,
+      "type": "database"
+    },
+    {
+      "participant": "errh",
+      "from": 520,
+      "to": 556,
+      "type": "security"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Dependency graph (cached per request)",
+      "items": [
+        "require_permission → get_current_user + get_tenant_db",
+        "get_tenant_db → get_db (one AsyncSession)",
+        "Handler receives that same session"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "Transaction boundary",
+      "items": [
+        "Service calls db.commit() itself; get_db never commits",
+        "GL rows, invoice update and audit row commit together",
+        "Unhandled error → async with closes session → ROLLBACK"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Error envelope",
+      "items": [
+        "AppError subclasses → status + {detail, code, field}",
+        "ApprovalRequired → 202 (secretarial maker–checker)",
+        "RequestValidationError → 422; DB errors → bare 500"
+      ]
+    }
+  ]
+}

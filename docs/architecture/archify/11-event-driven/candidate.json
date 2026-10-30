@@ -1,0 +1,426 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "11 — Event-Driven Architecture: what exists, what is dormant, what is planned",
+    "output": "docs/architecture/archify/11-event-driven/event-driven.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/milinkanu/optierp-mig.git",
+      "provider": "github",
+      "link_mode": "web",
+      "revision": "d1a3e2faabfe4fa9c7ca3def7582fdac054dcd89"
+    },
+    "views": [
+      {
+        "id": "today",
+        "label": "Runs today",
+        "focus": [
+          "action",
+          "audit",
+          "email",
+          "smtp"
+        ],
+        "note": "Every side effect is synchronous and inline in the request."
+      },
+      {
+        "id": "dormant",
+        "label": "Built, never used",
+        "focus": [
+          "publisher",
+          "redis",
+          "listener",
+          "clients"
+        ],
+        "note": "The pub/sub manager starts at boot but nothing publishes or subscribes."
+      },
+      {
+        "id": "planned",
+        "label": "Planned spine",
+        "focus": [
+          "outbox",
+          "worker",
+          "connectors"
+        ],
+        "note": "Integration plan P0/P2: outbox in the voucher txn, drained by a worker."
+      }
+    ],
+    "animation": "trace"
+  },
+  "components": [
+    {
+      "id": "action",
+      "type": "backend",
+      "label": "Service action",
+      "sublabel": "submit / cancel / create",
+      "pos": [
+        40,
+        240
+      ],
+      "size": [
+        160,
+        70
+      ],
+      "sources": [
+        {
+          "path": "backend/app/services/sales_invoice.py",
+          "line": 555,
+          "end_line": 563
+        }
+      ]
+    },
+    {
+      "id": "email",
+      "type": "backend",
+      "label": "send_email",
+      "sublabel": "awaited inline",
+      "pos": [
+        320,
+        240
+      ],
+      "size": [
+        160,
+        70
+      ],
+      "tag": "EmailLog row",
+      "sources": [
+        {
+          "path": "backend/app/services/email.py",
+          "line": 38,
+          "end_line": 72
+        },
+        {
+          "path": "backend/app/core/notifications.py",
+          "line": 68,
+          "end_line": 99
+        }
+      ]
+    },
+    {
+      "id": "smtp",
+      "type": "external",
+      "label": "SMTP",
+      "sublabel": "no retry",
+      "pos": [
+        600,
+        240
+      ],
+      "size": [
+        150,
+        70
+      ],
+      "sources": [
+        {
+          "path": "backend/app/core/notifications.py",
+          "line": 46,
+          "end_line": 65
+        }
+      ]
+    },
+    {
+      "id": "audit",
+      "type": "database",
+      "label": "audit_logs",
+      "sublabel": "same transaction",
+      "pos": [
+        40,
+        420
+      ],
+      "size": [
+        160,
+        70
+      ],
+      "tag": "not a bus",
+      "sources": [
+        {
+          "path": "backend/app/services/audit.py",
+          "line": 147,
+          "end_line": 174
+        }
+      ]
+    },
+    {
+      "id": "publisher",
+      "type": "messagebus",
+      "label": "ws_manager.publish",
+      "sublabel": "0 callers",
+      "pos": [
+        320,
+        60
+      ],
+      "size": [
+        160,
+        70
+      ],
+      "sources": [
+        {
+          "path": "backend/app/core/websocket.py",
+          "line": 52,
+          "end_line": 58
+        }
+      ]
+    },
+    {
+      "id": "redis",
+      "type": "messagebus",
+      "label": "Redis pub/sub",
+      "sublabel": "realtime:company:*",
+      "pos": [
+        600,
+        60
+      ],
+      "size": [
+        160,
+        70
+      ],
+      "sources": [
+        {
+          "path": "backend/app/core/websocket.py",
+          "line": 24,
+          "end_line": 35
+        }
+      ]
+    },
+    {
+      "id": "listener",
+      "type": "messagebus",
+      "label": "Listener task",
+      "sublabel": "started at boot",
+      "pos": [
+        880,
+        60
+      ],
+      "size": [
+        160,
+        70
+      ],
+      "sources": [
+        {
+          "path": "backend/app/core/websocket.py",
+          "line": 60,
+          "end_line": 73
+        },
+        {
+          "path": "backend/app/main.py",
+          "line": 31,
+          "end_line": 34
+        }
+      ]
+    },
+    {
+      "id": "clients",
+      "type": "frontend",
+      "label": "WebSocket clients",
+      "sublabel": "no route, no SPA code",
+      "pos": [
+        1160,
+        60
+      ],
+      "size": [
+        160,
+        70
+      ],
+      "sources": [
+        {
+          "path": "backend/app/core/websocket.py",
+          "line": 45,
+          "end_line": 50
+        }
+      ]
+    },
+    {
+      "id": "outbox",
+      "type": "database",
+      "label": "Outbox table",
+      "sublabel": "planned P0",
+      "pos": [
+        320,
+        420
+      ],
+      "size": [
+        160,
+        70
+      ],
+      "tag": "not built",
+      "sources": [
+        {
+          "path": "docs/plans/integration_architecture.plan.md",
+          "line": 111,
+          "end_line": 115
+        }
+      ]
+    },
+    {
+      "id": "worker",
+      "type": "messagebus",
+      "label": "Durable worker",
+      "sublabel": "planned P2",
+      "pos": [
+        600,
+        420
+      ],
+      "size": [
+        160,
+        70
+      ],
+      "tag": "not built",
+      "sources": [
+        {
+          "path": "docs/plans/integration_architecture.plan.md",
+          "line": 202
+        }
+      ]
+    },
+    {
+      "id": "connectors",
+      "type": "external",
+      "label": "Sync / webhooks",
+      "sublabel": "planned connectors",
+      "pos": [
+        880,
+        420
+      ],
+      "size": [
+        160,
+        70
+      ],
+      "tag": "not built",
+      "sources": [
+        {
+          "path": "docs/plans/integration_architecture.plan.md",
+          "line": 119,
+          "end_line": 143
+        }
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "Built but dormant",
+      "wraps": [
+        "publisher",
+        "redis",
+        "listener",
+        "clients"
+      ]
+    },
+    {
+      "kind": "region",
+      "label": "Planned (integration_architecture.plan.md)",
+      "wraps": [
+        "outbox",
+        "worker",
+        "connectors"
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "c-email",
+      "from": "action",
+      "to": "email",
+      "label": "notify",
+      "variant": "emphasis"
+    },
+    {
+      "id": "c-smtp",
+      "from": "email",
+      "to": "smtp",
+      "label": "aiosmtplib",
+      "variant": "emphasis"
+    },
+    {
+      "id": "c-audit",
+      "from": "action",
+      "to": "audit",
+      "label": "log_audit",
+      "variant": "emphasis",
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "c-never",
+      "from": "action",
+      "to": "publisher",
+      "label": "never called",
+      "variant": "dashed",
+      "fromSide": "top",
+      "toSide": "left"
+    },
+    {
+      "id": "c-pub",
+      "from": "publisher",
+      "to": "redis",
+      "label": "PUBLISH",
+      "variant": "dashed"
+    },
+    {
+      "id": "c-sub",
+      "from": "redis",
+      "to": "listener",
+      "label": "psubscribe",
+      "variant": "dashed"
+    },
+    {
+      "id": "c-send",
+      "from": "listener",
+      "to": "clients",
+      "label": "send_text",
+      "variant": "dashed"
+    },
+    {
+      "id": "c-outbox",
+      "from": "action",
+      "to": "outbox",
+      "label": "same txn",
+      "variant": "dashed",
+      "fromSide": "bottom",
+      "toSide": "left"
+    },
+    {
+      "id": "c-drain",
+      "from": "outbox",
+      "to": "worker",
+      "label": "drain",
+      "variant": "dashed"
+    },
+    {
+      "id": "c-deliver",
+      "from": "worker",
+      "to": "connectors",
+      "label": "at-least-once",
+      "variant": "dashed"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "emerald",
+      "title": "Implemented today",
+      "items": [
+        "No domain events, publishers, consumers or broker",
+        "Side effects run inline: audit row, email, PDF",
+        "Append-only histories: audit_logs, secretarial_status_history, portal_events",
+        "Async work = APScheduler + asyncio task (see 12)"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Reliability properties",
+      "items": [
+        "Retries: none for SMTP, OCR or jobs",
+        "Idempotency: unique keys in jobs/imports, not message ids",
+        "Dead-letter: none; failures logged + EmailLog Failed rows"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "Planned spine (not built)",
+      "items": [
+        "Outbox row written in the voucher's commit",
+        "Separate worker drains it (at-least-once)",
+        "Connector SDK, sync cursors, inbound + outbound webhooks"
+      ]
+    }
+  ]
+}

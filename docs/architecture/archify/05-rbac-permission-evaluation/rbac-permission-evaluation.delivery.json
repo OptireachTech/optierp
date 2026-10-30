@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "60a359e7-5cf7-406d-8138-933b805fdfef",
+  "status": "current",
+  "command": "deliver",
+  "type": "workflow",
+  "input": "C:\\Users\\Milin\\Desktop\\OptiReach\\optierp-mig\\docs\\architecture\\archify\\05-rbac-permission-evaluation\\candidate.json",
+  "output": "C:\\Users\\Milin\\Desktop\\OptiReach\\optierp-mig\\docs\\architecture\\archify\\05-rbac-permission-evaluation\\rbac-permission-evaluation.html",
+  "specification": {
+    "sha256": "f21fa323cfec7d3d1ec7dd3b4d5c5a571cf89112f7fa97d85a02792c4b8666a2",
+    "bytes": 8075
+  },
+  "artifact": {
+    "sha256": "6877ed881a5df7d4917ea65b605dcdd1fab1a3aa29e2bf1d1424500c8c25bebb",
+    "bytes": 766050
+  }
+}

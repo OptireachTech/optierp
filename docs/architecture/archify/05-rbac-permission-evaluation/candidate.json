@@ -1,0 +1,354 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "05 — RBAC Permission Evaluation",
+    "output": "docs/architecture/archify/05-rbac-permission-evaluation/rbac-permission-evaluation.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/milinkanu/optierp-mig.git",
+      "provider": "github",
+      "link_mode": "web",
+      "revision": "d1a3e2faabfe4fa9c7ca3def7582fdac054dcd89"
+    },
+    "legend": {
+      "mode": "auto",
+      "entries": {
+        "frontend": {
+          "label": "Client"
+        },
+        "backend": {
+          "label": "Request step"
+        },
+        "database": {
+          "label": "Table lookup"
+        },
+        "security": {
+          "label": "Check / gate"
+        },
+        "messagebus": {
+          "label": "Async"
+        },
+        "external": {
+          "label": "External"
+        }
+      }
+    },
+    "animation": "trace"
+  },
+  "lanes": [
+    {
+      "id": "request",
+      "label": "Grant → token → request"
+    },
+    {
+      "id": "evaluate",
+      "label": "has_permission()"
+    },
+    {
+      "id": "context",
+      "label": "Contextual checks"
+    },
+    {
+      "id": "denied",
+      "label": "Denied",
+      "variant": "exception"
+    }
+  ],
+  "phases": [
+    {
+      "id": "ph-grant",
+      "label": "Who holds what",
+      "fromCol": 0,
+      "toCol": 1
+    },
+    {
+      "id": "ph-check",
+      "label": "Per-request check",
+      "fromCol": 2,
+      "toCol": 4,
+      "variant": "security"
+    },
+    {
+      "id": "ph-after",
+      "label": "After allow",
+      "fromCol": 5,
+      "toCol": 5,
+      "variant": "dashed"
+    }
+  ],
+  "mainPath": [
+    "userroles",
+    "jwt",
+    "require",
+    "superuser",
+    "roleperm",
+    "allow"
+  ],
+  "nodes": [
+    {
+      "id": "engagement",
+      "lane": "request",
+      "col": 0,
+      "type": "backend",
+      "label": "Engagement",
+      "sublabel": "firm → client grant",
+      "tag": "delegation",
+      "width": 136,
+      "sources": [
+        {
+          "path": "backend/app/services/secretarial/engagement.py",
+          "line": 91,
+          "end_line": 112,
+          "label": "roles_for"
+        },
+        {
+          "path": "backend/app/services/secretarial/engagement.py",
+          "line": 379,
+          "end_line": 447,
+          "label": "_resync_roles"
+        }
+      ]
+    },
+    {
+      "id": "userroles",
+      "lane": "request",
+      "col": 1,
+      "type": "database",
+      "label": "user_roles",
+      "sublabel": "company row or NULL",
+      "tag": "NULL = global",
+      "width": 136,
+      "sources": [
+        {
+          "path": "backend/app/models/core.py",
+          "line": 144,
+          "end_line": 160
+        },
+        {
+          "path": "backend/app/core/permissions.py",
+          "line": 35,
+          "end_line": 44
+        }
+      ]
+    },
+    {
+      "id": "jwt",
+      "lane": "request",
+      "col": 2,
+      "type": "security",
+      "label": "Access JWT",
+      "sublabel": "roles[] snapshot",
+      "width": 136,
+      "sources": [
+        {
+          "path": "backend/app/core/security.py",
+          "line": 71,
+          "end_line": 94
+        }
+      ]
+    },
+    {
+      "id": "require",
+      "lane": "request",
+      "col": 3,
+      "type": "security",
+      "label": "require_permission",
+      "sublabel": "(doctype, action)",
+      "tag": "FastAPI Depends",
+      "width": 136,
+      "sources": [
+        {
+          "path": "backend/app/core/permissions.py",
+          "line": 110,
+          "end_line": 123
+        }
+      ]
+    },
+    {
+      "id": "superuser",
+      "lane": "evaluate",
+      "col": 3,
+      "type": "security",
+      "label": "System Manager?",
+      "sublabel": "superuser role",
+      "width": 136,
+      "sources": [
+        {
+          "path": "backend/app/core/permissions.py",
+          "line": 60,
+          "end_line": 63
+        }
+      ]
+    },
+    {
+      "id": "roleperm",
+      "lane": "evaluate",
+      "col": 4,
+      "type": "database",
+      "label": "role_permissions",
+      "sublabel": "can_<action> · if_owner",
+      "tag": "company NULL or own",
+      "width": 136,
+      "sources": [
+        {
+          "path": "backend/app/core/permissions.py",
+          "line": 65,
+          "end_line": 84
+        }
+      ]
+    },
+    {
+      "id": "allow",
+      "lane": "request",
+      "col": 5,
+      "type": "backend",
+      "label": "ALLOW",
+      "sublabel": "handler runs",
+      "width": 136,
+      "icon": "success",
+      "sources": [
+        {
+          "path": "backend/app/core/permissions.py",
+          "line": 121
+        }
+      ]
+    },
+    {
+      "id": "entity",
+      "lane": "context",
+      "col": 5,
+      "type": "security",
+      "label": "Entity scope",
+      "sublabel": "user_entity_access",
+      "tag": "secretarial only",
+      "width": 136,
+      "sources": [
+        {
+          "path": "backend/app/services/secretarial/common.py",
+          "line": 42,
+          "end_line": 116
+        }
+      ]
+    },
+    {
+      "id": "deny",
+      "lane": "denied",
+      "col": 4,
+      "type": "security",
+      "label": "403",
+      "sublabel": "PermissionDeniedError",
+      "width": 136,
+      "icon": "failure",
+      "sources": [
+        {
+          "path": "backend/app/core/permissions.py",
+          "line": 117,
+          "end_line": 120
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "e-project",
+      "from": "engagement",
+      "to": "userroles",
+      "label": "projects roles",
+      "variant": "dashed"
+    },
+    {
+      "id": "e-snap",
+      "from": "userroles",
+      "to": "jwt",
+      "label": "at login/switch",
+      "variant": "emphasis",
+      "role": "main"
+    },
+    {
+      "id": "e-dep",
+      "from": "jwt",
+      "to": "require",
+      "label": "decoded",
+      "variant": "emphasis",
+      "role": "main"
+    },
+    {
+      "id": "e-eval",
+      "from": "require",
+      "to": "superuser",
+      "variant": "security",
+      "role": "main"
+    },
+    {
+      "id": "e-else",
+      "from": "superuser",
+      "to": "roleperm",
+      "label": "no",
+      "variant": "security",
+      "role": "main"
+    },
+    {
+      "id": "e-match",
+      "from": "roleperm",
+      "to": "allow",
+      "label": "flag set",
+      "variant": "emphasis",
+      "role": "main"
+    },
+    {
+      "id": "e-bypass",
+      "from": "superuser",
+      "to": "allow",
+      "label": "yes",
+      "variant": "dashed",
+      "role": "branch"
+    },
+    {
+      "id": "e-deny",
+      "from": "roleperm",
+      "to": "deny",
+      "label": "no row",
+      "variant": "security",
+      "role": "error"
+    },
+    {
+      "id": "e-entity",
+      "from": "allow",
+      "to": "entity",
+      "label": "narrow",
+      "variant": "dashed",
+      "role": "branch"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "violet",
+      "title": "Model",
+      "items": [
+        "Actions: read write create delete submit cancel amend print email report download export",
+        "if_owner rows match only the document's owner",
+        "Rows with company_id NULL apply in every tenant"
+      ]
+    },
+    {
+      "dot": "cyan",
+      "title": "Contextual checks after ALLOW",
+      "items": [
+        "Field tiers: get_field_clearance nulls PII/restricted fields",
+        "Restricted reads write audit READ rows",
+        "Entity scope: unlisted entity reads as 404",
+        "Maker–checker guard → 202 ApprovalRequired"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Not implemented",
+      "items": [
+        "No permission cache or version counter",
+        "JWT roles stay valid until expiry (≤ 15 min)",
+        "if_owner rows never grant: no caller passes doc_owner"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,297 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "15b — End-to-End: CS firm enters a client tenant and reads its books",
+    "output": "docs/architecture/archify/15b-e2e-delegated-access/e2e-delegated-access.html",
+    "quality_profile": "showcase",
+    "column_fit": "spread",
+    "viewBox": [
+      1020,
+      658
+    ],
+    "repository": {
+      "url": "https://github.com/milinkanu/optierp-mig.git",
+      "provider": "github",
+      "link_mode": "web",
+      "revision": "d1a3e2faabfe4fa9c7ca3def7582fdac054dcd89"
+    },
+    "legend": {
+      "mode": "auto",
+      "entries": {
+        "default": {
+          "label": "call / query"
+        },
+        "emphasis": {
+          "label": "main path"
+        },
+        "security": {
+          "label": "auth · tenant · RBAC"
+        },
+        "dashed": {
+          "label": "side effect / alternative"
+        },
+        "return": {
+          "label": "return"
+        }
+      }
+    },
+    "animation": "trace"
+  },
+  "participants": [
+    {
+      "id": "spa",
+      "type": "frontend",
+      "label": "Firm user",
+      "sublabel": "Vue SPA",
+      "sources": [
+        {
+          "path": "frontend/src/api/client.ts",
+          "line": 18,
+          "end_line": 26
+        }
+      ]
+    },
+    {
+      "id": "auth",
+      "type": "backend",
+      "label": "/auth",
+      "sublabel": "switch-company",
+      "sources": [
+        {
+          "path": "backend/app/api/v1/auth.py",
+          "line": 125,
+          "end_line": 158
+        }
+      ]
+    },
+    {
+      "id": "mw",
+      "type": "backend",
+      "label": "Middleware",
+      "sublabel": "delegated read",
+      "sources": [
+        {
+          "path": "backend/app/main.py",
+          "line": 84,
+          "end_line": 124
+        }
+      ]
+    },
+    {
+      "id": "deps",
+      "type": "security",
+      "label": "Deps",
+      "sublabel": "GUC · RBAC",
+      "sources": [
+        {
+          "path": "backend/app/core/security.py",
+          "line": 152,
+          "end_line": 181
+        }
+      ]
+    },
+    {
+      "id": "svc",
+      "type": "backend",
+      "label": "Reports",
+      "sublabel": "trial_balance",
+      "sources": [
+        {
+          "path": "backend/app/api/v1/accounts/reports.py",
+          "line": 114,
+          "end_line": 126
+        }
+      ]
+    },
+    {
+      "id": "pg",
+      "type": "database",
+      "label": "PostgreSQL",
+      "sublabel": "RLS policies",
+      "sources": [
+        {
+          "path": "backend/migrations/versions/0094_secretarial_spine.py",
+          "line": 403,
+          "end_line": 412
+        }
+      ]
+    }
+  ],
+  "segments": [
+    {
+      "from": 150,
+      "to": 262,
+      "label": "Enter client tenant"
+    },
+    {
+      "from": 268,
+      "to": 402,
+      "label": "Read the books"
+    },
+    {
+      "from": 408,
+      "to": 470,
+      "label": "Record the read"
+    }
+  ],
+  "messages": [
+    {
+      "id": "s1",
+      "from": "spa",
+      "to": "auth",
+      "y": 160,
+      "label": "POST /switch-company",
+      "variant": "emphasis",
+      "note": "target = client company_id"
+    },
+    {
+      "id": "s2",
+      "from": "auth",
+      "to": "pg",
+      "y": 188,
+      "label": "roles in client",
+      "variant": "security",
+      "note": "rows projected by the engagement; none → 403"
+    },
+    {
+      "id": "s3",
+      "from": "auth",
+      "to": "pg",
+      "y": 216,
+      "label": "GUC=client · engagement",
+      "variant": "security",
+      "note": "acting_firm_for: engagement_parties policy shows the grant to either side"
+    },
+    {
+      "id": "s4",
+      "from": "auth",
+      "to": "spa",
+      "y": 244,
+      "label": "JWT: client + acting firm",
+      "variant": "return",
+      "note": "company_id = client, acting_company_id = firm; refresh rotated"
+    },
+    {
+      "id": "r1",
+      "from": "spa",
+      "to": "mw",
+      "y": 272,
+      "label": "GET /reports/trial-balance",
+      "variant": "emphasis"
+    },
+    {
+      "id": "r2",
+      "from": "mw",
+      "to": "deps",
+      "y": 300,
+      "label": "call_next",
+      "variant": "default"
+    },
+    {
+      "id": "r3",
+      "from": "deps",
+      "to": "pg",
+      "y": 328,
+      "label": "GUC=client · GL report?",
+      "variant": "security",
+      "note": "require_permission('GL Entry', 'report') — granted by ledger_read/reports_read"
+    },
+    {
+      "id": "r4",
+      "from": "deps",
+      "to": "svc",
+      "y": 356,
+      "label": "tenant session",
+      "variant": "default",
+      "note": "request.state.acting_company_id set for the middleware"
+    },
+    {
+      "id": "r5",
+      "from": "svc",
+      "to": "pg",
+      "y": 384,
+      "label": "SELECT gl_entries",
+      "variant": "default",
+      "note": "company_isolation: only the client's rows"
+    },
+    {
+      "id": "r6",
+      "from": "svc",
+      "to": "mw",
+      "y": 412,
+      "label": "200 rows",
+      "variant": "return"
+    },
+    {
+      "id": "l1",
+      "from": "mw",
+      "to": "pg",
+      "y": 440,
+      "label": "audit READ (new session)",
+      "variant": "dashed",
+      "note": "classify → 'Trial balance'; deduped per firm × surface for 15 min; failure swallowed"
+    },
+    {
+      "id": "l2",
+      "from": "mw",
+      "to": "spa",
+      "y": 468,
+      "label": "200 + X-Trace-Id",
+      "variant": "return"
+    }
+  ],
+  "activations": [
+    {
+      "participant": "auth",
+      "from": 156,
+      "to": 248,
+      "type": "backend"
+    },
+    {
+      "participant": "mw",
+      "from": 268,
+      "to": 472,
+      "type": "backend"
+    },
+    {
+      "participant": "deps",
+      "from": 296,
+      "to": 360,
+      "type": "security"
+    },
+    {
+      "participant": "svc",
+      "from": 352,
+      "to": 416,
+      "type": "backend"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "violet",
+      "title": "Isolation layers exercised",
+      "items": [
+        "Delegation projects roles into the client tenant (05)",
+        "GUC switches to the client; RLS limits rows (06)",
+        "Bilateral engagement_parties policy (07b)"
+      ]
+    },
+    {
+      "dot": "cyan",
+      "title": "Audit trail",
+      "items": [
+        "Every write in this session: audit row with acting_company_id",
+        "Financial GETs: coarse READ row via middleware",
+        "Client can list what the firm looked at"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Caveat",
+      "items": [
+        "/auth/refresh re-issues for the user's default company, so the delegated session ends at the next refresh"
+      ]
+    }
+  ]
+}

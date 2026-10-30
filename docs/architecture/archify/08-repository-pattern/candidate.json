@@ -1,0 +1,415 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "08 — Data Access Pattern (there is no repository layer)",
+    "output": "docs/architecture/archify/08-repository-pattern/repository-pattern.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/milinkanu/optierp-mig.git",
+      "provider": "github",
+      "link_mode": "web",
+      "revision": "d1a3e2faabfe4fa9c7ca3def7582fdac054dcd89"
+    },
+    "views": [
+      {
+        "id": "bespoke",
+        "label": "Bespoke doctype",
+        "focus": [
+          "router",
+          "service",
+          "orm",
+          "session",
+          "pg"
+        ],
+        "note": "Transactions: the service builds and runs its own queries."
+      },
+      {
+        "id": "engine",
+        "label": "Engine-served master",
+        "focus": [
+          "regrouter",
+          "engine",
+          "descriptor",
+          "orm"
+        ],
+        "note": "~36 masters share one generic CRUD implementation."
+      },
+      {
+        "id": "ledger",
+        "label": "Single-writer ledgers",
+        "focus": [
+          "service",
+          "ledger",
+          "orm"
+        ],
+        "note": "Only gl.py inserts GLEntry; only stock_ledger.py inserts SLE."
+      }
+    ],
+    "animation": "trace"
+  },
+  "components": [
+    {
+      "id": "router",
+      "type": "backend",
+      "label": "Module router",
+      "sublabel": "api/v1/<module>/*.py",
+      "pos": [
+        40,
+        260
+      ],
+      "size": [
+        160,
+        70
+      ],
+      "sources": [
+        {
+          "path": "backend/app/api/v1/accounts/sales_invoices.py",
+          "line": 101,
+          "end_line": 115
+        }
+      ]
+    },
+    {
+      "id": "service",
+      "type": "backend",
+      "label": "Service module",
+      "sublabel": "services/<doc>.py",
+      "pos": [
+        300,
+        260
+      ],
+      "size": [
+        160,
+        70
+      ],
+      "tag": "logic + queries",
+      "sources": [
+        {
+          "path": "backend/app/services/sales_invoice.py",
+          "line": 400,
+          "end_line": 432,
+          "label": "get_/list_ queries"
+        }
+      ]
+    },
+    {
+      "id": "orm",
+      "type": "database",
+      "label": "SQLAlchemy ORM",
+      "sublabel": "models/* · select()",
+      "pos": [
+        600,
+        260
+      ],
+      "size": [
+        160,
+        70
+      ],
+      "tag": "2.0 async",
+      "sources": [
+        {
+          "path": "backend/app/models/base.py",
+          "line": 25,
+          "end_line": 73
+        }
+      ]
+    },
+    {
+      "id": "session",
+      "type": "security",
+      "label": "AsyncSession",
+      "sublabel": "tenant GUC armed",
+      "pos": [
+        880,
+        260
+      ],
+      "size": [
+        160,
+        70
+      ],
+      "tag": "1 per request",
+      "sources": [
+        {
+          "path": "backend/app/core/database.py",
+          "line": 38,
+          "end_line": 51
+        }
+      ]
+    },
+    {
+      "id": "pg",
+      "type": "database",
+      "label": "PostgreSQL",
+      "sublabel": "asyncpg pool",
+      "pos": [
+        1140,
+        260
+      ],
+      "size": [
+        150,
+        70
+      ],
+      "sources": [
+        {
+          "path": "backend/app/core/database.py",
+          "line": 38,
+          "end_line": 45
+        }
+      ]
+    },
+    {
+      "id": "regrouter",
+      "type": "backend",
+      "label": "/registry/{slug}",
+      "sublabel": "generic router",
+      "pos": [
+        40,
+        70
+      ],
+      "size": [
+        160,
+        70
+      ],
+      "sources": [
+        {
+          "path": "backend/app/api/v1/registry.py",
+          "line": 1,
+          "end_line": 60
+        }
+      ]
+    },
+    {
+      "id": "engine",
+      "type": "backend",
+      "label": "Metadata engine",
+      "sublabel": "services/registry.py",
+      "pos": [
+        300,
+        70
+      ],
+      "size": [
+        160,
+        70
+      ],
+      "tag": "generic CRUD",
+      "sources": [
+        {
+          "path": "backend/app/services/registry.py",
+          "line": 170,
+          "end_line": 356
+        }
+      ]
+    },
+    {
+      "id": "descriptor",
+      "type": "backend",
+      "label": "DocTypeDescriptor",
+      "sublabel": "fields · hooks · scoped",
+      "pos": [
+        600,
+        70
+      ],
+      "size": [
+        160,
+        70
+      ],
+      "sources": [
+        {
+          "path": "backend/app/registry/base.py",
+          "line": 42,
+          "end_line": 138
+        }
+      ]
+    },
+    {
+      "id": "deps",
+      "type": "security",
+      "label": "get_tenant_db",
+      "sublabel": "FastAPI dependency",
+      "pos": [
+        880,
+        70
+      ],
+      "size": [
+        160,
+        70
+      ],
+      "sources": [
+        {
+          "path": "backend/app/core/security.py",
+          "line": 152,
+          "end_line": 181
+        }
+      ]
+    },
+    {
+      "id": "helpers",
+      "type": "backend",
+      "label": "Shared helpers",
+      "sublabel": "paginate · naming · tree",
+      "pos": [
+        300,
+        450
+      ],
+      "size": [
+        160,
+        70
+      ],
+      "sources": [
+        {
+          "path": "backend/app/services/pagination.py",
+          "line": 11,
+          "end_line": 21
+        },
+        {
+          "path": "backend/app/services/accounts_common.py",
+          "line": 642,
+          "end_line": 649
+        }
+      ]
+    },
+    {
+      "id": "ledger",
+      "type": "security",
+      "label": "Ledger writers",
+      "sublabel": "gl.py · stock_ledger.py",
+      "pos": [
+        600,
+        450
+      ],
+      "size": [
+        160,
+        70
+      ],
+      "tag": "INSERT-only",
+      "sources": [
+        {
+          "path": "backend/app/services/gl.py",
+          "line": 210,
+          "end_line": 287
+        },
+        {
+          "path": "backend/app/services/stock_ledger.py",
+          "line": 1,
+          "end_line": 15
+        }
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "c-r-s",
+      "from": "router",
+      "to": "service",
+      "label": "fn(db, …, user)",
+      "variant": "emphasis"
+    },
+    {
+      "id": "c-s-o",
+      "from": "service",
+      "to": "orm",
+      "label": "builds select()",
+      "variant": "emphasis"
+    },
+    {
+      "id": "c-o-sess",
+      "from": "orm",
+      "to": "session",
+      "label": "execute / flush",
+      "variant": "emphasis"
+    },
+    {
+      "id": "c-sess-pg",
+      "from": "session",
+      "to": "pg",
+      "label": "SQL",
+      "variant": "emphasis"
+    },
+    {
+      "id": "c-rr-e",
+      "from": "regrouter",
+      "to": "engine",
+      "label": "slug"
+    },
+    {
+      "id": "c-e-d",
+      "from": "engine",
+      "to": "descriptor",
+      "label": "reads spec"
+    },
+    {
+      "id": "c-e-o",
+      "from": "engine",
+      "to": "orm",
+      "label": "generic CRUD",
+      "fromSide": "bottom",
+      "toSide": "left"
+    },
+    {
+      "id": "c-d-s",
+      "from": "deps",
+      "to": "session",
+      "label": "injects",
+      "variant": "security",
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "c-s-h",
+      "from": "service",
+      "to": "helpers",
+      "label": "uses",
+      "variant": "dashed",
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "c-s-l",
+      "from": "service",
+      "to": "ledger",
+      "label": "make_gl_entries",
+      "fromSide": "bottom",
+      "toSide": "left"
+    },
+    {
+      "id": "c-l-o",
+      "from": "ledger",
+      "to": "orm",
+      "label": "add rows",
+      "fromSide": "top",
+      "toSide": "bottom"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "amber",
+      "title": "What exists instead of repositories",
+      "items": [
+        "Each service writes its own get_<doc>/list_<doc> queries",
+        "Tenant filter written by hand: WHERE company_id = user.company_id",
+        "Generic CRUD only for descriptor-served masters",
+        "Ledger modules are the one true single-writer abstraction"
+      ]
+    },
+    {
+      "dot": "cyan",
+      "title": "Transactions + errors",
+      "items": [
+        "Services commit themselves: 337 db.commit() call sites",
+        "Engine maps IntegrityError → 409 DuplicateError",
+        "Bespoke services: IntegrityError surfaces as 500",
+        "Row locks (FOR UPDATE) only in stock bins, trees, secretarial"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "Representative modules",
+      "items": [
+        "services/sales_invoice.py · purchase_invoice.py · payment_entry.py",
+        "services/gl.py · stock_ledger.py",
+        "services/registry.py + registry/descriptors.py"
+      ]
+    }
+  ]
+}

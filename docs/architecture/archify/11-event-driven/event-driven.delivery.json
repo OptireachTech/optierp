@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "3bd907dc-85c1-418e-b15c-6b83264d22aa",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "C:\\Users\\Milin\\Desktop\\OptiReach\\optierp-mig\\docs\\architecture\\archify\\11-event-driven\\candidate.json",
+  "output": "C:\\Users\\Milin\\Desktop\\OptiReach\\optierp-mig\\docs\\architecture\\archify\\11-event-driven\\event-driven.html",
+  "specification": {
+    "sha256": "82cf246804960eb3bcd7e55c307d87d8f622d4a8086261ebdd4bfc3f3a93f39f",
+    "bytes": 9149
+  },
+  "artifact": {
+    "sha256": "10d9ad90a0c1ea02d89e54ea07a4b4a66cbae3518045fc099ed6230c01f25193",
+    "bytes": 772097
+  }
+}

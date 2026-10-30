@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "c5049ad8-88a3-4696-a5d7-0ae8ff4a218c",
+  "status": "current",
+  "command": "deliver",
+  "type": "workflow",
+  "input": "C:\\Users\\Milin\\Desktop\\OptiReach\\optierp-mig\\docs\\architecture\\archify\\09-db-session-transactions\\candidate.json",
+  "output": "C:\\Users\\Milin\\Desktop\\OptiReach\\optierp-mig\\docs\\architecture\\archify\\09-db-session-transactions\\db-session-transactions.html",
+  "specification": {
+    "sha256": "32e70a2739d92500825438ab9230578fd50c1e0c6c7bf2841ee821b5271e36c2",
+    "bytes": 7664
+  },
+  "artifact": {
+    "sha256": "e5df383582a3727ee2379ccd8c2c0f3a1804fa63f8a00172c3458da19c25e16c",
+    "bytes": 763985
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "0aa5879f-48e5-455f-9292-2f37417860f2",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "C:\\Users\\Milin\\Desktop\\OptiReach\\optierp-mig\\docs\\architecture\\archify\\13-external-integrations\\candidate.json",
+  "output": "C:\\Users\\Milin\\Desktop\\OptiReach\\optierp-mig\\docs\\architecture\\archify\\13-external-integrations\\external-integrations.html",
+  "specification": {
+    "sha256": "3b0befec605ee750cb2263c6cf0c80213eb1eb6dfc481d970433262d95673412",
+    "bytes": 14552
+  },
+  "artifact": {
+    "sha256": "df63be498ed92b4373b44b2c88a0b36bd518e29366116caf6def7f18d11752e8",
+    "bytes": 794291
+  }
+}

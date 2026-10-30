@@ -1,0 +1,275 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "15a — End-to-End: Submit a Payment Entry against an invoice",
+    "output": "docs/architecture/archify/15a-e2e-payment-entry/e2e-payment-entry.html",
+    "quality_profile": "showcase",
+    "column_fit": "spread",
+    "viewBox": [
+      1020,
+      658
+    ],
+    "repository": {
+      "url": "https://github.com/milinkanu/optierp-mig.git",
+      "provider": "github",
+      "link_mode": "web",
+      "revision": "d1a3e2faabfe4fa9c7ca3def7582fdac054dcd89"
+    },
+    "legend": {
+      "mode": "auto",
+      "entries": {
+        "default": {
+          "label": "call / query"
+        },
+        "emphasis": {
+          "label": "main path"
+        },
+        "security": {
+          "label": "auth · tenant · RBAC"
+        },
+        "dashed": {
+          "label": "side effect / alternative"
+        },
+        "return": {
+          "label": "return"
+        }
+      }
+    },
+    "animation": "trace"
+  },
+  "participants": [
+    {
+      "id": "spa",
+      "type": "frontend",
+      "label": "Vue SPA",
+      "sublabel": "accountant",
+      "sources": [
+        {
+          "path": "frontend/src/api/client.ts",
+          "line": 18,
+          "end_line": 26
+        }
+      ]
+    },
+    {
+      "id": "deps",
+      "type": "security",
+      "label": "Deps",
+      "sublabel": "auth · GUC · RBAC",
+      "sources": [
+        {
+          "path": "backend/app/api/v1/accounts/payment_entries.py",
+          "line": 80,
+          "end_line": 94
+        },
+        {
+          "path": "backend/app/core/security.py",
+          "line": 152,
+          "end_line": 181
+        }
+      ]
+    },
+    {
+      "id": "svc",
+      "type": "backend",
+      "label": "Payment svc",
+      "sublabel": "payment_entry",
+      "sources": [
+        {
+          "path": "backend/app/services/payment_entry.py",
+          "line": 347,
+          "end_line": 385
+        }
+      ]
+    },
+    {
+      "id": "gl",
+      "type": "security",
+      "label": "GL service",
+      "sublabel": "gl.py",
+      "sources": [
+        {
+          "path": "backend/app/services/gl.py",
+          "line": 210,
+          "end_line": 287
+        }
+      ]
+    },
+    {
+      "id": "pg",
+      "type": "database",
+      "label": "PostgreSQL",
+      "sublabel": "erp_app · RLS",
+      "sources": [
+        {
+          "path": "backend/migrations/versions/0002_accounts.py",
+          "line": 448,
+          "end_line": 497
+        }
+      ]
+    }
+  ],
+  "segments": [
+    {
+      "from": 150,
+      "to": 230,
+      "label": "Auth + tenant"
+    },
+    {
+      "from": 236,
+      "to": 370,
+      "label": "Validate + post"
+    },
+    {
+      "from": 376,
+      "to": 470,
+      "label": "Persist + respond"
+    }
+  ],
+  "messages": [
+    {
+      "id": "a1",
+      "from": "spa",
+      "to": "deps",
+      "y": 160,
+      "label": "POST …/{id}/submit",
+      "variant": "emphasis",
+      "note": "/api/v1/payment-entries/{id}/submit"
+    },
+    {
+      "id": "a2",
+      "from": "deps",
+      "to": "pg",
+      "y": 188,
+      "label": "GUC + role check",
+      "variant": "security",
+      "note": "set_config app.company_id; require_permission('Payment Entry', 'submit')"
+    },
+    {
+      "id": "a3",
+      "from": "deps",
+      "to": "svc",
+      "y": 216,
+      "label": "submit_payment_entry",
+      "variant": "emphasis"
+    },
+    {
+      "id": "b1",
+      "from": "svc",
+      "to": "pg",
+      "y": 244,
+      "label": "load entry + refs",
+      "variant": "default",
+      "note": "WHERE company_id (+RLS); require_draft"
+    },
+    {
+      "id": "b2",
+      "from": "svc",
+      "to": "pg",
+      "y": 272,
+      "label": "re-read invoices",
+      "variant": "default",
+      "note": "allocated ≤ outstanding — checked without a row lock"
+    },
+    {
+      "id": "b3",
+      "from": "svc",
+      "to": "gl",
+      "y": 300,
+      "label": "make_gl_entries",
+      "variant": "emphasis",
+      "note": "Receive: Cr receivable per ref (against_voucher) · Dr bank · deductions · GST-on-advance leg"
+    },
+    {
+      "id": "b4",
+      "from": "gl",
+      "to": "pg",
+      "y": 328,
+      "label": "INSERT gl_entries",
+      "variant": "emphasis",
+      "note": "FY open, period not frozen, leaf accounts, Σdr = Σcr"
+    },
+    {
+      "id": "b5",
+      "from": "svc",
+      "to": "pg",
+      "y": 356,
+      "label": "invoice outstanding −=",
+      "variant": "default",
+      "note": "_apply_allocations + set_invoice_status (Paid / Partly Paid)"
+    },
+    {
+      "id": "c1",
+      "from": "svc",
+      "to": "pg",
+      "y": 384,
+      "label": "INSERT audit SUBMIT",
+      "variant": "dashed",
+      "note": "redacted, acting_company_id + IP from contextvars"
+    },
+    {
+      "id": "c2",
+      "from": "svc",
+      "to": "pg",
+      "y": 412,
+      "label": "COMMIT",
+      "variant": "emphasis",
+      "note": "one transaction; deferred trigger re-checks balance"
+    },
+    {
+      "id": "c3",
+      "from": "svc",
+      "to": "spa",
+      "y": 440,
+      "label": "200 PaymentEntry",
+      "variant": "return",
+      "note": "no event, job or notification is triggered"
+    }
+  ],
+  "activations": [
+    {
+      "participant": "deps",
+      "from": 156,
+      "to": 220,
+      "type": "security"
+    },
+    {
+      "participant": "svc",
+      "from": 212,
+      "to": 444,
+      "type": "backend"
+    },
+    {
+      "participant": "gl",
+      "from": 296,
+      "to": 332,
+      "type": "security"
+    },
+    {
+      "participant": "pg",
+      "from": 184,
+      "to": 416,
+      "type": "database"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "emerald",
+      "title": "Layers exercised",
+      "items": [
+        "03 request lifecycle · 06 tenant GUC + RLS",
+        "05 RBAC submit action · 09 service-owned commit",
+        "10 GL single writer + DB balance trigger"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Observed gaps",
+      "items": [
+        "No SELECT … FOR UPDATE on the invoice: two concurrent payments can both pass the outstanding check",
+        "IntegrityError from the trigger would surface as 500"
+      ]
+    }
+  ]
+}

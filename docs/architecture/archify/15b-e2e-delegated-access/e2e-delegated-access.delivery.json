@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "20375d68-4de8-43a5-bd1c-09adb3b7a01e",
+  "status": "current",
+  "command": "deliver",
+  "type": "sequence",
+  "input": "C:\\Users\\Milin\\Desktop\\OptiReach\\optierp-mig\\docs\\architecture\\archify\\15b-e2e-delegated-access\\candidate.json",
+  "output": "C:\\Users\\Milin\\Desktop\\OptiReach\\optierp-mig\\docs\\architecture\\archify\\15b-e2e-delegated-access\\e2e-delegated-access.html",
+  "specification": {
+    "sha256": "378a5b0148d8d9957cb6aa34d7f578ac085b82f55b86aeda6040f6f99455b08f",
+    "bytes": 6845
+  },
+  "artifact": {
+    "sha256": "34ab28d8bd624070a5ed341ed67be8b5c270885382871b50e3c659b064bb2708",
+    "bytes": 762427
+  }
+}

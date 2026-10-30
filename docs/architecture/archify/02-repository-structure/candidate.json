@@ -1,0 +1,468 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "02 — Repository / Codebase Structure",
+    "output": "docs/architecture/archify/02-repository-structure/repository-structure.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/milinkanu/optierp-mig.git",
+      "provider": "github",
+      "link_mode": "web",
+      "revision": "d1a3e2faabfe4fa9c7ca3def7582fdac054dcd89"
+    },
+    "views": [
+      {
+        "id": "layers",
+        "label": "Import direction",
+        "focus": [
+          "api",
+          "services",
+          "models",
+          "migrations"
+        ],
+        "note": "api imports services; services import models; nothing imports api."
+      },
+      {
+        "id": "engine",
+        "label": "Metadata engine",
+        "focus": [
+          "registry",
+          "services",
+          "api"
+        ],
+        "note": "A new master is one descriptor in registry/descriptors.py — no router, no service."
+      },
+      {
+        "id": "support",
+        "label": "Cross-cutting",
+        "focus": [
+          "core",
+          "jobs",
+          "scripts",
+          "tests"
+        ],
+        "note": "core is imported by every layer; jobs and scripts call services directly."
+      }
+    ],
+    "animation": "trace"
+  },
+  "components": [
+    {
+      "id": "frontend",
+      "type": "frontend",
+      "label": "frontend/src",
+      "sublabel": "views · stores · api/client",
+      "pos": [
+        40,
+        260
+      ],
+      "size": [
+        160,
+        72
+      ],
+      "tag": "Vue 3 + Pinia",
+      "sources": [
+        {
+          "path": "frontend/src/api/client.ts",
+          "line": 1,
+          "end_line": 30
+        },
+        {
+          "path": "frontend/src/router/index.ts",
+          "line": 1
+        }
+      ]
+    },
+    {
+      "id": "api",
+      "type": "backend",
+      "label": "app/api/v1",
+      "sublabel": "thin routers per module",
+      "pos": [
+        300,
+        260
+      ],
+      "size": [
+        170,
+        72
+      ],
+      "tag": "auth · portal · registry",
+      "sources": [
+        {
+          "path": "backend/app/api/v1/router.py",
+          "line": 1,
+          "end_line": 229
+        },
+        {
+          "path": "backend/app/api/v1/accounts/sales_invoices.py",
+          "line": 101,
+          "end_line": 115,
+          "label": "typical endpoint"
+        }
+      ]
+    },
+    {
+      "id": "services",
+      "type": "backend",
+      "label": "app/services",
+      "sublabel": "business logic + SQL",
+      "pos": [
+        580,
+        260
+      ],
+      "size": [
+        170,
+        72
+      ],
+      "tag": "~100 modules",
+      "sources": [
+        {
+          "path": "backend/app/services/sales_invoice.py",
+          "line": 495,
+          "end_line": 563
+        },
+        {
+          "path": "backend/app/services/gl.py",
+          "line": 1,
+          "end_line": 12,
+          "label": "only writer of gl_entries"
+        }
+      ]
+    },
+    {
+      "id": "models",
+      "type": "database",
+      "label": "app/models",
+      "sublabel": "SQLAlchemy 2.0 ORM",
+      "pos": [
+        860,
+        260
+      ],
+      "size": [
+        170,
+        72
+      ],
+      "tag": "249 tables",
+      "sources": [
+        {
+          "path": "backend/app/models/base.py",
+          "line": 29,
+          "end_line": 73,
+          "label": "DocumentMixin / CompanyScopedMixin"
+        }
+      ]
+    },
+    {
+      "id": "migrations",
+      "type": "database",
+      "label": "migrations/versions",
+      "sublabel": "Alembic 0001 → 0116",
+      "pos": [
+        1140,
+        260
+      ],
+      "size": [
+        180,
+        72
+      ],
+      "tag": "RLS + triggers here",
+      "sources": [
+        {
+          "path": "backend/migrations/versions/0002_accounts.py",
+          "line": 448,
+          "end_line": 497,
+          "label": "GL triggers + RLS"
+        },
+        {
+          "path": "backend/migrations/versions/0103_rls_coverage.py",
+          "line": 120,
+          "end_line": 130
+        }
+      ]
+    },
+    {
+      "id": "schemas",
+      "type": "backend",
+      "label": "app/schemas",
+      "sublabel": "Pydantic I/O models",
+      "pos": [
+        300,
+        80
+      ],
+      "size": [
+        170,
+        72
+      ],
+      "tag": "pii_field / restricted_field",
+      "sources": [
+        {
+          "path": "backend/app/core/sensitivity.py",
+          "line": 84,
+          "end_line": 95
+        }
+      ]
+    },
+    {
+      "id": "registry",
+      "type": "backend",
+      "label": "app/registry",
+      "sublabel": "DocType descriptors",
+      "pos": [
+        580,
+        80
+      ],
+      "size": [
+        170,
+        72
+      ],
+      "tag": "metadata engine",
+      "sources": [
+        {
+          "path": "backend/app/registry/base.py",
+          "line": 42,
+          "end_line": 138
+        },
+        {
+          "path": "backend/app/services/registry.py",
+          "line": 323,
+          "end_line": 356
+        }
+      ]
+    },
+    {
+      "id": "tests",
+      "type": "external",
+      "label": "backend/tests",
+      "sublabel": "unit · integration · rls",
+      "pos": [
+        1145,
+        80
+      ],
+      "size": [
+        170,
+        72
+      ],
+      "tag": "107 test files",
+      "sources": [
+        {
+          "path": "backend/tests/rls/conftest.py",
+          "line": 1,
+          "end_line": 26
+        },
+        {
+          "path": "backend/tests/unit/test_rls_coverage.py",
+          "line": 193,
+          "end_line": 210
+        }
+      ]
+    },
+    {
+      "id": "core",
+      "type": "security",
+      "label": "app/core",
+      "sublabel": "db · security · permissions",
+      "pos": [
+        300,
+        450
+      ],
+      "size": [
+        170,
+        72
+      ],
+      "tag": "used by every layer",
+      "sources": [
+        {
+          "path": "backend/app/core/database.py",
+          "line": 48,
+          "end_line": 103
+        },
+        {
+          "path": "backend/app/core/security.py",
+          "line": 144,
+          "end_line": 181
+        },
+        {
+          "path": "backend/app/core/permissions.py",
+          "line": 47,
+          "end_line": 123
+        }
+      ]
+    },
+    {
+      "id": "jobs",
+      "type": "messagebus",
+      "label": "app/jobs",
+      "sublabel": "scheduled job functions",
+      "pos": [
+        580,
+        450
+      ],
+      "size": [
+        170,
+        72
+      ],
+      "sources": [
+        {
+          "path": "backend/app/core/scheduler.py",
+          "line": 20,
+          "end_line": 33
+        },
+        {
+          "path": "backend/app/jobs/assets.py",
+          "line": 42
+        }
+      ]
+    },
+    {
+      "id": "scripts",
+      "type": "external",
+      "label": "backend/scripts",
+      "sublabel": "seed + demo loaders",
+      "pos": [
+        860,
+        450
+      ],
+      "size": [
+        170,
+        72
+      ],
+      "tag": "run as erp_owner",
+      "sources": [
+        {
+          "path": "backend/scripts/seed.py",
+          "line": 500,
+          "end_line": 540
+        }
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "backend/app — import direction left → right",
+      "wraps": [
+        "api",
+        "services",
+        "models",
+        "schemas",
+        "registry",
+        "core",
+        "jobs"
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "fe-api",
+      "from": "frontend",
+      "to": "api",
+      "label": "HTTP /api/v1",
+      "variant": "emphasis"
+    },
+    {
+      "id": "api-services",
+      "from": "api",
+      "to": "services",
+      "label": "calls 1 function",
+      "variant": "emphasis"
+    },
+    {
+      "id": "services-models",
+      "from": "services",
+      "to": "models",
+      "label": "select()/add()",
+      "variant": "emphasis"
+    },
+    {
+      "id": "models-migrations",
+      "from": "models",
+      "to": "migrations",
+      "label": "hand-mirrored",
+      "variant": "dashed"
+    },
+    {
+      "id": "api-schemas",
+      "from": "api",
+      "to": "schemas",
+      "label": "validate I/O",
+      "fromSide": "top",
+      "toSide": "bottom"
+    },
+    {
+      "id": "registry-services",
+      "from": "registry",
+      "to": "services",
+      "label": "descriptors",
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "api-core",
+      "from": "api",
+      "to": "core",
+      "label": "Depends()",
+      "variant": "security",
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "jobs-services",
+      "from": "jobs",
+      "to": "services",
+      "label": "direct calls",
+      "variant": "dashed",
+      "fromSide": "top",
+      "toSide": "bottom"
+    },
+    {
+      "id": "scripts-services",
+      "from": "scripts",
+      "to": "services",
+      "label": "seed via services",
+      "variant": "dashed",
+      "fromSide": "top",
+      "toSide": "bottom"
+    },
+    {
+      "id": "tests-migrations",
+      "from": "tests",
+      "to": "migrations",
+      "label": "rls: upgrade head",
+      "variant": "dashed",
+      "fromSide": "bottom",
+      "toSide": "top"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Change feature X → look here",
+      "items": [
+        "Invoice / voucher: api/v1/accounts/* → services/<doc>.py → models/accounts/*",
+        "GL posting rules: services/gl.py (+ triggers in 0002_accounts)",
+        "A simple master: one entry in registry/descriptors.py",
+        "Permissions: core/permissions.py + role_permissions seed",
+        "Tenant isolation: core/database.py + the RLS migration"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "Module packages (api/v1 ≈ services)",
+      "items": [
+        "accounts · stock · buying · selling · manufacturing · assets",
+        "compliance (GST/TDS) · tax (ITR) · migration (Tally/xlsx)",
+        "secretarial (13 sub-routers) · core (users, roles, OCR, print)"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Not where you'd expect",
+      "items": [
+        "No repositories/ — queries live in services",
+        "RLS policies live only in migrations, never in models/",
+        "alembic env.py imports only 11 model packages (autogenerate is blind to the rest)"
+      ]
+    }
+  ]
+}

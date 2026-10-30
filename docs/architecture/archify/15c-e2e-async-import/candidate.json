@@ -1,0 +1,308 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "15c — End-to-End: Data-migration import run (asynchronous)",
+    "output": "docs/architecture/archify/15c-e2e-async-import/e2e-async-import.html",
+    "quality_profile": "showcase",
+    "column_fit": "spread",
+    "viewBox": [
+      1020,
+      658
+    ],
+    "repository": {
+      "url": "https://github.com/milinkanu/optierp-mig.git",
+      "provider": "github",
+      "link_mode": "web",
+      "revision": "d1a3e2faabfe4fa9c7ca3def7582fdac054dcd89"
+    },
+    "legend": {
+      "mode": "auto",
+      "entries": {
+        "default": {
+          "label": "call / query"
+        },
+        "emphasis": {
+          "label": "main path"
+        },
+        "security": {
+          "label": "auth · tenant · RBAC"
+        },
+        "dashed": {
+          "label": "side effect / alternative"
+        },
+        "return": {
+          "label": "return"
+        }
+      }
+    },
+    "animation": "trace"
+  },
+  "participants": [
+    {
+      "id": "spa",
+      "type": "frontend",
+      "label": "Vue SPA",
+      "sublabel": "import wizard",
+      "sources": [
+        {
+          "path": "frontend/src/api/client.ts",
+          "line": 18,
+          "end_line": 26
+        }
+      ]
+    },
+    {
+      "id": "api",
+      "type": "backend",
+      "label": "Imports API",
+      "sublabel": "/migration",
+      "sources": [
+        {
+          "path": "backend/app/api/v1/migration/imports.py",
+          "line": 352,
+          "end_line": 386
+        }
+      ]
+    },
+    {
+      "id": "task",
+      "type": "messagebus",
+      "label": "asyncio task",
+      "sublabel": "own session",
+      "sources": [
+        {
+          "path": "backend/app/services/migration/background.py",
+          "line": 65,
+          "end_line": 111
+        }
+      ]
+    },
+    {
+      "id": "runner",
+      "type": "backend",
+      "label": "Runner",
+      "sublabel": "→ domain svcs",
+      "sources": [
+        {
+          "path": "backend/app/services/migration/runner.py",
+          "line": 868,
+          "end_line": 990
+        }
+      ]
+    },
+    {
+      "id": "pg",
+      "type": "database",
+      "label": "PostgreSQL",
+      "sublabel": "migration_*",
+      "sources": [
+        {
+          "path": "backend/migrations/versions/0103_rls_coverage.py",
+          "line": 82,
+          "end_line": 83
+        }
+      ]
+    },
+    {
+      "id": "reaper",
+      "type": "messagebus",
+      "label": "Reaper",
+      "sublabel": "every 10 min",
+      "sources": [
+        {
+          "path": "backend/app/services/migration/background.py",
+          "line": 114,
+          "end_line": 146
+        }
+      ]
+    }
+  ],
+  "segments": [
+    {
+      "from": 150,
+      "to": 262,
+      "label": "Start (request)"
+    },
+    {
+      "from": 268,
+      "to": 402,
+      "label": "Run (background task)"
+    },
+    {
+      "from": 408,
+      "to": 500,
+      "label": "Observe + recover"
+    }
+  ],
+  "messages": [
+    {
+      "id": "s1",
+      "from": "spa",
+      "to": "api",
+      "y": 160,
+      "label": "POST …/{id}/run",
+      "variant": "emphasis",
+      "note": "require_permission('Data Migration', 'submit'); GUC set"
+    },
+    {
+      "id": "s2",
+      "from": "api",
+      "to": "pg",
+      "y": 188,
+      "label": "status = Importing",
+      "variant": "default",
+      "note": "assert_runnable, heartbeat_at = now, COMMIT"
+    },
+    {
+      "id": "s3",
+      "from": "api",
+      "to": "task",
+      "y": 216,
+      "label": "create_task(_execute)",
+      "variant": "dashed",
+      "note": "strong ref kept in _running; contextvars copied"
+    },
+    {
+      "id": "s4",
+      "from": "api",
+      "to": "spa",
+      "y": 244,
+      "label": "202 Importing",
+      "variant": "return"
+    },
+    {
+      "id": "b1",
+      "from": "task",
+      "to": "pg",
+      "y": 272,
+      "label": "new session + GUC",
+      "variant": "security",
+      "note": "async_session_factory(); set_company_context(company_id)"
+    },
+    {
+      "id": "b2",
+      "from": "task",
+      "to": "runner",
+      "y": 300,
+      "label": "run_import()",
+      "variant": "emphasis"
+    },
+    {
+      "id": "b3",
+      "from": "runner",
+      "to": "pg",
+      "y": 328,
+      "label": "create/submit docs",
+      "variant": "emphasis",
+      "note": "through the same services as the UI → GL, stock, audit; dedupe index skips repeats"
+    },
+    {
+      "id": "b4",
+      "from": "runner",
+      "to": "pg",
+      "y": 356,
+      "label": "heartbeat + COMMIT",
+      "variant": "default",
+      "note": "between entities and voucher batches; counters + log rows"
+    },
+    {
+      "id": "b5",
+      "from": "runner",
+      "to": "pg",
+      "y": 384,
+      "label": "status = Done/Failed",
+      "variant": "default"
+    },
+    {
+      "id": "o1",
+      "from": "spa",
+      "to": "api",
+      "y": 412,
+      "label": "GET …/status (poll)",
+      "variant": "emphasis",
+      "note": "answered from DB counters; any worker can serve it"
+    },
+    {
+      "id": "o2",
+      "from": "api",
+      "to": "spa",
+      "y": 440,
+      "label": "progress",
+      "variant": "return"
+    },
+    {
+      "id": "o3",
+      "from": "reaper",
+      "to": "pg",
+      "y": 468,
+      "label": "stale → Failed",
+      "variant": "dashed",
+      "note": "heartbeat older than 15 min; runs with no GUC (see gaps)"
+    },
+    {
+      "id": "o4",
+      "from": "task",
+      "to": "pg",
+      "y": 496,
+      "label": "_mark_failed (crash)",
+      "variant": "dashed",
+      "note": "backstop session also sets no GUC"
+    }
+  ],
+  "activations": [
+    {
+      "participant": "api",
+      "from": 156,
+      "to": 248,
+      "type": "backend"
+    },
+    {
+      "participant": "task",
+      "from": 212,
+      "to": 388,
+      "type": "messagebus"
+    },
+    {
+      "participant": "runner",
+      "from": 296,
+      "to": 388,
+      "type": "backend"
+    },
+    {
+      "participant": "api",
+      "from": 408,
+      "to": 444,
+      "type": "backend"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Async model",
+      "items": [
+        "No queue: an asyncio task inside the API process",
+        "Progress is in the database, not memory",
+        "Restart kills the task; reaper retires the run"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "Idempotency",
+      "items": [
+        "Imported-document index skips records already created",
+        "Re-run imports what is left",
+        "Rollback endpoint reverses created documents"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Recovery gaps (code reading)",
+      "items": [
+        "reap_stale_runs and _mark_failed open sessions without set_company_context",
+        "Under FORCE RLS as erp_app they match 0 rows",
+        "A crashed run can stay 'Importing'"
+      ]
+    }
+  ]
+}

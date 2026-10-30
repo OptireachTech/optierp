@@ -1,0 +1,506 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "01 — OptiReach ERP: Overall System Architecture",
+    "output": "docs/architecture/archify/01-overall-architecture/overall-architecture.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/milinkanu/optierp-mig.git",
+      "provider": "github",
+      "link_mode": "web",
+      "revision": "d1a3e2faabfe4fa9c7ca3def7582fdac054dcd89"
+    },
+    "views": [
+      {
+        "id": "request",
+        "label": "Request path",
+        "focus": [
+          "spa",
+          "nginx",
+          "api",
+          "deps",
+          "services",
+          "postgres"
+        ],
+        "note": "Browser to Postgres: every authenticated call takes this path."
+      },
+      {
+        "id": "side",
+        "label": "Side systems",
+        "focus": [
+          "services",
+          "redis",
+          "minio",
+          "smtp",
+          "ocr",
+          "gsp"
+        ],
+        "note": "Everything a service talks to besides Postgres."
+      },
+      {
+        "id": "async",
+        "label": "In-process async",
+        "focus": [
+          "api",
+          "jobs",
+          "services",
+          "postgres"
+        ],
+        "note": "APScheduler runs inside the API process; there is no broker."
+      }
+    ],
+    "animation": "trace"
+  },
+  "components": [
+    {
+      "id": "spa",
+      "type": "frontend",
+      "label": "Vue 3 SPA",
+      "sublabel": "Pinia · axios client",
+      "pos": [
+        40,
+        260
+      ],
+      "size": [
+        140,
+        70
+      ],
+      "tag": "Bearer + refresh",
+      "sources": [
+        {
+          "path": "frontend/src/api/client.ts",
+          "line": 18,
+          "end_line": 70,
+          "label": "token inject + 401 refresh"
+        }
+      ]
+    },
+    {
+      "id": "nginx",
+      "type": "cloud",
+      "label": "nginx",
+      "sublabel": "SPA + /api proxy",
+      "pos": [
+        290,
+        260
+      ],
+      "size": [
+        140,
+        70
+      ],
+      "sources": [
+        {
+          "path": "frontend/nginx.conf",
+          "line": 7,
+          "end_line": 24
+        }
+      ]
+    },
+    {
+      "id": "api",
+      "type": "backend",
+      "label": "FastAPI app",
+      "sublabel": "routers /api/v1",
+      "pos": [
+        530,
+        260
+      ],
+      "size": [
+        150,
+        70
+      ],
+      "tag": "uvicorn :8000",
+      "sources": [
+        {
+          "path": "backend/app/main.py",
+          "line": 56,
+          "end_line": 174
+        },
+        {
+          "path": "backend/app/api/v1/router.py",
+          "line": 106,
+          "end_line": 229
+        }
+      ]
+    },
+    {
+      "id": "deps",
+      "type": "security",
+      "label": "Request dependencies",
+      "sublabel": "JWT · tenant GUC · RBAC",
+      "pos": [
+        770,
+        260
+      ],
+      "size": [
+        170,
+        70
+      ],
+      "tag": "Depends()",
+      "sources": [
+        {
+          "path": "backend/app/core/security.py",
+          "line": 144,
+          "end_line": 181,
+          "label": "get_current_user / get_tenant_db"
+        },
+        {
+          "path": "backend/app/core/permissions.py",
+          "line": 110,
+          "end_line": 123,
+          "label": "require_permission"
+        }
+      ]
+    },
+    {
+      "id": "services",
+      "type": "backend",
+      "label": "Services",
+      "sublabel": "business logic + queries",
+      "pos": [
+        1060,
+        260
+      ],
+      "size": [
+        170,
+        70
+      ],
+      "tag": "no repository layer",
+      "sources": [
+        {
+          "path": "backend/app/services/sales_invoice.py",
+          "line": 495,
+          "end_line": 563,
+          "label": "example: submit invoice"
+        },
+        {
+          "path": "backend/app/services/gl.py",
+          "line": 210,
+          "end_line": 287,
+          "label": "GL writer"
+        }
+      ]
+    },
+    {
+      "id": "postgres",
+      "type": "database",
+      "label": "PostgreSQL 16",
+      "sublabel": "RLS · ltree · GL triggers",
+      "pos": [
+        1350,
+        260
+      ],
+      "size": [
+        160,
+        70
+      ],
+      "tag": "as erp_app",
+      "sources": [
+        {
+          "path": "backend/app/core/database.py",
+          "line": 38,
+          "end_line": 103
+        },
+        {
+          "path": "backend/migrations/versions/0103_rls_coverage.py",
+          "line": 120,
+          "end_line": 130
+        }
+      ]
+    },
+    {
+      "id": "redis",
+      "type": "database",
+      "label": "Redis 7",
+      "sublabel": "rate-limit counters",
+      "pos": [
+        780,
+        80
+      ],
+      "size": [
+        150,
+        70
+      ],
+      "tag": "fail-open",
+      "sources": [
+        {
+          "path": "backend/app/core/rate_limit.py",
+          "line": 45,
+          "end_line": 60
+        },
+        {
+          "path": "backend/app/core/websocket.py",
+          "line": 52,
+          "end_line": 58,
+          "label": "pub/sub: no callers"
+        }
+      ]
+    },
+    {
+      "id": "minio",
+      "type": "cloud",
+      "label": "MinIO / S3",
+      "sublabel": "attachments",
+      "pos": [
+        1070,
+        80
+      ],
+      "size": [
+        150,
+        70
+      ],
+      "tag": "presigned GET",
+      "sources": [
+        {
+          "path": "backend/app/services/storage.py",
+          "line": 61,
+          "end_line": 120
+        }
+      ]
+    },
+    {
+      "id": "jobs",
+      "type": "messagebus",
+      "label": "APScheduler jobs",
+      "sublabel": "in-process cron",
+      "pos": [
+        525,
+        440
+      ],
+      "size": [
+        160,
+        70
+      ],
+      "tag": "+ asyncio import task",
+      "sources": [
+        {
+          "path": "backend/app/core/scheduler.py",
+          "line": 20,
+          "end_line": 51
+        },
+        {
+          "path": "backend/app/services/migration/background.py",
+          "line": 105,
+          "end_line": 111
+        }
+      ]
+    },
+    {
+      "id": "smtp",
+      "type": "external",
+      "label": "SMTP server",
+      "sublabel": "Mailhog in dev",
+      "pos": [
+        1490,
+        440
+      ],
+      "size": [
+        150,
+        70
+      ],
+      "sources": [
+        {
+          "path": "backend/app/core/notifications.py",
+          "line": 46,
+          "end_line": 65
+        }
+      ]
+    },
+    {
+      "id": "ocr",
+      "type": "external",
+      "label": "Vision LLM API",
+      "sublabel": "OpenAI-compatible",
+      "pos": [
+        1070,
+        440
+      ],
+      "size": [
+        150,
+        70
+      ],
+      "tag": "optional",
+      "sources": [
+        {
+          "path": "backend/app/services/ocr.py",
+          "line": 395,
+          "end_line": 412
+        }
+      ]
+    },
+    {
+      "id": "gsp",
+      "type": "external",
+      "label": "GSP / IRP / NIC",
+      "sublabel": "NullProvider only",
+      "pos": [
+        1280,
+        440
+      ],
+      "size": [
+        150,
+        70
+      ],
+      "tag": "stub — JSON only",
+      "sources": [
+        {
+          "path": "backend/app/services/gsp.py",
+          "line": 55,
+          "end_line": 100
+        }
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "Backend process (one uvicorn worker)",
+      "wraps": [
+        "api",
+        "deps",
+        "services",
+        "jobs"
+      ]
+    },
+    {
+      "kind": "security-group",
+      "label": "Tenant-scoped data plane",
+      "wraps": [
+        "postgres"
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "spa-nginx",
+      "from": "spa",
+      "to": "nginx",
+      "label": "HTTPS /api/v1",
+      "variant": "emphasis"
+    },
+    {
+      "id": "nginx-api",
+      "from": "nginx",
+      "to": "api",
+      "label": "proxy :8000",
+      "variant": "emphasis"
+    },
+    {
+      "id": "api-deps",
+      "from": "api",
+      "to": "deps",
+      "label": "Depends()",
+      "variant": "emphasis"
+    },
+    {
+      "id": "deps-services",
+      "from": "deps",
+      "to": "services",
+      "label": "tenant session",
+      "variant": "security"
+    },
+    {
+      "id": "services-pg",
+      "from": "services",
+      "to": "postgres",
+      "label": "SQL + GUC",
+      "variant": "emphasis"
+    },
+    {
+      "id": "deps-redis",
+      "from": "deps",
+      "to": "redis",
+      "label": "INCR per IP/user",
+      "variant": "dashed",
+      "fromSide": "top",
+      "toSide": "bottom"
+    },
+    {
+      "id": "services-minio",
+      "from": "services",
+      "to": "minio",
+      "label": "put / presign",
+      "variant": "dashed",
+      "fromSide": "top",
+      "toSide": "bottom"
+    },
+    {
+      "id": "api-jobs",
+      "from": "api",
+      "to": "jobs",
+      "label": "lifespan start",
+      "variant": "dashed",
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "jobs-services",
+      "from": "jobs",
+      "to": "services",
+      "label": "own session per tenant",
+      "variant": "dashed",
+      "fromSide": "right",
+      "toSide": "bottom"
+    },
+    {
+      "id": "services-smtp",
+      "from": "services",
+      "to": "smtp",
+      "label": "aiosmtplib",
+      "variant": "default",
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "services-ocr",
+      "from": "services",
+      "to": "ocr",
+      "label": "httpx, 90s timeout",
+      "variant": "default",
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "services-gsp",
+      "from": "services",
+      "to": "gsp",
+      "label": "planned push",
+      "variant": "dashed",
+      "fromSide": "bottom",
+      "toSide": "top"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "emerald",
+      "title": "Implemented",
+      "items": [
+        "4 layers: api → services → models, schemas at the edge",
+        "Postgres RLS on 157 tenant tables, FORCE'd",
+        "Redis for rate limits only; MinIO for attachments",
+        "OCR via OpenAI-compatible vision (opt-in key)"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Stub / seam only",
+      "items": [
+        "GSP/IRP: NullProvider emits JSON, no live push",
+        "MCA: spreadsheet + manual snapshots, no API",
+        "AI gateway: interface only, OCR bypasses it",
+        "WebSocket pub/sub: started, never published to"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Not present",
+      "items": [
+        "No message broker, queue, outbox or DLQ",
+        "No PAN/KYC, banking API or payment gateway",
+        "No mobile client",
+        "No repository layer"
+      ]
+    }
+  ]
+}

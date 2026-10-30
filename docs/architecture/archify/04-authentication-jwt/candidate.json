@@ -1,0 +1,349 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "04 — Authentication + JWT Flow",
+    "output": "docs/architecture/archify/04-authentication-jwt/authentication-jwt.html",
+    "quality_profile": "showcase",
+    "column_fit": "spread",
+    "viewBox": [
+      1020,
+      658
+    ],
+    "repository": {
+      "url": "https://github.com/milinkanu/optierp-mig.git",
+      "provider": "github",
+      "link_mode": "web",
+      "revision": "d1a3e2faabfe4fa9c7ca3def7582fdac054dcd89"
+    },
+    "legend": {
+      "mode": "auto",
+      "entries": {
+        "default": {
+          "label": "call / query"
+        },
+        "emphasis": {
+          "label": "main path"
+        },
+        "security": {
+          "label": "auth · tenant · RBAC"
+        },
+        "dashed": {
+          "label": "side effect / alternative"
+        },
+        "return": {
+          "label": "return"
+        }
+      }
+    },
+    "animation": "trace"
+  },
+  "participants": [
+    {
+      "id": "spa",
+      "type": "frontend",
+      "label": "Vue SPA",
+      "sublabel": "axios client",
+      "sources": [
+        {
+          "path": "frontend/src/api/client.ts",
+          "line": 27,
+          "end_line": 70,
+          "label": "single-flight refresh"
+        }
+      ]
+    },
+    {
+      "id": "auth",
+      "type": "backend",
+      "label": "/auth",
+      "sublabel": "auth router",
+      "sources": [
+        {
+          "path": "backend/app/api/v1/auth.py",
+          "line": 53,
+          "end_line": 158
+        }
+      ]
+    },
+    {
+      "id": "redis",
+      "type": "database",
+      "label": "Redis",
+      "sublabel": "rate limit",
+      "sources": [
+        {
+          "path": "backend/app/core/rate_limit.py",
+          "line": 45,
+          "end_line": 78
+        }
+      ]
+    },
+    {
+      "id": "svc",
+      "type": "security",
+      "label": "Auth svcs",
+      "sublabel": "bcrypt · jti",
+      "sources": [
+        {
+          "path": "backend/app/services/user.py",
+          "line": 64,
+          "end_line": 74
+        },
+        {
+          "path": "backend/app/services/auth_sessions.py",
+          "line": 23,
+          "end_line": 98
+        }
+      ]
+    },
+    {
+      "id": "pg",
+      "type": "database",
+      "label": "PostgreSQL",
+      "sublabel": "users · tokens",
+      "sources": [
+        {
+          "path": "backend/migrations/versions/0104_refresh_tokens.py",
+          "line": 38
+        }
+      ]
+    },
+    {
+      "id": "deps",
+      "type": "security",
+      "label": "Deps",
+      "sublabel": "JWT decode",
+      "sources": [
+        {
+          "path": "backend/app/core/security.py",
+          "line": 111,
+          "end_line": 149
+        }
+      ]
+    }
+  ],
+  "segments": [
+    {
+      "from": 150,
+      "to": 330,
+      "label": "Login"
+    },
+    {
+      "from": 336,
+      "to": 370,
+      "label": "Use"
+    },
+    {
+      "from": 376,
+      "to": 470,
+      "label": "Refresh"
+    },
+    {
+      "from": 476,
+      "to": 560,
+      "label": "Switch company"
+    }
+  ],
+  "messages": [
+    {
+      "id": "l-req",
+      "from": "spa",
+      "to": "auth",
+      "y": 160,
+      "label": "POST /auth/login",
+      "variant": "emphasis",
+      "note": "email, password, optional company_id"
+    },
+    {
+      "id": "l-rl",
+      "from": "auth",
+      "to": "redis",
+      "y": 188,
+      "label": "INCR login:{ip}",
+      "variant": "security",
+      "note": "10 per 60s; fails open if Redis is down"
+    },
+    {
+      "id": "l-authn",
+      "from": "auth",
+      "to": "svc",
+      "y": 216,
+      "label": "authenticate()",
+      "variant": "default"
+    },
+    {
+      "id": "l-user",
+      "from": "svc",
+      "to": "pg",
+      "y": 244,
+      "label": "SELECT user",
+      "variant": "security",
+      "note": "bcrypt.checkpw; disabled user → 401"
+    },
+    {
+      "id": "l-jti",
+      "from": "svc",
+      "to": "pg",
+      "y": 272,
+      "label": "INSERT refresh jti",
+      "variant": "default",
+      "note": "issue_refresh_token commits"
+    },
+    {
+      "id": "l-roles",
+      "from": "auth",
+      "to": "pg",
+      "y": 300,
+      "label": "get_user_roles",
+      "variant": "security",
+      "note": "global + company rows; login does not require them to be non-empty"
+    },
+    {
+      "id": "l-tok",
+      "from": "auth",
+      "to": "spa",
+      "y": 328,
+      "label": "access 15m + cookie 7d",
+      "variant": "return",
+      "note": "HS256 claims: sub, email, company_id, roles[], acting_company_id"
+    },
+    {
+      "id": "u-call",
+      "from": "spa",
+      "to": "deps",
+      "y": 356,
+      "label": "Authorization: Bearer",
+      "variant": "security",
+      "note": "decode_token checks signature, exp, type=access — no DB hit, no revocation list"
+    },
+    {
+      "id": "r-req",
+      "from": "spa",
+      "to": "auth",
+      "y": 384,
+      "label": "POST /auth/refresh",
+      "variant": "emphasis",
+      "note": "on 401; httpOnly cookie, path /api/v1/auth"
+    },
+    {
+      "id": "r-rot",
+      "from": "auth",
+      "to": "svc",
+      "y": 412,
+      "label": "rotate_refresh_token",
+      "variant": "default"
+    },
+    {
+      "id": "r-db",
+      "from": "svc",
+      "to": "pg",
+      "y": 440,
+      "label": "revoke old · insert new",
+      "variant": "security",
+      "note": "already-revoked jti → revoke ALL user tokens (ERR_TOKEN_REUSE)"
+    },
+    {
+      "id": "r-tok",
+      "from": "auth",
+      "to": "spa",
+      "y": 468,
+      "label": "new access token",
+      "variant": "return",
+      "note": "always default_company_id — a switched company is dropped"
+    },
+    {
+      "id": "s-req",
+      "from": "spa",
+      "to": "auth",
+      "y": 496,
+      "label": "POST /switch-company",
+      "variant": "emphasis"
+    },
+    {
+      "id": "s-db",
+      "from": "auth",
+      "to": "pg",
+      "y": 524,
+      "label": "roles · GUC · engagement",
+      "variant": "security",
+      "note": "no roles → 403; acting_firm_for under target's RLS; refresh rotated"
+    },
+    {
+      "id": "s-tok",
+      "from": "auth",
+      "to": "spa",
+      "y": 552,
+      "label": "token + acting_company_id",
+      "variant": "return"
+    }
+  ],
+  "activations": [
+    {
+      "participant": "auth",
+      "from": 156,
+      "to": 332,
+      "type": "backend"
+    },
+    {
+      "participant": "svc",
+      "from": 212,
+      "to": 276,
+      "type": "security"
+    },
+    {
+      "participant": "deps",
+      "from": 352,
+      "to": 362,
+      "type": "security"
+    },
+    {
+      "participant": "auth",
+      "from": 380,
+      "to": 472,
+      "type": "backend"
+    },
+    {
+      "participant": "svc",
+      "from": 408,
+      "to": 444,
+      "type": "security"
+    },
+    {
+      "participant": "auth",
+      "from": 492,
+      "to": 556,
+      "type": "backend"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "emerald",
+      "title": "Session model",
+      "items": [
+        "Access JWT: 15 min, in memory, Bearer header",
+        "Refresh JWT: 7 days, httpOnly cookie, jti in refresh_tokens",
+        "Rotation + reuse detection revokes every session",
+        "Logout revokes the presented jti only"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Stateless trade-offs",
+      "items": [
+        "Roles are frozen into the access token",
+        "Revoking a role or user takes effect ≤ 15 min later",
+        "No access-token denylist"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Second auth path",
+      "items": [
+        "Director portal: hashed capability token, no account",
+        "Looked up unscoped, then GUC set from the token",
+        "Rate-limited per token and per IP"
+      ]
+    }
+  ]
+}

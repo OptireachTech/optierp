@@ -1,0 +1,493 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "06 — Multi-Tenant Isolation: PostgreSQL + RLS",
+    "output": "docs/architecture/archify/06-multitenant-rls/multitenant-rls.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/milinkanu/optierp-mig.git",
+      "provider": "github",
+      "link_mode": "web",
+      "revision": "d1a3e2faabfe4fa9c7ca3def7582fdac054dcd89"
+    },
+    "views": [
+      {
+        "id": "chain",
+        "label": "Enforcement chain",
+        "focus": [
+          "req",
+          "user",
+          "tdb",
+          "guc",
+          "service",
+          "pg",
+          "policy",
+          "rows"
+        ],
+        "note": "Two independent filters: the service's WHERE and the RLS policy."
+      },
+      {
+        "id": "cross",
+        "label": "Cross-tenant paths",
+        "focus": [
+          "switch",
+          "user",
+          "jobs",
+          "guc"
+        ],
+        "note": "Delegation changes company_id in the token; jobs arm the GUC per tenant."
+      },
+      {
+        "id": "gaps",
+        "label": "Outside RLS",
+        "focus": [
+          "service",
+          "unprot"
+        ],
+        "note": "Tables that rely on the application filter alone."
+      }
+    ],
+    "animation": "trace"
+  },
+  "components": [
+    {
+      "id": "req",
+      "type": "frontend",
+      "label": "Request",
+      "sublabel": "Bearer access JWT",
+      "pos": [
+        40,
+        260
+      ],
+      "size": [
+        140,
+        70
+      ],
+      "sources": [
+        {
+          "path": "backend/app/core/security.py",
+          "line": 144,
+          "end_line": 149
+        }
+      ]
+    },
+    {
+      "id": "user",
+      "type": "security",
+      "label": "CurrentUser",
+      "sublabel": "company_id · roles",
+      "pos": [
+        280,
+        260
+      ],
+      "size": [
+        150,
+        70
+      ],
+      "tag": "+ acting_company_id",
+      "sources": [
+        {
+          "path": "backend/app/core/security.py",
+          "line": 127,
+          "end_line": 141
+        }
+      ]
+    },
+    {
+      "id": "tdb",
+      "type": "security",
+      "label": "get_tenant_db",
+      "sublabel": "per-request dependency",
+      "pos": [
+        530,
+        260
+      ],
+      "size": [
+        150,
+        70
+      ],
+      "tag": "publishes contextvars",
+      "sources": [
+        {
+          "path": "backend/app/core/security.py",
+          "line": 152,
+          "end_line": 181
+        }
+      ]
+    },
+    {
+      "id": "service",
+      "type": "backend",
+      "label": "Service query",
+      "sublabel": "explicit company filter",
+      "pos": [
+        790,
+        260
+      ],
+      "size": [
+        160,
+        70
+      ],
+      "tag": "defense in depth",
+      "sources": [
+        {
+          "path": "backend/app/services/sales_invoice.py",
+          "line": 400,
+          "end_line": 410
+        },
+        {
+          "path": "backend/app/services/registry.py",
+          "line": 170,
+          "end_line": 179
+        }
+      ]
+    },
+    {
+      "id": "pg",
+      "type": "database",
+      "label": "PostgreSQL",
+      "sublabel": "connected as erp_app",
+      "pos": [
+        1080,
+        260
+      ],
+      "size": [
+        150,
+        70
+      ],
+      "tag": "non-owner role",
+      "sources": [
+        {
+          "path": "infra/init-db.sql",
+          "line": 1,
+          "end_line": 25
+        }
+      ]
+    },
+    {
+      "id": "rows",
+      "type": "database",
+      "label": "Allowed rows",
+      "sublabel": "own tenant only",
+      "pos": [
+        1350,
+        260
+      ],
+      "size": [
+        140,
+        70
+      ],
+      "icon": "success",
+      "sources": [
+        {
+          "path": "backend/migrations/versions/0103_rls_coverage.py",
+          "line": 120,
+          "end_line": 130
+        }
+      ]
+    },
+    {
+      "id": "guc",
+      "type": "security",
+      "label": "app.company_id",
+      "sublabel": "set_config(…, true)",
+      "pos": [
+        530,
+        450
+      ],
+      "size": [
+        150,
+        70
+      ],
+      "tag": "txn-local GUC",
+      "sources": [
+        {
+          "path": "backend/app/core/database.py",
+          "line": 73,
+          "end_line": 103,
+          "label": "set + after_begin re-arm"
+        }
+      ]
+    },
+    {
+      "id": "policy",
+      "type": "security",
+      "label": "company_isolation",
+      "sublabel": "USING company_id = GUC",
+      "pos": [
+        1075,
+        450
+      ],
+      "size": [
+        160,
+        70
+      ],
+      "tag": "ENABLE + FORCE",
+      "sources": [
+        {
+          "path": "backend/migrations/versions/0103_rls_coverage.py",
+          "line": 121,
+          "end_line": 130
+        },
+        {
+          "path": "backend/migrations/versions/0094_secretarial_spine.py",
+          "line": 403,
+          "end_line": 423,
+          "label": "engagement_parties etc."
+        }
+      ]
+    },
+    {
+      "id": "jobs",
+      "type": "messagebus",
+      "label": "Jobs + import task",
+      "sublabel": "no request, no JWT",
+      "pos": [
+        280,
+        450
+      ],
+      "size": [
+        150,
+        70
+      ],
+      "sources": [
+        {
+          "path": "backend/app/jobs/assets.py",
+          "line": 42,
+          "end_line": 72
+        },
+        {
+          "path": "backend/app/services/migration/background.py",
+          "line": 65,
+          "end_line": 76
+        }
+      ]
+    },
+    {
+      "id": "switch",
+      "type": "security",
+      "label": "switch-company",
+      "sublabel": "engagement lookup",
+      "pos": [
+        280,
+        80
+      ],
+      "size": [
+        150,
+        70
+      ],
+      "tag": "delegation",
+      "sources": [
+        {
+          "path": "backend/app/api/v1/auth.py",
+          "line": 131,
+          "end_line": 158
+        },
+        {
+          "path": "backend/app/services/secretarial/engagement.py",
+          "line": 199,
+          "end_line": 229
+        }
+      ]
+    },
+    {
+      "id": "unprot",
+      "type": "database",
+      "label": "Tables outside RLS",
+      "sublabel": "app filter only",
+      "pos": [
+        790,
+        80
+      ],
+      "size": [
+        160,
+        70
+      ],
+      "tag": "child lines · audit_logs",
+      "sources": [
+        {
+          "path": "backend/migrations/versions/0002_accounts.py",
+          "line": 491,
+          "end_line": 497,
+          "label": "child tables via parent"
+        },
+        {
+          "path": "backend/app/models/core.py",
+          "line": 144,
+          "end_line": 158
+        }
+      ]
+    },
+    {
+      "id": "owner",
+      "type": "external",
+      "label": "erp_owner",
+      "sublabel": "Alembic + seeds",
+      "pos": [
+        1080,
+        80
+      ],
+      "size": [
+        150,
+        70
+      ],
+      "tag": "creates policies",
+      "sources": [
+        {
+          "path": "backend/migrations/versions/0001_core_setup.py",
+          "line": 443,
+          "end_line": 460
+        }
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "FastAPI request",
+      "wraps": [
+        "user",
+        "tdb",
+        "service"
+      ]
+    },
+    {
+      "kind": "security-group",
+      "label": "Postgres enforcement (cannot be skipped by app code)",
+      "wraps": [
+        "pg",
+        "policy",
+        "rows"
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "c-decode",
+      "from": "req",
+      "to": "user",
+      "label": "decode JWT",
+      "variant": "emphasis"
+    },
+    {
+      "id": "c-dep",
+      "from": "user",
+      "to": "tdb",
+      "label": "Depends",
+      "variant": "emphasis"
+    },
+    {
+      "id": "c-sess",
+      "from": "tdb",
+      "to": "service",
+      "label": "session",
+      "variant": "emphasis"
+    },
+    {
+      "id": "c-sql",
+      "from": "service",
+      "to": "pg",
+      "label": "WHERE company_id",
+      "variant": "emphasis"
+    },
+    {
+      "id": "c-pass",
+      "from": "pg",
+      "to": "rows",
+      "label": "policy true",
+      "variant": "emphasis"
+    },
+    {
+      "id": "c-guc",
+      "from": "tdb",
+      "to": "guc",
+      "label": "set per txn",
+      "variant": "security",
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "c-read",
+      "from": "guc",
+      "to": "policy",
+      "label": "current_setting()",
+      "variant": "security"
+    },
+    {
+      "id": "c-eval",
+      "from": "pg",
+      "to": "policy",
+      "label": "evaluates",
+      "variant": "security",
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "c-switch",
+      "from": "switch",
+      "to": "user",
+      "label": "client company_id",
+      "variant": "dashed",
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "c-jobs",
+      "from": "jobs",
+      "to": "guc",
+      "label": "per tenant",
+      "variant": "dashed"
+    },
+    {
+      "id": "c-owner",
+      "from": "owner",
+      "to": "pg",
+      "label": "DDL",
+      "variant": "dashed",
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "c-unprot",
+      "from": "service",
+      "to": "unprot",
+      "label": "no policy",
+      "variant": "dashed",
+      "fromSide": "top",
+      "toSide": "bottom"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "emerald",
+      "title": "How the tenant reaches Postgres",
+      "items": [
+        "JWT company_id → get_tenant_db → set_config('app.company_id', cid, true)",
+        "after_begin hook re-applies it after every COMMIT",
+        "Empty GUC → NULLIF → NULL → zero rows, inserts rejected",
+        "157 tables: ENABLE + FORCE + company_isolation"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "Cross-tenant by design",
+      "items": [
+        "engagement_parties: client OR firm sees the row",
+        "Portal / invitation / transfer tokens: unscoped lookup by hash, then GUC set",
+        "Statutory/system rows: company_id NULL readable by all",
+        "Delegated session = client company_id + acting_company_id"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Outside RLS (application filter only)",
+      "items": [
+        "Child lines: *_items, *_taxes, journal_entry_accounts …",
+        "audit_logs, system_settings, workflow_action_logs, role_permissions",
+        "users + user_roles: user admin endpoints add no tenant filter (gaps S1)",
+        "Global: companies, roles, refresh_tokens"
+      ]
+    }
+  ]
+}
