@@ -45,6 +45,7 @@ def upgrade() -> None:
     op.create_index("ix_recurring_commitments_company_id", "recurring_commitments", ["company_id"])
 
     op.execute("ALTER TABLE recurring_commitments ENABLE ROW LEVEL SECURITY")
+    op.execute("ALTER TABLE recurring_commitments FORCE ROW LEVEL SECURITY")
     op.execute(
         "CREATE POLICY company_isolation ON recurring_commitments "
         "USING (company_id = NULLIF(current_setting('app.company_id', true), '')::uuid)"
