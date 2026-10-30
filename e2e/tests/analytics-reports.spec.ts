@@ -46,7 +46,7 @@ test("every report runs with its default parameters and shows a table or an empt
   await expect(nav(page)).toBeVisible();
   const buttons = nav(page).locator("button");
   const count = await buttons.count();
-  expect(count).toBeGreaterThanOrEqual(34); // 34 reports (Phases 1-3) + the not-tracked topics
+  expect(count).toBeGreaterThanOrEqual(38); // 38 reports (Phases 1-4) + the not-tracked topics
 
   const failures: string[] = [];
   for (let i = 0; i < count; i++) {

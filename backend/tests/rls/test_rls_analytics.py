@@ -16,6 +16,10 @@ from tests.integration.test_analytics_recurring_commitments import *  # noqa: F4
 from tests.integration.test_analytics_receivables_forecast import *  # noqa: F401,F403
 from tests.integration.test_analytics_stock_out_risk import *  # noqa: F401,F403
 from tests.integration.test_analytics_column_help import *  # noqa: F401,F403
+from tests.integration.test_analytics_access_wave4 import *  # noqa: F401,F403
+from tests.integration.test_analytics_tax_audit import *  # noqa: F401,F403
+from tests.integration.test_analytics_tax_depreciation import *  # noqa: F401,F403
+from tests.integration.test_analytics_wip_valuation import *  # noqa: F401,F403
 from tests.integration.test_analytics_alerts import *  # noqa: F401,F403
 from tests.integration.test_analytics_asset_schedule import *  # noqa: F401,F403
 from tests.integration.test_analytics_export import *  # noqa: F401,F403

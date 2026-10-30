@@ -73,8 +73,39 @@ Every report added later ships with at least one test against hand-computed numb
 
 ## Status (2026-10-30)
 
-**Phases 0 to 3 are built and tested** (the foundation, all 16 Wave-1 reports, all 13 Wave-2 reports and the 4 Wave-3
-forecasts — 34 registered reports in total). Phase 3 is described first, then Phase 2; Phase 1 follows.
+**Phases 0 to 3 are built and tested, and the first batch of Phase 4** (the foundation, all 16 Wave-1 reports, all 13 Wave-2
+reports, the 4 Wave-3 forecasts and 4 Wave-4 reports — 38 registered reports in total). Phase 4 batch 1 is described first, then
+Phase 3, then Phase 2; Phase 1 follows.
+
+### Phase 4, batch 1 — built (reports that need no product decision)
+
+| Report | Id | Module |
+|---|---|---|
+| I8 Cash Payments Above ₹10,000 (Sec 40A(3)) | `cash-payments-40a3` | `services/reports/tax_audit.py` |
+| I4 Reverse Charge Register | `reverse-charge-register` | `gst_registers.py` |
+| H2 Book vs Tax Depreciation | `book-vs-tax-depreciation` | `tax_depreciation.py` |
+| G7 Work-in-Progress Valuation | `wip-valuation` | `wip.py` |
+
+- **I8** reads the ledger, not any one document type. For each voucher that touches a cash account it takes the cash that left,
+  capped by what the other side received (so a deposit into the bank, or a cancelled voucher and its reversal, comes to nothing),
+  adds vouchers by party and day, and lists those above the limit (default ₹10,000; parameter). Vouchers that name no party
+  (e.g. a journal entry debiting an expense) are tested one by one. Not applied: the ₹35,000 transport limit, Rule 6DD exempt
+  payees, and Section 269ST (cash receipts of ₹2 lakh or more).
+- **I4** lists reverse-charge purchase invoices with the tax owed per head (read from the output-GST lines, as GSTR-3B table 3.1(d)
+  does), the input credit booked, and whether the supplier GSTIN is valid in format. It cannot see whether the RCM tax has been paid.
+- **H2** matches book and tax through `AssetCategory.tax_block_code`: book depreciation posted in the financial year and closing book
+  value, against the block's depreciation (normal + additional) and closing WDV from the tax depreciation register for the chosen
+  assessment year (default: the latest with a register). Categories with no tax block are listed last. No tax rate is applied, so it
+  gives the base for deferred tax, not the deferred tax itself.
+- **G7** values materials issued to unfinished Work Orders from the stock ledger: for an order using a WIP warehouse, materials moved
+  there less those already moved into finished goods; for an order consuming straight from stock, the mid-process consumption. Labour
+  and overhead join the item only at finish, so they are not included; a partly finished order that consumes straight from stock can be
+  overstated.
+- **Tests:** 13 integration tests (hand-computed; cancelled voucher, bank deposit, exactly-at-limit, inter-state RCM, unregistered supplier,
+  block with no category, WIP replay by date; including the permission and company-isolation tests) and 2 unit tests (7 cases, assessment
+  years); the RLS wrapper and the e2e report count (38) are updated.
+- **Still not built in Phase 4:** I9 (3CD pack), I10 (related party; needs a flag on customers and suppliers), E11 (consolidation; needs a
+  design document first), and the remaining P1/P2 reports in the catalogue.
 
 ### Column explanations (info icons) — built
 Every column heading in a report table has an "i" icon; hovering (or focusing, or tapping) it shows what the column means.

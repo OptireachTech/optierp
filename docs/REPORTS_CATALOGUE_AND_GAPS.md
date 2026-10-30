@@ -9,11 +9,12 @@
 > `backend/app/services/{financial_reports,stock_reports,manufacturing_reports,asset_reports,gst_returns,tds_returns,gstr2b_recon,dunning,statements}`,
 > the tax workspace, and the SQLAlchemy models.
 
-> **Build status (2026-10-30).** 33 of the 83 proposed reports below are now built and registered in the
+> **Build status (2026-10-30).** 37 of the 83 proposed reports below are now built and registered in the
 > analytics catalogue (`GET /analytics/reports`); see `docs/REPORTS_IMPLEMENTATION_PLAN.md` for ids and files.
 > Wave 1: A2, A6, B2, B3, B7, B8, C3, C7, D1, D3, E5, E7, F1, F3, F7, I1.
 > Wave 2: A1, A3, B1, C1, C8, D4, E1, E2, F4, G1, H1, I2, I6.
 > Wave 3: B16, D2, E9 (monthly view; no per-cost-centre split yet), F5. D2 draws on the new Recurring Commitment master (salary, rent, instalments); see the plan.
+> Wave 4 (first batch): G7, H2, I4, I8 (the ones that need no product decision; I9, I10 and E11 are not built).
 > The tables in §3 are left as originally proposed; each built report's scope and limits are in its `notes[]`.
 
 ---

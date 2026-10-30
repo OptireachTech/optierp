@@ -11,6 +11,7 @@ from app.services.reports import (  # noqa: F401  (import registers the reports)
     data_quality,
     executive,
     forecast,
+    gst_registers,
     gst_summary,
     inventory,
     itc,
@@ -21,5 +22,8 @@ from app.services.reports import (  # noqa: F401  (import registers the reports)
     ratios,
     sales,
     scorecard,
+    tax_audit,
+    tax_depreciation,
     tds,
+    wip,
 )
