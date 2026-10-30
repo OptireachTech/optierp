@@ -43,6 +43,13 @@ NOT_TRACKED: dict[str, NotTracked] = {
             "available separately.",
         ),
         NotTracked(
+            "e-invoice-status",
+            "E-invoice and e-way bill status register",
+            "OptiERP can produce the e-invoice and e-way bill JSON for an invoice, but the IRN, QR code and e-way bill "
+            "number the government portal returns are not stored, so there is no record of which invoices have been "
+            "registered, which failed and which are pending.",
+        ),
+        NotTracked(
             "batch-wise-stock",
             "Stock quantity and value by batch",
             "A batch is only a label on a stock line; no balance is kept per batch. Batch expiry dates "

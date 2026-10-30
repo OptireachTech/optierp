@@ -34,6 +34,10 @@ from tests.integration.test_analytics_access_batch4 import *  # noqa: F401,F403
 from tests.integration.test_analytics_banking import *  # noqa: F401,F403
 from tests.integration.test_analytics_costing import *  # noqa: F401,F403
 from tests.integration.test_analytics_stock_checks import *  # noqa: F401,F403
+from tests.integration.test_analytics_access_batch5 import *  # noqa: F401,F403
+from tests.integration.test_analytics_production_ops import *  # noqa: F401,F403
+from tests.integration.test_analytics_assets_ops import *  # noqa: F401,F403
+from tests.integration.test_analytics_compliance_ops import *  # noqa: F401,F403
 from tests.integration.test_analytics_alerts import *  # noqa: F401,F403
 from tests.integration.test_analytics_asset_schedule import *  # noqa: F401,F403
 from tests.integration.test_analytics_export import *  # noqa: F401,F403

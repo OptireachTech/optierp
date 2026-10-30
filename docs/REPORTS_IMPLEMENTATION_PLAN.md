@@ -73,9 +73,42 @@ Every report added later ships with at least one test against hand-computed numb
 
 ## Status (2026-10-30)
 
-**Phases 0 to 3 are built and tested, and four batches of Phase 4** (the foundation, all 16 Wave-1 reports, all 13 Wave-2
-reports, the 4 Wave-3 forecasts and 28 Wave-4 reports — 62 registered reports in total). Phase 4 batch 4 is described first, then
-batches 3, 2 and 1, Phase 3, Phase 2; Phase 1 follows.
+**Phases 0 to 3 are built and tested, and five batches of Phase 4** (the foundation, all 16 Wave-1 reports, all 13 Wave-2
+reports, the 4 Wave-3 forecasts and 39 Wave-4 reports — 73 registered reports in total). Phase 4 batch 5 is described first, then
+batches 4, 3, 2 and 1, Phase 3, Phase 2; Phase 1 follows.
+
+### Phase 4, batch 5 — built (production, assets, compliance)
+
+| Report | Id | Module |
+|---|---|---|
+| G2 Schedule Adherence | `schedule-adherence` | `services/reports/production_ops.py` |
+| G3 Material Yield & Loss | `material-yield-loss` | `production_ops.py` |
+| G4 Job Card Efficiency | `job-card-efficiency` | `production_ops.py` |
+| G5 Quality Inspection Summary | `quality-inspection-summary` | `production_ops.py` |
+| G6 Subcontract Tracking | `subcontract-tracking` | `production_ops.py` |
+| G8 Capacity Utilisation | `capacity-utilisation` | `production_ops.py` |
+| H3 Assets by Location / Custodian | `assets-by-location` | `assets_ops.py` |
+| H4 Maintenance Cost per Asset | `asset-maintenance-cost` | `assets_ops.py` |
+| I3 HSN-wise & Rate-wise Summary | `hsn-summary` | `compliance_ops.py` |
+| I7 TDS Default Watch | `tds-default-watch` | `compliance_ops.py` |
+| I11 Statutory Due-Date Calendar | `statutory-calendar` | `compliance_ops.py` |
+
+- **Production (G2-G8):** G2 compares planned and actual dates (open orders overdue against the 'as on' date); G3 sets the recipe quantity
+  for what was produced against what was consumed, costed at the work order rate (scrap and by-product value is not recorded); G4 compares
+  each operation's planned time, scaled to the card's quantity, with the logged time, by workstation and operation (no operator is recorded);
+  G5 is pass / reject counts and rates by item, month or document type (inspections are against work orders and subcontract jobs, so no
+  supplier breakdown); G6 lists job-work orders with quantities sent, received and outstanding and their age; G8 divides logged job-card hours by
+  the workstation's daily working hours times calendar days (an upper bound: holidays and downtime are not recorded).
+- **Assets (H3, H4):** H3 groups net book value by location, custodian or category as on a date (the same basis as the asset register); H4 totals
+  maintenance records by asset, repairs versus planned upkeep, against asset cost (downtime is not recorded).
+- **Compliance (I3, I7, I11):** I3 groups sales or purchase lines by HSN / SAC or GST rate with tax at the HSN master rate (a check figure; GSTR-1 table
+  12 uses tax charged) and lists lines with no or unknown codes. I7 flags suppliers with no PAN on record (PAN is read from the GSTIN, as no PAN field
+  exists) and billing above a threshold with no TDS deducted; sections are not recorded against suppliers, so flags are questions for a CA.
+  I11 is a rule-based calendar of the usual GST, TDS and income-tax deadlines with the unpaid TDS from the TDS Payable report; it does not know QRMP /
+  composition status or government extensions.
+- **I5 (e-invoice / e-way bill status)** is registered as a "not tracked" topic: only the JSON is generated, the portal's IRN and e-way bill number are not stored.
+- **Tests:** 16 integration tests (hand-computed, including permission checks; production time logs are inserted directly because job-card timing uses the
+  real clock); RLS wrapper updated; e2e count 74 (73 reports plus the not-tracked topics).
 
 ### Phase 4, batch 4 — built (banking, costing, stock control)
 
