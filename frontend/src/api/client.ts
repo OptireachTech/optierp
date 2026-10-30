@@ -10,9 +10,16 @@ export const api = axios.create({
 });
 
 let accessToken: string | null = null;
+// The company the user is working in right now. Kept here, beside the token, because a
+// silent refresh below has to know it and this module cannot import the auth store.
+let activeCompanyId: string | null = null;
 
 export function setAccessToken(token: string | null): void {
   accessToken = token;
+}
+
+export function setActiveCompany(companyId: string | null): void {
+  activeCompanyId = companyId;
 }
 
 api.interceptors.request.use((config: InternalAxiosRequestConfig) => {
@@ -25,20 +32,64 @@ api.interceptors.request.use((config: InternalAxiosRequestConfig) => {
 let refreshPromise: Promise<string> | null = null;
 
 async function refreshAccessToken(): Promise<string> {
-  refreshPromise ??= axios
-    .post<TokenResponse>("/api/v1/auth/refresh", null, { withCredentials: true })
-    .then((resp) => {
-      setAccessToken(resp.data.access_token);
-      return resp.data.access_token;
-    })
-    .finally(() => {
-      refreshPromise = null;
+  refreshPromise ??= (async () => {
+    const resp = await axios.post<TokenResponse>("/api/v1/auth/refresh", null, {
+      withCredentials: true,
     });
+    let token = resp.data;
+    // /auth/refresh always re-issues against the user's default company. Access tokens
+    // last 15 minutes, so someone working inside a client's account (a delegated visit)
+    // would be thrown back to their own firm mid-session while the screen still showed
+    // the client's records — and every request after that fails as "not found". Step
+    // back into the company they were in; the server re-checks the grant as it does for
+    // any switch.
+    if (activeCompanyId && token.company_id !== activeCompanyId) {
+      try {
+        const switched = await axios.post<TokenResponse>(
+          "/api/v1/auth/switch-company",
+          { company_id: activeCompanyId },
+          {
+            withCredentials: true,
+            headers: { Authorization: `Bearer ${token.access_token}` },
+          },
+        );
+        token = switched.data;
+      } catch {
+        // The grant behind the visit is gone (paused or revoked): the user really is
+        // back in their own company, and the app has to say so rather than guess.
+        window.dispatchEvent(new CustomEvent("auth:company-changed", { detail: token }));
+      }
+    }
+    setAccessToken(token.access_token);
+    return token.access_token;
+  })().finally(() => {
+    refreshPromise = null;
+  });
   return refreshPromise;
 }
 
 api.interceptors.response.use(
-  (resp) => resp,
+  (resp) => {
+    // A guarded action that needs a second signature comes back as 202, not an error:
+    // it was *filed*, not refused (see app/main.py's ApprovalRequired handler). Left as
+    // a plain success, every caller would carry on as though the action had happened —
+    // the calendar row would still read "upcoming" with no explanation. So it is
+    // surfaced through the one channel every view already renders (the error
+    // envelope's `detail`), which reads correctly here because the server wrote it as
+    // "Submitted for approval…", and broadcast so a shell-level toast can say it too.
+    if (resp.status === 202 && (resp.data as { code?: string } | undefined)?.code === "ERR_APPROVAL_REQUIRED") {
+      const data = resp.data as { detail: string; code: string; approval_id?: string; action?: string };
+      window.dispatchEvent(new CustomEvent("secretarial:approval-required", { detail: data }));
+      return Promise.reject({
+        detail: data.detail,
+        code: data.code,
+        field: null,
+        approval_id: data.approval_id,
+        action: data.action,
+      } as ErrorEnvelope);
+    }
+    return resp;
+  },
   async (error: AxiosError<ErrorEnvelope>) => {
     const original = error.config as (InternalAxiosRequestConfig & { _retried?: boolean }) | undefined;
     const isAuthCall = original?.url?.includes("/auth/");

@@ -36,6 +36,12 @@ class Settings(BaseSettings):
         default=None, description="Owner-role DSN for Alembic; defaults to database_url."
     )
     db_echo: bool = False
+    # Test-only (docs/CI_TEST_PERFORMANCE_PLAN.md Phase 2): when set, every connection from
+    # `engine` gets this as its Postgres `search_path`, so a pytest-xdist worker's unqualified
+    # tables (everything except the read-only `statutory` catalogue) land in its own schema
+    # instead of the shared `public` one two workers would otherwise stomp on concurrently.
+    # Never set outside tests — see tests/conftest.py.
+    db_search_path: str | None = None
 
     # --- Redis (websocket pub/sub, rate limiting) ---
     # MANUAL_REVIEW: Redis assumed available for realtime + rate limiting.
@@ -49,6 +55,42 @@ class Settings(BaseSettings):
     auth_rate_limit_enabled: bool = True
     auth_rate_limit_attempts: int = 10
     auth_rate_limit_window_seconds: int = 60
+
+    # Privacy Phase 2 — the two rate-limiting surfaces the architecture doc's own
+    # table deferred to "the phase that ships the surface it protects": a single
+    # download is a per-record read, export is the realistic bulk-exfiltration
+    # path, so its cap is meaningfully tighter. Keyed by user id, not IP (these
+    # are authenticated routes) — see app/core/rate_limit.py.
+    attachment_download_rate_limit_attempts: int = 60
+    attachment_download_rate_limit_window_seconds: int = 60
+    attachment_export_rate_limit_attempts: int = 20
+    attachment_export_rate_limit_window_seconds: int = 60
+    # The director portal — the only unauthenticated surface (plan §2.9). Generous
+    # per token, because one director reading a board pack legitimately makes a
+    # handful of requests in a minute; much tighter per IP, because nothing
+    # legitimate drives many different tokens from one address.
+    portal_rate_limit_attempts: int = 30
+    portal_ip_rate_limit_attempts: int = 60
+    portal_rate_limit_window_seconds: int = 60
+    # Invitation codes are short enough to be typed, so the guessing budget is
+    # capped rather than left to entropy alone.
+    invitation_redeem_rate_limit_attempts: int = 10
+    invitation_redeem_rate_limit_window_seconds: int = 300
+
+    # --- Object storage (Privacy Phase 2 — attachments) ---
+    # S3-compatible; MinIO locally (docker-compose.yml), any S3-compatible endpoint
+    # in production via these same env vars. Two endpoints on purpose: the backend
+    # talks to `object_storage_endpoint_url` (e.g. the Docker-network "minio"
+    # hostname), but a presigned URL has to be signed for whatever host the
+    # *browser* can actually reach — object_storage_public_endpoint_url. When the
+    # public one is unset, it falls back to the internal one (fine outside Docker,
+    # e.g. a real S3 bucket reachable directly).
+    object_storage_endpoint_url: str | None = None
+    object_storage_public_endpoint_url: str | None = None
+    object_storage_region: str = "us-east-1"
+    object_storage_access_key: str | None = None
+    object_storage_secret_key: str | None = None
+    object_storage_bucket: str = "optireach-attachments"
 
     # --- CORS ---
     allowed_origins: str = "http://localhost:5173"
@@ -78,6 +120,10 @@ class Settings(BaseSettings):
     ocr_model: str = "gpt-4o-mini"
     ocr_timeout_seconds: float = 90
     ocr_max_bytes: int = 10 * 1024 * 1024
+    # Log the model's raw reply before parsing/matching, to tell "the model read it
+    # wrong" apart from "we matched it wrong". Off by default: the reply contains
+    # the document's contents, so keep it to local debugging.
+    ocr_log_raw_response: bool = False
 
     @property
     def cors_origins(self) -> list[str]:
@@ -86,6 +132,10 @@ class Settings(BaseSettings):
     @property
     def alembic_url(self) -> str:
         return self.migrations_database_url or self.database_url
+
+    @property
+    def object_storage_public_url(self) -> str | None:
+        return self.object_storage_public_endpoint_url or self.object_storage_endpoint_url
 
 
 @lru_cache

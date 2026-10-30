@@ -97,6 +97,7 @@ async def list_documents(
     items, total = await svc.list_documents(
         db,
         descriptor,
+        current_user,
         company_id=current_user.company_id,
         page=page,
         page_size=page_size,
@@ -160,7 +161,7 @@ async def get_document(
 ) -> dict[str, Any]:
     descriptor = get_descriptor(doctype)
     await _require(db, current_user, descriptor, "read")
-    return await svc.get_document(db, descriptor, doc_id, current_user.company_id)
+    return await svc.get_document(db, descriptor, doc_id, current_user.company_id, current_user)
 
 
 @router.post(

@@ -4,9 +4,11 @@ import uuid
 
 from pydantic import BaseModel, EmailStr, Field
 
+from app.core.sensitivity import pii_field
+
 
 class LoginRequest(BaseModel):
-    email: EmailStr
+    email: EmailStr = pii_field()
     password: str = Field(min_length=1)
     company_id: uuid.UUID | None = None  # defaults to the user's default company
 
@@ -16,7 +18,7 @@ class TokenResponse(BaseModel):
     token_type: str = "bearer"
     expires_in: int  # seconds
     user_id: uuid.UUID
-    email: EmailStr
+    email: EmailStr = pii_field()
     full_name: str
     company_id: uuid.UUID | None
     roles: list[str]

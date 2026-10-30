@@ -1,0 +1,298 @@
+# Implementation Plan — Reports Catalogue (83 new reports)
+
+## Context — why we are doing this
+
+`docs/REPORTS_CATALOGUE_AND_GAPS.md` says OptiERP has ~60 reports, mostly **statutory/accounting** ones
+(what a CA files or audits). Owners ask different questions: *"how are sales trending?", "who owes me and
+when will it land?", "what will my cash look like?", "what should I worry about?"* The doc proposes 83 new
+reports (30 are P0) and says every one must be a **deterministic function** (SQL + named formulas). A future
+AI Business Analyst may only *pick* a report, *fill its parameters* and *explain* the result — it never
+calculates.
+
+So this plan has one job: build the reports **and** the small amount of plumbing that makes them usable by a
+human screen today and an AI tool-caller tomorrow. The AI itself is **not** part of this plan.
+
+## What the code looks like today (so we build in the same style)
+
+- **Endpoints**: `backend/app/api/v1/{accounts,stock,manufacturing,assets}/reports.py`. Each route is thin:
+  check permission with `require_permission("GL Entry", "report")`, get the tenant DB session, call a service.
+- **Logic**: `backend/app/services/financial_reports/` (split into `ledger`, `statements`, `receivables`,
+  `registers`, `analysis`, `_helpers`), plus `stock_reports.py`, `manufacturing_reports.py`, `asset_reports.py`.
+- **Shapes**: Pydantic schemas in `backend/app/schemas/accounts.py` etc. Every report invents its own shape
+  (some return `list[Row]`, some return a bare `dict`).
+- **Screens**: `frontend/src/views/accounts/ReportsView.vue` is one big file with an `if/else` per tab
+  (`tab.value === "gross-profit"` …). Adding 83 more branches there would not scale.
+- **Tests**: only one report-specific test exists (`tests/integration/test_ar_summary_collection.py`). Coverage is thin.
+- **Known shortcut to respect**: `gross_profit` uses each item's *current* valuation rate, not cost at sale time
+  (documented in its docstring). Margin reports (B5, E7, E8) will inherit this unless we improve it.
+
+---
+
+## Phase 0 — Foundation (do this first, ~1 wave of work, no new "business" reports)
+
+Think of this as laying the pipes before connecting taps. Without it, each of the 83 reports becomes
+another one-off.
+
+**0.1 The "report envelope"** — one standard answer shape (doc §5.1):
+`{ id, title, period/as_of, filters, columns[{key,label,type}], rows[], totals, notes[], drill[] }`.
+- New file `backend/app/schemas/report_envelope.py` (Pydantic: `ReportResult`, `Column`, `DrillLink`).
+- `columns` tell the screen how to format (`money`, `percent`, `date`, `text`, `qty`); `notes` carry the
+  formula text ("DSO = AR ÷ credit sales × days"); `drill` points to the underlying vouchers.
+- Existing 60 reports are **not** rewritten now. Only new ones use the envelope; old ones can be wrapped later.
+
+**0.2 The report registry** — a list of "what reports exist" (doc §5.2):
+- New `backend/app/services/reports/registry.py` with a `@register_report(id, title, description, params, permission)` decorator.
+- New endpoints under a new router `backend/app/api/v1/analytics/reports.py`:
+  `GET /analytics/reports` (the catalogue) and `GET /analytics/reports/{id}?…params` (run one).
+  Permission is checked per report exactly like the UI does today, so tenant isolation and RLS carry over.
+- Why it matters: the future AI reads this catalogue as its tool list. The same list also drives the UI menu.
+
+**0.3 Shared helpers** (so we write each formula once — doc §5.3):
+- New `backend/app/services/reports/common.py`: period helpers (this month / last month / same period last year /
+  financial-year bounds), `pct_change()`, `safe_div()`, `moving_average()`, and **named formula constants**
+  (DSO, DIO, DPO, turnover, HHI…) that also return their text for `notes[]`.
+- Reuse `_helpers.py` (`_balances`, `_account_map`, `_bucket`) in `financial_reports/` instead of re-deriving them.
+
+**0.4 Generic frontend renderer**:
+- New `frontend/src/views/analytics/ReportRunnerView.vue` + `components/ReportTable.vue`: fetch the catalogue, render a
+  parameter form from each report's `params`, render the envelope (table, totals, notes, drill links),
+  export CSV/Excel/PDF from the same envelope. New route `analytics-reports` in `frontend/src/router/index.ts`.
+- New reports appear automatically after backend registration — **no per-report Vue code** for the table-style ones.
+  Charts (trend lines, Pareto) are added as an optional `chart` hint on the envelope.
+
+**0.5 "Not tracked" answers** (doc §2, §5.6): a small registry of known data gaps (sales person, projects, HR, CRM leads,
+POS) so asking for those returns `{status: "not_tracked", reason}` instead of a guess.
+
+**0.6 Test harness**: a fixture that builds a small known dataset (a few customers, invoices, payments, stock) and a
+helper to assert a report's rows/totals. Start from the existing `test_ar_summary_collection.py` pattern.
+Every report added later ships with at least one test against hand-computed numbers.
+
+**Done when**: one trivial report (e.g. D1 Cash & Bank Position) runs end-to-end through registry → API → generic screen → test.
+
+---
+
+## Status (2026-10-29)
+
+**Phase 0, Phase 1 and Phase 2 are built and tested** (the foundation, all 16 Wave-1 reports and all 13 Wave-2 reports —
+30 registered reports in total). Phase 2 is described in its own section just below; Phase 1 follows it.
+
+### Phase 2 — built (Wave 2: owner-grade analysis)
+
+| Report | Id | Module |
+|---|---|---|
+| A1 Owner KPI Scorecard | `owner-kpi-scorecard` | `services/reports/scorecard.py` |
+| A3 Exceptions & Alerts | `exceptions-alerts` | `alerts.py` |
+| B1 Sales Analysis, C1 Purchase Analysis | `sales-analysis`, `purchase-analysis` | `analysis.py` (+ `dimensions.py`) |
+| C8 MSME 45-day Payment Tracker | `msme-payment-tracker` | `msme.py` |
+| D4 Working Capital Cycle, E1 Financial Ratios | `working-capital-cycle`, `financial-ratios` | `ratios.py` |
+| E2 Comparative Statements | `comparative-statements` | `comparative.py` |
+| F4 Inventory Turnover | `inventory-turnover` | `inventory.py` |
+| G1 Production Cost Variance | `production-cost-variance` | `production.py` |
+| H1 Asset Movement Schedule | `asset-movement-schedule` | `assets.py` |
+| I2 ITC at Risk | `itc-at-risk` | `itc.py` |
+| I6 TDS Payable vs Deposited | `tds-payable-vs-deposited` | `tds.py` |
+
+Shared building blocks added: period comparison and trailing-period helpers and the ratio formula texts in `common.py`;
+`financials.py` (balance-sheet position and profit-and-loss result straight from the ledger, used by A1, D4, E1);
+`dimensions.py` (the group-by-dimension query behind B1 and C1). One migration: `0117_supplier_msme` (supplier
+`msme_category` and `udyam_number`; the two fields are on the supplier form through its descriptor).
+
+**Tests added:** 37 integration tests (`tests/integration/test_analytics_{financial_statements,trade_analysis,alerts,scorecard,msme,inventory_turnover,production_variance,asset_schedule,tax_reports,access_wave2}.py`),
+7 unit tests (the period helpers and the usage / price variance split), all with hand-computed numbers. Cross-checks to the
+existing screens: E2 columns equal the single-period Profit & Loss; B1's total equals the Sales Register for every
+dimension; H1's closing net block equals the Fixed Asset Register; B1/C1 purchase side equals the Purchase Register.
+Each report is in the permission test (403 without the right `report` right) and the company-isolation test, and the
+whole analytics suite is added to the row-level-security wrapper (`tests/rls/test_rls_analytics.py`).
+
+**Decisions and limits found while building Phase 2**
+- *The India chart files capital under Liabilities.* "Shareholders Funds" and "Reserves and Surplus" sit under the Liability
+  root, so a naive "liabilities" figure includes share capital. `financials.balance_class` treats anything under a
+  "Capital Account" group as Equity; net worth is assets − liabilities. E1 and E2 both rely on it.
+- *A free-text purchase line posts to Cost of Goods Sold* (the item-less default expense account), so a service business
+  that buys that way shows cost of goods sold. Ratios follow the ledger; set expense accounts on items to separate them.
+- *Alerts needs the broad permission.* A3 reads receivables, payables, cash, stock and orders, so it is registered under
+  `GL Entry` / `report`, not `Sales Invoice`, to keep a sales-only user from seeing cash and supplier data through it.
+- *Margins, ratios and days are not annualised* and the newest column of a comparison runs only to the chosen date.
+- *Inventory turnover is stock-ledger based* (cost of goods delivered or invoiced from stock plus materials issued or
+  consumed; transfers excluded), so it can differ from D4's days of inventory, which uses cost of goods sold booked in the accounts.
+- *G1 compares materials only.* Labour and overhead are booked at the Work Order's planned flat rate, so they cannot vary and are
+  shown for reference. Variance is split into usage (quantity) and price against the BOM rate copied onto the Work Order.
+- *C8:* the 45-day deadline is measured from the supplier's bill date (posting date if none), or the bill's own due date if
+  sooner. The 15-day limit that applies with no written agreement, and s.16 interest, are not applied. Bills settled by journal
+  or debit note have no payment date and are not listed as "paid late".
+- *I2 works from the books only.* The GSTR-2B file is not stored, so "booked but missing from 2B" stays on the GSTR-2B
+  Reconciliation screen. I2 flags credit on bills from suppliers without a valid GSTIN (reverse-charge bills excepted) and the
+  Rule 37 180-day reversal (proportional to the unpaid part), with a 30-day warning. It cannot tell whether credit was already claimed.
+- *I6 reads the TDS ledger accounts*: credits are deductions, debits are deposits (a reversal also counts as a debit), applied
+  oldest first; due on the 7th of the next month (30 April for March). Challan numbers and 1.5% a month interest are not calculated.
+  The existing `TaxChallan` records income-tax challans, not TDS deposits, so it is not the source.
+- *The browser check was not run this time* (the Playwright connection failed); the existing "every report runs with default
+  parameters" spec covers the new reports automatically, and its floor was raised to 30.
+
+### Phase 0 and Phase 1
+
+| Report | Id | Module |
+|---|---|---|
+| D1 Cash & Bank Position | `cash-bank-position` | `services/reports/cash.py` |
+| D3 Cash / Bank Book, Day Book | `cash-bank-book`, `day-book` | `books.py` |
+| B2 Sales Trend, B3 Top Customers, B7 Credit Limit Utilisation, B8 Open Sales Orders | `sales-trend`, `top-customers`, `credit-limit-utilisation`, `open-sales-orders` | `sales.py` |
+| C3 Open Purchase Orders, C7 Payables Due Schedule | `open-purchase-orders`, `payables-due-schedule` | `purchasing.py` |
+| E5 Expense Analysis, E7 Item Profitability | `expense-analysis`, `item-profitability` | `profitability.py` |
+| F1 Inventory Valuation, F3 Slow/Dead Stock, F7 Batch Expiry | `inventory-valuation`, `slow-dead-stock`, `batch-expiry` | `inventory.py` |
+| A2 Daily Flash | `daily-flash` | `executive.py` |
+| A6 Data Quality | `data-quality` | `data_quality.py` |
+| I1 GST Liability vs ITC | `gst-liability-vs-itc` | `gst_summary.py` |
+
+Foundation: envelope (`schemas/report_envelope.py`), registry (`registry.py`), shared maths (`common.py`), not-tracked topics
+(`gaps.py`), `/analytics/reports` endpoints, generic screen (`views/analytics/ReportRunnerView.vue`, `components/shared/ReportTable.vue`,
+route `/analytics-reports`).
+
+**Tests (all passing):**
+- 15 unit tests (`tests/unit/test_report_common.py`).
+- 30 integration tests (`tests/integration/test_analytics_*.py`): hand-calculated numbers, parameter validation, role permissions (403)
+  and company isolation. GST Liability vs ITC is cross-checked against the real GSTR-3B endpoint; Inventory Valuation against the GL
+  stock account.
+- The same 30 re-run under real row-level security as the non-owner application role (`tests/rls/test_rls_analytics.py`).
+- 9 browser tests (`e2e/tests/analytics-reports.spec.ts`): sidebar link, grouped menu, every report runs with default parameters,
+  not-tracked topics, re-running with a changed parameter, server error shown on screen, CSV export, period shown.
+- `vue-tsc` clean. The full existing suite (unit + integration, 965 tests) still passes apart from two tests unrelated to this work:
+  `test_client_portal.py::test_a_client_sees_their_own_position_without_an_account` hard-codes 2026 due dates and went stale on 30-09-2026;
+  `tests/unit/test_storage.py` needs the `moto_patch_session` fixture, which is not installed in the local environment.
+
+Building the browser test found and fixed: parameter labels were not linked to their inputs; the screen opened on an alphabetically-first
+report instead of Daily Flash (menu now orders categories owner-first); a blank From/To box hid which dates a report used (the period is now
+printed above every result).
+
+**Not yet done:** PDF/Excel export (CSV only for now).
+
+**Decisions and limits found while building**
+- *Batch quantity is not tracked* (a batch is only a label on a stock line), so Batch Expiry shows the item's total stock, not the
+  batch's, and says so. Added "batch-wise stock" to the not-tracked list.
+- *Item Profitability* inherits the existing shortcut of costing at the item's current valuation rate. Service lines show 100% margin
+  and are flagged "No cost recorded".
+- *Daily Flash / Data Quality* needed a per-row format (`Column.type_key`) and typed totals (`total_types`) in the envelope.
+- D1's drill link opens the General Ledger screen but cannot pre-select the account (that screen has no account filter in its URL).
+- Early-payment discounts (in the doc's C7 description) are not tracked, so Payables Due Schedule does not show them.
+
+**Running the integration tests locally:** they need a throw-away Postgres database and rebuild its `public` schema, so never point
+`TEST_DATABASE_URL` at `erp`. Run from `backend/` with the venv's dependencies installed (`pip install -e ".[dev]"`).
+
+---
+
+## Phase 1 — Wave 1: Quick wins (P0, small effort, pure SQL on data we already hold) — BUILT
+
+Reports: **A2** Daily Flash, **A6** Data Quality, **B2** Sales Trend, **B3** Top Customers/Pareto, **B7** Credit Limit
+Utilisation, **B8** Open Sales Orders, **C3** Open Purchase Orders, **C7** Payables Due Schedule, **D1** Cash & Bank Position,
+**D3** Cash/Bank/Day Book, **E5** Expense Analysis, **E7** Item Profitability Ranking, **F1** Inventory Valuation Summary,
+**F3** Slow/Dead Stock, **F7** Batch Expiry, **I1** GST Liability vs ITC.
+
+How each is built (same recipe every time): one service function in the right module → decorate with `@register_report`
+→ return the envelope → add a test.
+
+Where each lives and what it reuses:
+
+| Group | File | Reuse / note |
+|---|---|---|
+| A2, A6, B2, B3, B7, B8, C3, C7, E5, E7 | new `services/reports/{executive,sales,purchasing,profitability}.py` | Query `SalesInvoice`, `PurchaseInvoice`, `SalesOrder`, `PurchaseOrder`, `Customer.credit_limit`, GL entries. `receivables.py` already computes outstanding/ageing; call it for B7/C7 rather than recomputing. `registers.py` already filters submitted, non-opening, non-return invoices — copy those same filters. |
+| D1, D3 | new `services/reports/cash.py` | Bank/cash accounts come from the account map; running balance logic mirrors `general_ledger`. |
+| F1, F3, F7 | extend `services/stock_reports.py` (or `services/reports/inventory.py`) | `Bin.stock_value`, `StockLedgerEntry`, `Batch.expiry_date`. F1 must **tie out to the GL stock account** and show the difference. |
+| I1 | new `services/reports/gst_summary.py` | Reuse the totals already computed for GSTR-3B in `services/gst_returns` — do not re-derive tax maths. |
+
+Decisions to settle while building:
+- **E7 / margin accuracy**: first version reuses `gross_profit`'s "current valuation" shortcut and says so in `notes[]`.
+  Improving to cost-at-sale-time (from the delivery note's stock ledger entry) is a separate follow-up, since B5/E8/G1 all benefit.
+- **A6 Data Quality** is the most India-specific win (missing HSN/GSTIN/PAN breaks filings) — ship it early.
+
+---
+
+## Phase 2 — Wave 2: Owner-grade analysis (P0, medium effort) — BUILT (see Status)
+
+Reports: **A1** Owner KPI Scorecard, **A3** Exceptions & Alerts, **B1** Sales Analysis, **C1** Purchase Analysis, **C8** MSME 45-day
+tracker, **D4** Working Capital Cycle, **E1** Financial Ratios, **E2** Comparative Statements, **F4** Inventory Turnover,
+**G1** Production Cost Variance, **H1** Asset Movement Schedule, **I2** ITC at Risk, **I6** TDS Payable vs Deposited.
+
+Order inside the wave (each builds on the one before):
+1. **Shared building blocks first**: a "period comparison" helper (current vs previous vs last year) → used by A1, E2.
+   A "group-by dimension" helper (customer / item / item group / territory / month) → used by B1 and C1.
+2. **E2 Comparative Statements** wraps the existing `profit_and_loss` and `balance_sheet` over several periods (no new accounting logic).
+3. **E1 Ratios** and **D4 Working Capital** are pure formulas over P&L/BS plus AR/AP/stock totals — all inputs already exist; formulas defined once in `common.py`.
+4. **A1 KPI Scorecard** assembles numbers from E2, D1, receivables, payables and F1 — so build it after those.
+5. **A3 Exceptions & Alerts** is a bundle: each alert is a small query (overdue invoices, over credit limit [B7], negative stock, below reorder,
+   unreconciled bank lines, old drafts, expiring batches [F7]). Return one list with a `severity` and a drill link per item.
+6. **C8 MSME tracker** needs a field saying whether a supplier is micro/small. **Check the Supplier model first**; if missing, add an
+   `msme_category` + Udyam number field (one Alembic migration, one form field) before building the report.
+7. **I2 ITC at Risk** extends `services/gstr2b_recon`; **I6 TDS Payable vs Deposited** extends `services/tds_returns` (needs challan data — confirm it is stored).
+8. **G1 Production Cost Variance** compares BOM standard cost to actual issue/operation cost per Work Order, using existing
+   `manufacturing_reports.py` data. **H1** extends `asset_reports.py`.
+
+---
+
+## Phase 3 — Wave 3: Forward-looking
+
+Reports: **D2** 13-week Cash Forecast (the big one, effort L), **B16** Receivables Forecast, **F5** Stock-Out Risk, **E9** Budget vs Actual by month.
+
+Simple idea, in layers:
+1. **B16 first**: for each customer compute their *typical delay* (average days between due date and payment from history), shift
+   each open invoice's due date by that delay, and bucket by week.
+2. **Payables side**: reuse C7 (AP by due week) plus recurring items (subscriptions, loan EMIs if stored) and statutory dates from the tax calendar.
+3. **D2** = opening cash (D1) + B16 receipts − payables/recurring/tax outflows → weekly closing balance. Keep assumptions visible in `notes[]`
+   and allow the user to override (e.g. "delay all collections by 10 days") — a simple what-if.
+4. **F5**: sales velocity (units/day over last N days) ÷ on-hand → days of cover; flag items under N days.
+5. **E9**: extend `budget_variance` to monthly columns + a straight-line "forecast to year-end".
+
+Rule: forecasts are **rule-based and transparent**, not ML. The assumptions are returned with the numbers.
+
+---
+
+## Phase 4 — Wave 4: Specialist / audit and the remaining P1/P2 items
+
+Tax-audit 3CD pack (I9), related-party (I10), consolidation (E11), book-vs-tax depreciation (H2), WIP valuation (G7), then the remaining P1/P2
+reports in doc §3 by section. Take these on demand; each follows the same recipe. Two need new data/structure:
+- **I10 Related-Party** needs a "related party" flag on customers/suppliers.
+- **E11 Consolidation** needs inter-company mapping and elimination rules (design doc first).
+
+The remaining P1 items fall into a few repeat families, so build the family helper once:
+- *Mirror reports* (C2↔B4, C4↔B12, C5↔B11, C9↔B13): same query with customer→supplier.
+- *Funnel/cycle* (B9, B10): join quotation→order→delivery→invoice→payment on source-document links.
+- *Pass/fail & variance* (G2–G6, F8, F9): thin queries on existing quality/job-card/stock-reconciliation tables.
+
+---
+
+## Data gaps — not built, answered with "not tracked"
+
+Sales-rep performance, project profitability, HR/payroll, CRM funnel, POS. Handled by Phase 0.5. Whether to start capturing any of these
+(e.g. add `sales_person_id` to invoices) is a **separate product decision**, not part of this plan.
+
+---
+
+## Cross-cutting rules (apply to every report)
+
+- Only **submitted** documents (`docstatus == 1`); exclude opening entries and returns unless the report is about returns.
+- Every report declares its permission (`"<DocType>", "report"`) and uses `get_tenant_db`, so RLS applies exactly as for the UI.
+- Money uses `Decimal`; no floats. Division goes through `safe_div`.
+- Every figure is drillable (voucher type + id) via `drill[]`.
+- Formulas live in `common.py` and are echoed in `notes[]`.
+- Any simplification (like current-valuation costing) is stated in `notes[]`, not hidden.
+- Performance: aggregate in SQL (`GROUP BY`) rather than loading invoices and looping in Python (the existing `gross_profit` loads full
+  invoices — acceptable at small scale, but new analysis reports should aggregate in the database). Check indexes on
+  `(company_id, posting_date)` for the big tables before Wave 2.
+
+## Critical files
+
+- New: `backend/app/schemas/report_envelope.py`, `backend/app/services/reports/{registry,common,executive,sales,purchasing,cash,inventory,profitability,gst_summary}.py`,
+  `backend/app/api/v1/analytics/reports.py`, `frontend/src/views/analytics/ReportRunnerView.vue`, `frontend/src/components/ReportTable.vue`.
+- Modified: `backend/app/api/v1/__init__` router include (register the analytics router), `frontend/src/router/index.ts`, launcher/menu entry,
+  `services/stock_reports.py`, `services/asset_reports.py`, Supplier model + migration (MSME field).
+- Reused, not rewritten: `services/financial_reports/{_helpers,receivables,registers,statements,analysis}.py`, `services/gst_returns`,
+  `services/gstr2b_recon`, `services/tds_returns`, `services/manufacturing_reports.py`.
+
+## Verification
+
+- **Per report**: unit/integration test with a seeded dataset and hand-calculated expected numbers (Decimal-exact). Cross-checks where possible:
+  F1 total == GL stock account; E2 columns == the single-period P&L/BS already shipped; B1 total == Sales Register total; I1 == GSTR-3B figures.
+- **Isolation**: add each new report to the existing RLS harness (`tests/rls`) so one tenant can never see another's numbers.
+- **Permissions**: test that a user without `report` permission on the underlying DocType gets 403.
+- **End to end**: run backend (`uvicorn` on 127.0.0.1 — remember Docker's old-DB backend also answers on 8000/`::1`), open
+  the Analytics Reports screen, run each Wave report against the demo tenant data, compare against the Sales/Purchase Registers and Balance Sheet.
+- **Regression**: existing report endpoints unchanged — run current backend tests plus `pytest backend/tests/integration/test_ar_summary_collection.py`.
+- Update `docs/REPORTS_CATALOGUE_AND_GAPS.md` (mark built reports, move them from "proposed" to "exists") as each wave ships.

@@ -10,12 +10,13 @@ from app.core.exceptions import PermissionDeniedError
 from app.core.permissions import get_user_roles
 from app.core.rate_limit import rate_limit_login, rate_limit_refresh
 from app.core.security import CurrentUser, create_access_token, get_current_user, get_refresh_token_from_cookie
-from app.core.database import get_db
+from app.core.database import get_db, set_company_context
 from app.models.core import User
 from app.schemas.auth import LoginRequest, SwitchCompanyRequest, TokenResponse
 from app.schemas.common import MessageResponse
 from app.schemas.core import UserResponse
 from app.services import auth_sessions, user as user_service
+from app.services.secretarial import engagement as engagement_service
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -33,11 +34,13 @@ def _set_refresh_cookie(response: Response, token: str) -> None:
     )
 
 
-async def _token_response(db: AsyncSession, user: User, company_id) -> TokenResponse:
+async def _token_response(
+    db: AsyncSession, user: User, company_id, acting_company_id=None
+) -> TokenResponse:
     roles = await get_user_roles(db, user.id, company_id)
     settings = get_settings()
     return TokenResponse(
-        access_token=create_access_token(user.id, user.email, company_id, roles),
+        access_token=create_access_token(user.id, user.email, company_id, roles, acting_company_id),
         expires_in=settings.access_token_expire_minutes * 60,
         user_id=user.id,
         email=user.email,
@@ -136,6 +139,14 @@ async def switch_company(
     roles = await get_user_roles(db, user.id, payload.company_id)
     if not roles:
         raise PermissionDeniedError("You do not have access to this company")
+
+    # Is this a delegated visit? Answered inside the target's own RLS context,
+    # which is where the engagement is visible — and which this session is about to
+    # be scoped to anyway. `refresh_tokens` carries no RLS, so rotating below is
+    # unaffected by the context being set here.
+    await set_company_context(db, payload.company_id)
+    acting_company_id = await engagement_service.acting_firm_for(db, user.id, payload.company_id)
+
     # Rotate rather than mint alongside: the old refresh token's session is
     # over from the caller's perspective, and leaving it live would mean two
     # concurrently valid refresh tokens for what feels like one session.
@@ -144,4 +155,4 @@ async def switch_company(
         await auth_sessions.revoke_refresh_token(db, old_token)
     new_token = await auth_sessions.issue_refresh_token(db, user.id)
     _set_refresh_cookie(response, new_token)
-    return await _token_response(db, user, payload.company_id)
+    return await _token_response(db, user, payload.company_id, acting_company_id)

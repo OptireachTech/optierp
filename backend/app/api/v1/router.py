@@ -2,7 +2,8 @@
 
 from fastapi import APIRouter
 
-from app.api.v1 import auth
+from app.api.v1 import attachments, auth
+from app.api.v1.analytics import reports as analytics_reports
 from app.api.v1.assets import assets as assets_module, reports as assets_reports
 from app.api.v1.compliance import (
     e_documents as compliance_e_documents,
@@ -60,11 +61,12 @@ from app.api.v1.secretarial import (
     compliance as secretarial_compliance,
     documents as secretarial_documents,
     filings as secretarial_filings,
+    mca as secretarial_mca,
     meetings as secretarial_meetings,
     engagements as secretarial_engagements,
     entities as secretarial_entities,
-    files as secretarial_files,
     persons as secretarial_persons,
+    practice as secretarial_practice,
     registers as secretarial_registers,
     workspace as secretarial_workspace,
 )
@@ -106,6 +108,7 @@ api_v1_router = APIRouter()
 
 # Module 01 — Core / Setup
 api_v1_router.include_router(auth.router)
+api_v1_router.include_router(attachments.router)
 api_v1_router.include_router(companies.router)
 api_v1_router.include_router(users.router)
 api_v1_router.include_router(roles.router)
@@ -157,6 +160,9 @@ api_v1_router.include_router(quotations.router)
 api_v1_router.include_router(sales_orders.router)
 api_v1_router.include_router(cm_plans.router)
 api_v1_router.include_router(selling_workspace.router)
+
+# Module — Analytics (owner-level reports: one catalogue, one report shape)
+api_v1_router.include_router(analytics_reports.router)
 
 # Module — Assets (fixed-asset register + depreciation)
 api_v1_router.include_router(assets_module.router)
@@ -215,7 +221,8 @@ api_v1_router.include_router(secretarial_filings.router)
 # Unauthenticated by design: directors hold capability tokens, not accounts.
 api_v1_router.include_router(secretarial_portal.router)
 api_v1_router.include_router(secretarial_compliance.router)
-api_v1_router.include_router(secretarial_files.router)
+api_v1_router.include_router(secretarial_mca.router)
+api_v1_router.include_router(secretarial_practice.router)
 api_v1_router.include_router(secretarial_engagements.router)
 api_v1_router.include_router(secretarial_persons.router)
 api_v1_router.include_router(secretarial_workspace.router)

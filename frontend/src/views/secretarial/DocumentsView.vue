@@ -6,7 +6,7 @@
 // force when it was signed. That is also why editing produces a new version rather than
 // overwriting: the old one has to stay renderable.
 import { computed, ref, watch } from "vue";
-import { api, openPdf } from "@/api/client";
+import { api, downloadFile, openPdf } from "@/api/client";
 import { useSecretarialStore } from "@/stores/secretarial";
 import type { ErrorEnvelope, ListResponse } from "@/types/core";
 import type { ContentPack, SecretarialDocument } from "@/types/secretarial";
@@ -109,6 +109,26 @@ async function preview(doc: SecretarialDocument): Promise<void> {
       transformResponse: (d) => d,
     });
     previewHtml.value = resp.data as string;
+  } catch (e) {
+    fail(e);
+  } finally {
+    busy.value = "";
+  }
+}
+
+async function word(doc: SecretarialDocument): Promise<void> {
+  // A PDF is a picture of a document; minutes get marked up by the chairman and a
+  // resolution gets a clause added in the room. Same block tree, same numbering,
+  // editable. Fetched rather than linked because the bearer token lives in memory
+  // and a raw navigation would send no credentials.
+  const stamp = (doc.document_date ?? "").slice(0, 10);
+  const slug = doc.title.replace(/[^\w-]+/g, "-").slice(0, 60).replace(/^-|-$/g, "");
+  busy.value = doc.id;
+  try {
+    await downloadFile(
+      `/secretarial/documents/${doc.id}/download?fmt=docx`,
+      `${slug}${stamp ? `-${stamp}` : ""}.docx`,
+    );
   } catch (e) {
     fail(e);
   } finally {
@@ -293,6 +313,13 @@ store.load().then(load);
                   @click="openPdf(`/secretarial/documents/${d.id}/download?fmt=pdf`)"
                 >
                   PDF
+                </button>
+                <button
+                  class="ml-3 text-blue-600 hover:underline"
+                  :title="`Editable Word version of ${d.title}`"
+                  @click="word(d)"
+                >
+                  Word
                 </button>
                 <button
                   class="ml-3 text-gray-600 hover:underline"

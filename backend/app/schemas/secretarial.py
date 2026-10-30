@@ -11,6 +11,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
+from app.core.sensitivity import pii_field, restricted_field
 from app.schemas.common import DocumentMeta, ORMModel
 
 EntityKind = Literal["company", "llp"]
@@ -18,9 +19,15 @@ EntityClass = Literal["private", "public", "opc", "section8", "nidhi", "producer
 EntityStatus = Literal["active", "dormant", "struck_off", "amalgamated", "closed"]
 RoleType = Literal["director", "designated_partner", "partner", "kmp", "auditor", "secretary"]
 TenantProfile = Literal["practice", "business"]
-FinancialAccess = Literal["none", "derived_only", "reports_read", "ledger_read"]
+FinancialAccess = Literal["none", "derived_only", "reports_read", "ledger_read", "ledger_write"]
 SecretarialAccess = Literal["read", "write"]
+# Privacy Phase 5: which professional relationship a grant represents. "ledger_write"
+# is only valid on "accounting"/"both" — enforced in the service layer and, as the
+# real guarantee, by migration 0108's ck_engagement_ledger_write_scope constraint.
+EngagementScope = Literal["secretarial", "accounting", "both"]
 EngagementStatus = Literal["pending", "active", "suspended", "ended"]
+InvitationSide = Literal["client", "firm"]
+InvitationStatus = Literal["pending", "redeemed", "withdrawn", "expired"]
 Relationship = Literal["own", "managed", "delegated"]
 OnboardingState = Literal["prospect", "onboarding", "active", "dormant", "exited"]
 ItemStatus = Literal[
@@ -45,15 +52,15 @@ class EntityBase(BaseModel):
     entity_class: EntityClass = "private"
     cin: str | None = Field(default=None, max_length=21)
     llpin: str | None = Field(default=None, max_length=8)
-    pan: str | None = Field(default=None, max_length=10)
+    pan: str | None = pii_field(default=None, max_length=10)
     tan: str | None = Field(default=None, max_length=10)
     gstin: str | None = Field(default=None, max_length=15)
     is_listed: bool = False
     incorporated_on: date | None = None
     fy_end_mmdd: str = Field(default="0331", pattern=r"^(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$")
     registered_office: dict[str, Any] | None = None
-    email: str | None = Field(default=None, max_length=140)
-    phone: str | None = Field(default=None, max_length=40)
+    email: str | None = pii_field(default=None, max_length=140)
+    phone: str | None = pii_field(default=None, max_length=40)
     website: str | None = Field(default=None, max_length=200)
     notes: str | None = None
 
@@ -75,15 +82,15 @@ class EntityUpdate(BaseModel):
     entity_class: EntityClass | None = None
     cin: str | None = None
     llpin: str | None = None
-    pan: str | None = None
+    pan: str | None = pii_field(default=None)
     tan: str | None = None
     gstin: str | None = None
     is_listed: bool | None = None
     incorporated_on: date | None = None
     fy_end_mmdd: str | None = Field(default=None, pattern=r"^(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$")
     registered_office: dict[str, Any] | None = None
-    email: str | None = None
-    phone: str | None = None
+    email: str | None = pii_field(default=None)
+    phone: str | None = pii_field(default=None)
     website: str | None = None
     status: EntityStatus | None = None
     notes: str | None = None
@@ -113,21 +120,21 @@ class EntityResponse(DocumentMeta, EntityBase):
 
 class PersonBase(BaseModel):
     full_name: str = Field(min_length=1, max_length=200)
-    din: str | None = Field(default=None, max_length=8)
-    pan: str | None = Field(default=None, max_length=10)
+    din: str | None = restricted_field(default=None, max_length=8)
+    pan: str | None = pii_field(default=None, max_length=10)
     is_body_corporate: bool = False
     fathers_name: str | None = Field(default=None, max_length=200)
-    date_of_birth: date | None = None
+    date_of_birth: date | None = restricted_field(default=None)
     gender: str | None = Field(default=None, max_length=20)
     nationality: str | None = Field(default=None, max_length=60)
     occupation: str | None = Field(default=None, max_length=140)
     qualification: str | None = Field(default=None, max_length=200)
-    email: str | None = Field(default=None, max_length=140)
-    mobile: str | None = Field(default=None, max_length=40)
-    address: dict[str, Any] | None = None
-    kyc_status: Literal["pending", "submitted", "verified", "expired"] = "pending"
-    kyc_verified_on: date | None = None
-    kyc: dict[str, Any] | None = None
+    email: str | None = pii_field(default=None, max_length=140)
+    mobile: str | None = pii_field(default=None, max_length=40)
+    address: dict[str, Any] | None = pii_field(default=None)
+    kyc_status: Literal["pending", "submitted", "verified", "expired"] = restricted_field(default="pending")
+    kyc_verified_on: date | None = restricted_field(default=None)
+    kyc: dict[str, Any] | None = restricted_field(default=None)
     is_disqualified: bool = False
     disqualification_note: str | None = None
     notes: str | None = None
@@ -144,21 +151,21 @@ class PersonCreate(PersonBase):
 
 class PersonUpdate(BaseModel):
     full_name: str | None = Field(default=None, min_length=1, max_length=200)
-    din: str | None = None
-    pan: str | None = None
+    din: str | None = restricted_field(default=None)
+    pan: str | None = pii_field(default=None)
     is_body_corporate: bool | None = None
     fathers_name: str | None = None
-    date_of_birth: date | None = None
+    date_of_birth: date | None = restricted_field(default=None)
     gender: str | None = None
     nationality: str | None = None
     occupation: str | None = None
     qualification: str | None = None
-    email: str | None = None
-    mobile: str | None = None
-    address: dict[str, Any] | None = None
-    kyc_status: Literal["pending", "submitted", "verified", "expired"] | None = None
-    kyc_verified_on: date | None = None
-    kyc: dict[str, Any] | None = None
+    email: str | None = pii_field(default=None)
+    mobile: str | None = pii_field(default=None)
+    address: dict[str, Any] | None = pii_field(default=None)
+    kyc_status: Literal["pending", "submitted", "verified", "expired"] | None = restricted_field(default=None)
+    kyc_verified_on: date | None = restricted_field(default=None)
+    kyc: dict[str, Any] | None = restricted_field(default=None)
     is_disqualified: bool | None = None
     disqualification_note: str | None = None
     notes: str | None = None
@@ -167,11 +174,11 @@ class PersonUpdate(BaseModel):
 class PersonListItem(ORMModel):
     id: uuid.UUID
     full_name: str
-    din: str | None
-    pan: str | None
-    email: str | None
-    mobile: str | None
-    kyc_status: str
+    din: str | None = restricted_field()
+    pan: str | None = pii_field()
+    email: str | None = pii_field()
+    mobile: str | None = pii_field()
+    kyc_status: str = restricted_field()
     is_disqualified: bool
     is_body_corporate: bool
 
@@ -260,6 +267,7 @@ class EngagementCreate(BaseModel):
 
     entity_id: uuid.UUID
     firm_company_id: uuid.UUID
+    scope: EngagementScope = "secretarial"
     secretarial_access: SecretarialAccess = "write"
     financial_access: FinancialAccess = "ledger_read"
     include_banking: bool = False
@@ -270,6 +278,7 @@ class EngagementCreate(BaseModel):
 
 
 class EngagementUpdate(BaseModel):
+    scope: EngagementScope | None = None
     secretarial_access: SecretarialAccess | None = None
     financial_access: FinancialAccess | None = None
     include_banking: bool | None = None
@@ -282,10 +291,85 @@ class EngagementEndIn(BaseModel):
     ended_reason: str = Field(min_length=1)
 
 
+class EngagementSuspendIn(BaseModel):
+    """Pausing is not ending, so the reason is optional here where it is mandatory on
+    ``EngagementEndIn``: a client stopping access for a fortnight owes nobody an
+    explanation, whereas a terminated relationship is a record someone will read
+    back later."""
+
+    reason: str | None = None
+
+
+class EngagementInvitationCreate(BaseModel):
+    """``side`` says who is issuing, and decides what else is required:
+    a client must name the entity; a firm must not, because it cannot see one."""
+
+    side: InvitationSide
+    entity_id: uuid.UUID | None = None
+    scope: EngagementScope = "secretarial"
+    secretarial_access: SecretarialAccess = "write"
+    financial_access: FinancialAccess = "ledger_read"
+    include_banking: bool = False
+    expires_in_days: int | None = Field(default=None, ge=1, le=90)
+    message: str | None = None
+
+
+class EngagementInvitationResponse(DocumentMeta):
+    issued_by_company_id: uuid.UUID
+    issued_by_name: str | None
+    side: str
+    entity_id: uuid.UUID | None
+    entity_name: str | None
+    scope: str
+    secretarial_access: str
+    financial_access: str
+    include_banking: bool
+    status: str
+    expires_at: datetime
+    redeemed_at: datetime | None
+    redeemed_by_company_id: uuid.UUID | None
+    engagement_id: uuid.UUID | None
+    message: str | None
+
+
+class EngagementInvitationIssued(BaseModel):
+    """The only response that ever carries the code. Stored hashed, so this is the
+    one and only chance to copy it."""
+
+    invitation: EngagementInvitationResponse
+    code: str
+    access_summary: "AccessSummary"
+
+
+class EngagementInvitationPreview(BaseModel):
+    """What a redeemer sees before committing — deliberately the same plain-language
+    summary the client gets on the engagement screen, because 'read-only access to
+    your books' is the sentence that matters and it should not first appear after
+    the grant is live."""
+
+    side: str
+    issued_by_name: str | None
+    entity_name: str | None
+    scope: str
+    expires_at: datetime
+    message: str | None
+    needs_entity_choice: bool
+    access_summary: "AccessSummary"
+
+
+class EngagementRedeemIn(BaseModel):
+    code: str = Field(min_length=1, max_length=64)
+    # Required only when redeeming a firm's request: the client chooses which of
+    # their entities the firm gets.
+    entity_id: uuid.UUID | None = None
+    grant_to_user_ids: list[uuid.UUID] = Field(default_factory=list)
+
+
 class EngagementResponse(DocumentMeta):
     client_company_id: uuid.UUID
     firm_company_id: uuid.UUID
     entity_id: uuid.UUID
+    scope: str
     secretarial_access: str
     financial_access: str
     include_banking: bool
@@ -295,6 +379,9 @@ class EngagementResponse(DocumentMeta):
     accepted_at: datetime | None
     ended_at: datetime | None
     ended_reason: str | None
+    suspended_at: datetime | None = None
+    suspended_reason: str | None = None
+    initiated_by: str = "client"
     granted_user_ids: list[str] | None
     projected_roles: list[str] | None
     notes: str | None
@@ -312,6 +399,19 @@ class AccessSummary(BaseModel):
     financial: str
     banking: str
     warnings: list[str] = Field(default_factory=list)
+
+
+class AccessActivityRow(BaseModel):
+    """One thing a delegated firm did. ``what`` is already plain words — either a
+    doctype name or, for a coarse read, a label like "General ledger" — so the
+    screen never has to translate an enum for the person who most needs to
+    understand it."""
+
+    at: datetime
+    action: str
+    what: str
+    document_id: uuid.UUID | None
+    user_id: uuid.UUID | None
 
 
 # --- Practice roster --------------------------------------------------------------
@@ -357,10 +457,10 @@ class MemberBase(BaseModel):
         "individual", "body_corporate", "trust", "huf", "nominee", "government"
     ] = "individual"
     person_id: uuid.UUID | None = None
-    pan: str | None = Field(default=None, max_length=10)
-    email: str | None = Field(default=None, max_length=140)
+    pan: str | None = pii_field(default=None, max_length=10)
+    email: str | None = pii_field(default=None, max_length=140)
     nationality: str | None = Field(default=None, max_length=60)
-    address: dict[str, Any] | None = None
+    address: dict[str, Any] | None = pii_field(default=None)
     share_class: str | None = Field(default=None, max_length=60)
     shares_held: Decimal = Field(default=Decimal("0"), ge=0)
     nominal_value: Decimal | None = Field(default=None, ge=0)
@@ -496,7 +596,7 @@ class AuditorBase(BaseModel):
     ceased_on: date | None = None
     cessation_reason: str | None = Field(default=None, max_length=200)
     adt1_filed_on: date | None = None
-    email: str | None = Field(default=None, max_length=140)
+    email: str | None = pii_field(default=None, max_length=140)
     notes: str | None = None
 
 
@@ -553,34 +653,6 @@ class DscResponse(DocumentMeta, DscBase):
     days_to_expiry: int | None = None
 
 
-# --- Files ----------------------------------------------------------------------
-
-
-class FileUploadIn(BaseModel):
-    file_name: str = Field(min_length=1, max_length=255)
-    content_base64: str
-    content_type: str = Field(default="application/octet-stream", max_length=120)
-    entity_id: uuid.UUID | None = None
-    reference_doctype: str | None = Field(default=None, max_length=100)
-    reference_id: uuid.UUID | None = None
-    category: str | None = Field(default=None, max_length=60)
-    description: str | None = None
-
-
-class FileResponse(ORMModel):
-    id: uuid.UUID
-    file_name: str
-    content_type: str
-    file_size: int
-    sha256: str | None
-    entity_id: uuid.UUID | None
-    reference_doctype: str | None
-    reference_id: uuid.UUID | None
-    category: str | None
-    description: str | None
-    creation: datetime
-
-
 # --- Compliance -----------------------------------------------------------------
 
 
@@ -634,6 +706,10 @@ class ComplianceItemListItem(ORMModel):
     completed_on: date | None
     srn: str | None
     filed_on: date | None
+    # Carries the engine's "applicability could not be decided" flag. Without it the calendar
+    # would create the row and tell nobody why it might not apply -- the one thing the
+    # engine promises instead of silently exempting a company.
+    notes: str | None = None
     entity_name: str | None = None
     days_to_due: int | None = None
 

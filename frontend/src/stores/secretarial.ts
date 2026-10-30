@@ -38,6 +38,8 @@ interface State {
    * authenticated as another.
    */
   switchingTenant: boolean;
+  /** "userId:companyId" that `settings` and `entities` were loaded for. */
+  loadedFor: string | null;
 }
 
 function readHome(): PracticeHome | null {
@@ -58,6 +60,7 @@ export const useSecretarialStore = defineStore("secretarial", {
     loading: false,
     practiceHome: readHome(),
     switchingTenant: false,
+    loadedFor: null,
   }),
 
   getters: {
@@ -71,17 +74,37 @@ export const useSecretarialStore = defineStore("secretarial", {
   },
 
   actions: {
+    /** Forget everything that belongs to whoever was signed in. */
+    reset(): void {
+      this.settings = null;
+      this.entities = [];
+      this.setEntity(null);
+      this.clearDelegated();
+      this.loaded = false;
+      this.loadedFor = null;
+    },
+
     /** Idempotent: prepares the module, then loads settings and entities. */
     async load(force = false): Promise<void> {
-      if (this.loaded && !force) return;
+      const auth = useAuthStore();
+      const who = `${auth.userId}:${auth.companyId}`;
+      // Signing out routes to the login page without reloading the app, so this store
+      // outlives the person it was loaded for. Without this check the next person to
+      // sign in inherits the previous one's profile, client list and selected client —
+      // a business owner sees a practice's "Working on" picker and its clients.
+      if (this.loadedFor !== null && this.loadedFor.split(":")[0] !== String(auth.userId)) {
+        this.reset();
+      }
+      if (this.loaded && !force && this.loadedFor === who) return;
       this.loading = true;
       try {
         // A hard reload re-issues the token against the user's default company, which
         // silently ends a delegated visit. Settle that before anything reads the flag.
-        this.reconcileDelegated(useAuthStore().companyId);
+        this.reconcileDelegated(auth.companyId);
         this.settings = (await api.post<SecretarialSettings>("/secretarial/bootstrap")).data;
         await this.refreshEntities();
         this.loaded = true;
+        this.loadedFor = who;
       } finally {
         this.loading = false;
       }

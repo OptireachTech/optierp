@@ -7,6 +7,8 @@ from decimal import Decimal
 
 from pydantic import BaseModel, field_validator
 
+from app.core.sensitivity import pii_field
+
 REGISTRATION_TYPES = ("Regular", "Composition")
 FILING_CADENCES = ("Monthly", "QRMP")
 
@@ -447,7 +449,7 @@ class Tds26qRow(BaseModel):
 
     supplier_id: uuid.UUID | None = None
     deductee_name: str | None = None
-    pan: str | None = None
+    pan: str | None = pii_field(default=None)
     gstin: str | None = None
     section: str | None = None  # nature-of-payment code, e.g. "194C"
     category: str | None = None  # the withholding category name
@@ -482,7 +484,7 @@ class Form16A(BaseModel):
     deductor_gstin: str | None = None
     deductor_tan: str | None = None
     deductee_name: str | None = None
-    deductee_pan: str | None = None
+    deductee_pan: str | None = pii_field(default=None)
     deductee_gstin: str | None = None
     from_date: date
     to_date: date

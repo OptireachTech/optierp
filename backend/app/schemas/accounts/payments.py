@@ -6,6 +6,8 @@ from decimal import Decimal
 
 from pydantic import BaseModel, Field
 
+from app.core.sensitivity import standard_field
+
 from app.schemas.common import DocumentMeta, ORMModel
 
 class PaymentReferenceIn(BaseModel):
@@ -161,7 +163,7 @@ class BankReconciliationReport(BaseModel):
     as_of: date
     balance_per_books: Decimal
     uncleared_amount: Decimal
-    balance_per_bank: Decimal
+    balance_per_bank: Decimal = standard_field()  # a computed amount, not raw bank details
     uncleared_entries: list[BankReconUnclearedRow]
 
 
@@ -243,4 +245,4 @@ class BankReconciliationSummary(BaseModel):
     unreconciled: int
     unreconciled_amount: Decimal  # net (deposits - withdrawals) of lines still unmatched
     balance_per_books: Decimal  # GL balance of the bank's ledger account
-    balance_per_bank: Decimal  # books minus still-uncleared vouchers (existing report)
+    balance_per_bank: Decimal = standard_field()  # books minus still-uncleared vouchers

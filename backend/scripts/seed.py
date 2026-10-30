@@ -11,6 +11,7 @@ import asyncio
 import json
 import os
 import sys
+import uuid
 from pathlib import Path
 
 from sqlalchemy import select
@@ -31,6 +32,7 @@ from app.models.core import (  # noqa: E402
     UserRole,
 )
 from app.registry import REGISTRY  # noqa: E402 — descriptor-declared default permissions
+from app.services.system_actor import SYSTEM_ACTOR_EMAIL, SYSTEM_ACTOR_FULL_NAME  # noqa: E402
 
 SEED_DIR = Path(__file__).resolve().parent.parent / "data" / "seeds"
 
@@ -52,7 +54,7 @@ _SECRETARIAL_DOCTYPES = (
     "Secretarial Auditor",
     "Secretarial Charge",
     "Secretarial DSC",
-    "Secretarial File",
+    "Attachment",
     "Secretarial Compliance Item",
     # Phases 2-4
     "Secretarial Document",
@@ -67,6 +69,10 @@ _SECRETARIAL_DOCTYPES = (
     "Secretarial Share Certificate",
     "Secretarial Capital Event",
     "Secretarial s.186 Entry",
+    # Phase 6 — practice operations. In the same tuple for the same reason the
+    # capital doctypes are: every role and engagement projection below is built by
+    # iterating it, so these inherit the whole matrix without a new rule.
+    "Secretarial Task",
 )
 
 _CS_FULL = ["read", "write", "create", "delete", "submit", "cancel", "print", "email", "report"]
@@ -90,6 +96,15 @@ _SECRETARIAL_PERMISSIONS: list[tuple[str, str, list[str]]] = [
     # out of `submit` — which POST /secretarial/ctcs requires and `_CS_ASSOCIATE` does
     # not carry. Listing the doctype again with a narrower action list would achieve
     # nothing: `_grant` only ever turns permissions on, never off.
+    #
+    # Privacy Phase 2: `download`/`export` aren't in `_CS_FULL`/`_CS_ASSOCIATE`/
+    # `_CS_TRAINEE` — they're meaningful for Attachment only (no other doctype in this
+    # module has those routes), so granting them via the bulk comprehensions above
+    # would put unused flags on every other secretarial doctype's permission row for
+    # no reason. Export (the bulk-exfiltration path) stays with the Company Secretary;
+    # an associate can hand over one file at a time but not bulk-pull everything.
+    ("Company Secretary", "Attachment", ["download", "export"]),
+    ("CS Associate", "Attachment", ["download"]),
     *[("Compliance Reviewer", dt, ["read", "report"]) for dt in _SECRETARIAL_DOCTYPES],
     # Publishing statutory content and signing off completion is the reviewer's job.
     ("Compliance Reviewer", "Secretarial Compliance Rule", ["read", "write", "submit", "report"]),
@@ -102,17 +117,63 @@ _SECRETARIAL_PERMISSIONS: list[tuple[str, str, list[str]]] = [
     ("CS Associate", "Secretarial Compliance Rule", ["read", "report"]),
     ("CS Trainee", "Secretarial Compliance Rule", ["read", "report"]),
     # Delegation is granted and revoked by whoever owns the data, not by the firm.
-    ("Company Secretary", "Secretarial Engagement", ["read", "report"]),
-    ("Accounts Manager", "Secretarial Engagement", _CS_FULL),
+    ("Company Secretary", "Engagement", ["read", "report"]),
+    ("Accounts Manager", "Engagement", _CS_FULL),
+    # A practice has to be able to *ask* a prospective client for access — issuing and
+    # withdrawing an invitation is the firm side of the handshake, and without create
+    # and cancel here the CS role can see engagements but never start one.
+    # Maker-checker. Deliberately NOT in _SECRETARIAL_DOCTYPES: the point of a
+    # second signature is that not everyone who can do the thing can also approve
+    # it. `submit` is the decision atom, and an associate does not get it — nor does
+    # any delegated role, because an outside firm approving its own work inside a
+    # client's tenant is the exact arrangement the control exists to prevent.
+    ("Company Secretary", "Secretarial Approval", ["read", "write", "submit", "report"]),
+    ("Compliance Reviewer", "Secretarial Approval", ["read", "write", "submit", "report"]),
+    ("Accounts Manager", "Secretarial Approval", ["read", "write", "submit", "report"]),
+    ("CS Associate", "Secretarial Approval", ["read", "write", "report"]),
+    ("CS Trainee", "Secretarial Approval", ["read", "report"]),
+    ("Company Secretary", "Engagement Invitation", _CS_FULL),
+    ("Accounts Manager", "Engagement Invitation", _CS_FULL),
+    ("CS Associate", "Engagement Invitation", ["read", "report"]),
     ("Accounts Manager", "Secretarial Entity", ["read", "report"]),
     # --- Engagement projections (read-only, never assigned manually) --------------
     *[("Delegated CS Secretarial", dt, _CS_ASSOCIATE) for dt in _SECRETARIAL_DOCTYPES],
     *[("Delegated CS Observer", dt, _CS_TRAINEE) for dt in _SECRETARIAL_DOCTYPES],
     ("Delegated CS Secretarial", "Secretarial Compliance Rule", ["read", "report"]),
     ("Delegated CS Observer", "Secretarial Compliance Rule", ["read", "report"]),
+    # --- Financial facts: turnover, net profit, net worth, paid-up capital --------
+    #
+    # Deliberately NOT in _SECRETARIAL_DOCTYPES, and that is the whole point of the
+    # ladder's bottom rung. Until migration 0109 the figures were gated on
+    # Secretarial Compliance Item, so every secretarial grant read them by accident
+    # while "Delegated CS Facts" — the rung whose entire job is "summary figures and
+    # nothing else" — held no RolePermission row at all and granted less than
+    # nothing. Giving the figures their own doctype makes `derived_only` mean
+    # something and stops `scope='secretarial'` from quietly implying it.
+    #
+    # A client's own people get them as part of ordinary secretarial work; an
+    # outside firm gets them only when the grant says so.
+    ("Company Secretary", "Secretarial Financial Facts", _CS_FULL),
+    ("CS Associate", "Secretarial Financial Facts", _CS_ASSOCIATE),
+    ("CS Trainee", "Secretarial Financial Facts", _CS_TRAINEE),
+    ("Compliance Reviewer", "Secretarial Financial Facts", ["read", "report"]),
+    ("Accounts Manager", "Secretarial Financial Facts", _CS_FULL),
+    # Every rung from derived_only upward, cumulative like the rest of the ladder.
+    ("Delegated CS Facts", "Secretarial Financial Facts", ["read", "report"]),
+    ("Delegated CS Reports", "Secretarial Financial Facts", ["read", "report"]),
+    ("Delegated CS Ledger", "Secretarial Financial Facts", ["read", "report"]),
     *[("Delegated CS Reports", dt, ["read", "report"]) for dt in _REPORT_DOCTYPES],
     *[("Delegated CS Ledger", dt, ["read", "report"]) for dt in _LEDGER_DOCTYPES],
     *[("Delegated CS Banking", dt, ["read", "report"]) for dt in _BANKING_DOCTYPES],
+    # Privacy Phase 5: the one write-capable rung in the whole ladder — an
+    # accounting-scoped engagement's "ledger_write" financial_access, gated to
+    # only be reachable that way (migration 0108's ck_engagement_ledger_write_scope).
+    # No cancel/amend: a delegated external party can post and correct going
+    # forward, but reversing an already-posted entry stays with the client's
+    # own team — a deliberately more conservative grant than an in-house
+    # Accounts User gets, consistent with every other rung on this ladder only
+    # ever granting the minimum the relationship actually needs.
+    *[("Delegated CA Bookkeeping", dt, ["read", "write", "create", "submit", "report"]) for dt in _LEDGER_DOCTYPES],
 ]
 
 DEFAULT_PERMISSIONS: list[tuple[str, str, list[str]]] = [
@@ -448,6 +509,35 @@ async def seed_admin(db: AsyncSession, email: str, password: str) -> None:
         print(f"Admin user {email} already exists — skipped")
 
 
+async def seed_system_actor(db: AsyncSession) -> None:
+    """The one account scheduled jobs (depreciation, subscription billing) act as —
+    Privacy Phase 4 (app/services/system_actor.py's own docstring has the full
+    story). Global "System Manager" grant, same shape as seed_admin's own admin
+    grant — a job scopes each request's *company* itself via the CurrentUser it
+    forges, so this account doesn't need a separate per-company grant.
+
+    An unguessable, never-shared random password: this account is never meant
+    to log in through the normal auth flow, only to be looked up by email and
+    impersonated in-process by trusted job code.
+    """
+    user = await db.scalar(select(User).where(User.email == SYSTEM_ACTOR_EMAIL))
+    if user is None:
+        first_name, _, last_name = SYSTEM_ACTOR_FULL_NAME.partition(" ")
+        user = User(
+            email=SYSTEM_ACTOR_EMAIL,
+            first_name=first_name,
+            last_name=last_name or None,
+            hashed_password=hash_password(uuid.uuid4().hex),
+            is_active=False,
+        )
+        db.add(user)
+        await db.flush()
+        db.add(UserRole(user_id=user.id, role="System Manager", company_id=None))
+        print(f"Created system-actor user {SYSTEM_ACTOR_EMAIL}")
+    else:
+        print(f"System-actor user {SYSTEM_ACTOR_EMAIL} already exists — skipped")
+
+
 async def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--admin-email", default=os.environ.get("ADMIN_EMAIL"))
@@ -457,6 +547,7 @@ async def main() -> None:
     async with async_session_factory() as db:
         await seed_masters(db)
         await seed_permissions(db)
+        await seed_system_actor(db)
         if args.admin_email and args.admin_password:
             await seed_admin(db, args.admin_email, args.admin_password)
         else:

@@ -18,6 +18,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 
 from app.core.exceptions import NotFoundError
+from app.core.sensitivity import Sensitivity
 
 # fieldtype -> FormBuilder control type (frontend FieldConfig.type union).
 FIELDTYPE_TO_UI: dict[str, str] = {
@@ -44,6 +45,11 @@ class FieldSpec:
     name: str
     label: str
     fieldtype: str
+    # No default, deliberately: registering a field without deciding its tier is a
+    # Python-level ImportError, the same moment test_descriptor_drift.py already
+    # catches a descriptor that has drifted from its model (see its own docstring).
+    # See app/core/sensitivity.py for what "standard"/"pii"/"restricted" mean.
+    sensitivity: Sensitivity
     options: str | None = None  # Link -> target slug; Select -> newline-separated choices
     required: bool = False
     in_list: bool = False

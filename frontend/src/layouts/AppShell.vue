@@ -1,13 +1,15 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { brand } from "@/brand";
+import ApprovalToast from "@/components/secretarial/ApprovalToast.vue";
 import DelegatedBanner from "@/components/secretarial/DelegatedBanner.vue";
 import EntitySwitcher from "@/components/secretarial/EntitySwitcher.vue";
 import { WORKSPACES, type WsNavGroup } from "@/config/workspaces";
 import { useAuthStore } from "@/stores/auth";
 import { useModuleFlagsStore } from "@/stores/moduleFlags";
 import { useSecretarialStore } from "@/stores/secretarial";
+import type { TokenResponse } from "@/types/core";
 
 const route = useRoute();
 const router = useRouter();
@@ -25,7 +27,22 @@ onMounted(() => {
     sidebarCollapsed.value = false;
   }
   void flags.load();
+  window.addEventListener("auth:company-changed", onCompanyChanged);
 });
+
+onUnmounted(() => {
+  window.removeEventListener("auth:company-changed", onCompanyChanged);
+});
+
+// A silent token refresh could not step back into the client's account (the grant was
+// paused or revoked), so the session is now in the user's own company. Say so: end the
+// visit and reload what the module shows, instead of leaving the client's records on
+// screen under a token that can no longer read them.
+function onCompanyChanged(e: Event): void {
+  auth.applyToken((e as CustomEvent<TokenResponse>).detail);
+  secretarial.clearDelegated();
+  void secretarial.load(true);
+}
 
 function toggleSidebar(): void {
   sidebarCollapsed.value = !sidebarCollapsed.value;
@@ -54,6 +71,7 @@ const GLOBAL_NAV: WsNavGroup[] = [
     title: "Setup",
     items: [
       { label: "Companies", to: "/companies", icon: "🏢" },
+      { label: "Attachments", to: "/attachments", icon: "📎" },
       { label: "Users", to: "/users", icon: "👤" },
       { label: "Roles", to: "/roles", icon: "🛡" },
       { label: "Settings", to: "/settings", icon: "⚙" },
@@ -76,7 +94,7 @@ const filteredGlobalNav = computed<WsNavGroup[]>(() => {
 });
 
 const MODULE_KEYS = Object.keys(WORKSPACES);
-const GLOBAL_PREFIXES = ["/companies", "/users", "/roles", "/settings"];
+const GLOBAL_PREFIXES = ["/companies", "/attachments", "/users", "/roles", "/settings"];
 
 // Which module(s) list each route path (from the workspace configs). A path in
 // exactly one module is "owned" by it; a path in several (Item, Reports, Sales
@@ -160,6 +178,7 @@ function isActive(to: string): boolean {
 
 async function logout(): Promise<void> {
   await auth.logout();
+  secretarial.reset();
   void router.push({ name: "login" });
 }
 </script>
@@ -264,6 +283,7 @@ async function logout(): Promise<void> {
       <p v-if="secretarial.switchingTenant" class="p-6 text-sm text-gray-500">Switching company…</p>
       <RouterView v-else :key="`${auth.companyId ?? 'none'}:${route.path}`" />
     </main>
+    <ApprovalToast />
   </div>
 </template>
 

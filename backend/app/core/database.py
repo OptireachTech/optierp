@@ -22,10 +22,24 @@ from app.core.config import get_settings
 
 _settings = get_settings()
 
+# See Settings.db_search_path — test-only, routes this process's connections at a
+# pytest-xdist worker's own schema (docs/CI_TEST_PERFORMANCE_PLAN.md Phase 2). "public"
+# stays a fallback, not just the worker's own schema: an extension like ltree installs
+# its types/functions into whichever schema existed first across every worker/test run
+# in this database, and IF NOT EXISTS makes re-creating it into a worker's own schema a
+# no-op once it exists anywhere — so an unqualified reference to its type only resolves
+# if "public" is still reachable via search_path.
+_connect_args = (
+    {"server_settings": {"search_path": f"{_settings.db_search_path},public"}}
+    if _settings.db_search_path
+    else {}
+)
+
 engine = create_async_engine(
     _settings.database_url,
     echo=_settings.db_echo,
     pool_pre_ping=True,
+    connect_args=_connect_args,
 )
 
 async_session_factory = async_sessionmaker(engine, expire_on_commit=False, autoflush=False)
@@ -33,6 +47,25 @@ async_session_factory = async_sessionmaker(engine, expire_on_commit=False, autof
 
 async def get_db() -> AsyncIterator[AsyncSession]:
     """Plain session — used by auth endpoints that run before a company context exists."""
+    async with async_session_factory() as session:
+        yield session
+
+
+async def get_isolated_db() -> AsyncIterator[AsyncSession]:
+    """A session that is genuinely its own -- not the request's shared one.
+
+    ``Depends(get_db)`` is NOT enough for an endpoint that must run unscoped, and getting
+    it wrong is silent. FastAPI caches a dependency per request, and
+    ``require_permission`` (which such endpoints still use to authenticate) depends on
+    ``get_tenant_db``, which depends on ``get_db``. So a plain ``Depends(get_db)`` on the
+    endpoint returns **the same session, already scoped to the caller's tenant**.
+
+    That broke the engagement handshake in production while passing every ordinary
+    integration test: the test schema has no RLS policies, so a wrongly-scoped session
+    still saw everything. It was found by running the delegation suite against a
+    migrated database as the restricted application role (tests/rls). Use this for any
+    endpoint that has to look a row up *before* it knows which tenant it belongs to.
+    """
     async with async_session_factory() as session:
         yield session
 

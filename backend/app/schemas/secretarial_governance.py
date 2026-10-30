@@ -11,6 +11,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from app.core.sensitivity import pii_field, restricted_field, standard_field
+
 from app.schemas.common import ORMModel
 
 # --- Documents (Phase 2) ----------------------------------------------------------
@@ -200,7 +202,7 @@ class CircularCirculateIn(BaseModel):
     expires_at: datetime | None = None
     override_rule5: bool = False
     override_reason: str | None = None
-    send_email: bool = True
+    send_email: bool = standard_field(default=True)  # a toggle, not PII
 
 
 class CircularListItem(ORMModel):
@@ -270,14 +272,14 @@ class CirculateIn(BaseModel):
     person_ids: list[uuid.UUID] | None = None
     subject: str | None = Field(default=None, max_length=300)
     message: str | None = None
-    send_email: bool = True
+    send_email: bool = standard_field(default=True)  # a toggle, not PII
 
 
 class CirculationRecipientOut(ORMModel):
     id: uuid.UUID
     person_id: uuid.UUID
     person_name: str | None = None
-    email: str | None
+    email: str | None = pii_field()
     status: str
     sent_at: datetime | None
     viewed_at: datetime | None
@@ -303,7 +305,7 @@ PassageMode = Literal["board", "circular", "agm", "egm", "committee", "other"]
 class CtcSignatory(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     designation: str | None = Field(default=None, max_length=140)
-    din: str | None = Field(default=None, max_length=8)
+    din: str | None = restricted_field(default=None, max_length=8)
 
 
 class CtcIssueIn(BaseModel):
@@ -467,6 +469,10 @@ class FilingOut(ORMModel):
     challan_file_id: uuid.UUID | None
     filed_by: str | None
     notes: str | None
+    due_on: date | None = None
+    # Set on a filing raised automatically by an allotment — the thread back from
+    # PAS-3 to the event that made it due.
+    capital_event_id: uuid.UUID | None = None
 
 
 class StatusHistoryOut(ORMModel):
@@ -476,3 +482,57 @@ class StatusHistoryOut(ORMModel):
     reason: str | None
     changed_by: uuid.UUID | None
     creation: datetime
+
+
+# --- Client portal (Phase 6) --------------------------------------------------------
+
+
+class PortalClientObligationOut(BaseModel):
+    title: str
+    form_code: str | None
+    fy: str
+    due_on: date
+    status: str
+    # Computed rather than left to the page: a client should not have to compare a
+    # date to today's to learn they are late.
+    is_overdue: bool
+
+
+class PortalClientFilingOut(BaseModel):
+    form_code: str
+    fy: str | None
+    srn: str | None
+    filed_on: date | None
+
+
+class PortalClientOfficerOut(BaseModel):
+    name: str
+    # A DIN is Tier 3 like every other one in this module. It is genuinely on the
+    # page here — a client looking at their own board sees their own directors'
+    # numbers — but the tag is what stops it leaking into an audit snapshot.
+    din: str | None = restricted_field(default=None)
+    designation: str | None
+    appointed_on: date | None
+
+
+class PortalClientOverviewOut(BaseModel):
+    """What a client sees when they open their link — the same figures the firm sees
+    on its own calendar, because a portal that softened them would leave the firm
+    trusting a screen that lies to their client."""
+
+    entity_name: str
+    registration_no: str | None
+    viewer_name: str
+    upcoming: list[PortalClientObligationOut]
+    overdue_count: int
+    recent_filings: list[PortalClientFilingOut]
+    officers: list[PortalClientOfficerOut]
+    document_count: int
+
+
+class PortalClientDocumentOut(BaseModel):
+    id: uuid.UUID
+    title: str
+    document_type: str | None
+    document_date: date | None
+    version: int

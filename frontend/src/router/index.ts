@@ -46,6 +46,15 @@ const routes: RouteRecordRaw[] = [
     component: () => import("@/views/portal/ConsentView.vue"),
     meta: { public: true },
   },
+  // The client portal (Phase 6). Same reasoning as the two above and one more: the
+  // person opening it is a client of the practice, not a user of this product, and
+  // making them meet a login screen would defeat the point of sending a link.
+  {
+    path: "/p/v/:token",
+    name: "portal-client",
+    component: () => import("@/views/portal/ClientView.vue"),
+    meta: { public: true },
+  },
   {
     path: "/",
     component: () => import("@/layouts/AppShell.vue"),
@@ -67,6 +76,11 @@ const routes: RouteRecordRaw[] = [
         name: "company-detail",
         component: () => import("@/views/core/CompanyFormView.vue"),
         props: true,
+      },
+      {
+        path: "attachments",
+        name: "attachments",
+        component: () => import("@/views/core/AttachmentsView.vue"),
       },
       { path: "users", name: "users", component: () => import("@/views/core/UserListView.vue") },
       { path: "users/new", name: "user-new", component: () => import("@/views/core/UserFormView.vue") },
@@ -250,6 +264,11 @@ const routes: RouteRecordRaw[] = [
         path: "reports",
         name: "reports",
         component: () => import("@/views/accounts/ReportsView.vue"),
+      },
+      {
+        path: "analytics-reports",
+        name: "analytics-reports",
+        component: () => import("@/views/analytics/ReportRunnerView.vue"),
       },
       // Module 03 — Stock
       { path: "items", name: "items", component: () => import("@/views/stock/ItemsView.vue") },
@@ -563,6 +582,9 @@ const routes: RouteRecordRaw[] = [
       { path: "secretarial/directors", name: "secretarial-directors", component: () => import("@/views/secretarial/DirectorsView.vue") },
       { path: "secretarial/registers/:slug", name: "secretarial-register", component: () => import("@/views/secretarial/RegisterView.vue"), props: true },
       { path: "secretarial/compliance", name: "secretarial-compliance", component: () => import("@/views/secretarial/ComplianceCalendarView.vue") },
+      { path: "secretarial/tasks", name: "secretarial-tasks", component: () => import("@/views/secretarial/TasksView.vue") },
+      { path: "secretarial/approvals", name: "secretarial-approvals", component: () => import("@/views/secretarial/ApprovalsView.vue") },
+      { path: "secretarial/client-access", name: "secretarial-client-access", component: () => import("@/views/secretarial/ClientPortalView.vue") },
       { path: "secretarial/rules", name: "secretarial-rules", component: () => import("@/views/secretarial/RulesReviewView.vue") },
       { path: "secretarial/access", name: "secretarial-access", component: () => import("@/views/secretarial/EngagementsView.vue") },
       // Phases 2-3 — the document engine and the governance thread.

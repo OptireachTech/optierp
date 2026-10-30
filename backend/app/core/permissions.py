@@ -21,7 +21,14 @@ from app.models.core import RolePermission, UserRole
 SUPERUSER_ROLE = "System Manager"
 
 ACTIONS = frozenset(
-    {"read", "write", "create", "delete", "submit", "cancel", "amend", "print", "email", "report"}
+    {
+        "read", "write", "create", "delete", "submit", "cancel", "amend", "print", "email", "report",
+        # Privacy Phase 2 (docs/DATA_PRIVACY_ARCHITECTURE.md §5): "view / download / export as
+        # three separate permissions" — download fetches one attachment's bytes (a presigned
+        # URL), export is the bulk multi-file endpoint. Both independent of "read", which only
+        # covers metadata.
+        "download", "export",
+    }
 )
 
 
@@ -75,6 +82,29 @@ async def has_permission(
         if doc_owner is not None and doc_owner == user.id:
             return True
     return False
+
+
+async def get_field_clearance(
+    db: AsyncSession, user: CurrentUser, doctype: str
+) -> tuple[bool, bool]:
+    """(can_read_pii, can_read_restricted) — the field-level gates layered on top of
+    ``can_read`` (Section 4 / Privacy Phase 1). Independent of ``if_owner``: a field's
+    tier is a property of the column, not of who owns the specific row, so a viewer's
+    clearance is the same whether or not they're looking at their own record. OR'd
+    across every matching role row, same as ``has_permission``.
+    """
+    if SUPERUSER_ROLE in user.roles:
+        return True, True
+
+    stmt = select(RolePermission.can_read_pii, RolePermission.can_read_restricted).where(
+        RolePermission.role.in_(user.roles or [""]),
+        RolePermission.doctype == doctype,
+        (RolePermission.company_id.is_(None)) | (RolePermission.company_id == user.company_id),
+    )
+    rows = (await db.execute(stmt)).all()
+    can_read_pii = any(row[0] for row in rows)
+    can_read_restricted = any(row[1] for row in rows)
+    return can_read_pii, can_read_restricted
 
 
 def require_permission(doctype: str, action: str):

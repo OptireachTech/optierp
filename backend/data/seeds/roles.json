@@ -128,5 +128,10 @@
     "name": "Delegated CS Banking",
     "description": "Engagement projection: read bank data. Granted only by explicit opt-in. Not assigned by hand.",
     "is_system": true
+  },
+  {
+    "name": "Delegated CA Bookkeeping",
+    "description": "Engagement projection: write journal entries and invoices on an accounting-scoped client's books. The one write-capable rung in the ladder. Not assigned by hand.",
+    "is_system": true
   }
 ]

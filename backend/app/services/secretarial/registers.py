@@ -33,7 +33,7 @@ from app.models.secretarial import (
 from app.schemas.secretarial import RelatedPartySyncResult
 from app.services.audit import log_audit, serialize_document
 from app.services.pagination import paginate
-from app.services.secretarial.common import get_entity, fy_period
+from app.services.secretarial.common import accessible_entity_ids, get_entity, fy_period, scope_entities
 
 T = TypeVar("T")
 
@@ -77,6 +77,14 @@ async def _get_row(db: AsyncSession, model: type, row_id: uuid.UUID, company_id:
     row = await db.get(model, row_id)
     if row is None or row.company_id != company_id:
         raise NotFoundError(f"{REGISTER_DOCTYPES.get(model, 'Record')} not found")
+    # Plan §8.1 on the single-record path: a register row belonging to an entity the
+    # caller was not granted reads as missing, matching get_entity's reasoning — the
+    # existence of the other group companies is itself undisclosed information.
+    entity_id = getattr(row, "entity_id", None)
+    if entity_id is not None:
+        allowed = await accessible_entity_ids(db, company_id)
+        if allowed is not None and entity_id not in allowed:
+            raise NotFoundError(f"{REGISTER_DOCTYPES.get(model, 'Record')} not found")
     return row
 
 
@@ -168,6 +176,11 @@ async def list_rows(
     stmt = select(model).where(model.company_id == company_id)
     if entity_id is not None and hasattr(model, "entity_id"):
         stmt = stmt.where(model.entity_id == entity_id)
+    # Plan §8.1. Every statutory register — members, committees, group links,
+    # related parties, BOs, auditors, charges, DSCs — is served by this one query,
+    # so one line here scopes all of them rather than eight that could drift.
+    if hasattr(model, "entity_id"):
+        stmt = await scope_entities(db, stmt, model.entity_id, company_id)
 
     for field, value in (extra_filters or {}).items():
         if value is not None and hasattr(model, field):

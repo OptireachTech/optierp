@@ -117,4 +117,10 @@ class SecretarialSettings(Base, DocumentMixin, CompanyScopedMixin):
     )
     # Reminder lead times in days before a compliance due date (Phase 1).
     reminder_offsets: Mapped[list[int] | None] = mapped_column(JSONB)
+    # Which actions need a second signature (Phase 6 maker–checker). Empty by
+    # default and deliberately so: a sole practitioner forced to find a second
+    # approver could never issue a CTC, and a control that has to be worked around
+    # is worse than no control. Values come from
+    # ``models.secretarial.practice.APPROVAL_ACTIONS``.
+    require_approval_for: Mapped[list[str] | None] = mapped_column(JSONB)
     settings: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
