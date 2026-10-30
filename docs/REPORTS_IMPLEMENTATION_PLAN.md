@@ -71,10 +71,86 @@ Every report added later ships with at least one test against hand-computed numb
 
 ---
 
-## Status (2026-10-29)
+## Status (2026-10-30)
 
-**Phase 0, Phase 1 and Phase 2 are built and tested** (the foundation, all 16 Wave-1 reports and all 13 Wave-2 reports —
-30 registered reports in total). Phase 2 is described in its own section just below; Phase 1 follows it.
+**Phases 0 to 3 are built and tested** (the foundation, all 16 Wave-1 reports, all 13 Wave-2 reports and the 4 Wave-3
+forecasts — 34 registered reports in total). Phase 3 is described first, then Phase 2; Phase 1 follows.
+
+### Column explanations (info icons) — built
+Every column heading in a report table has an "i" icon; hovering (or focusing, or tapping) it shows what the column means.
+The text lives in one file, `backend/app/services/reports/column_help.py` (`HELP[report_id][column_key]`, a few `COMMON` keys, and a
+pattern for the generated period columns of the comparative statements). It is attached to `Column.help` when a report is run
+through the API, and the screen draws it with the shared `InfoTip` component (new `floating` mode so a scrolling table does not
+clip the bubble). **A new report must add its columns to `column_help.py`**: `tests/integration/test_analytics_column_help.py`
+runs every report, and every choice of its choice parameters, and fails on any column with no (or a one-line) explanation.
+Summary tiles above the table do not have icons yet; their meaning is in the report's notes.
+
+### Excel and PDF downloads — built
+`GET /analytics/reports/{id}/export?format=xlsx|pdf` (plus the report's own parameters) runs the report with the same permission
+check and returns a file; the screen's **Export Excel** / **Export PDF** buttons (next to Export CSV) call it with the parameters of the
+report currently on screen. `services/reports/export.py` builds both from the standard result, so every present and future report
+is downloadable with no per-report code. The workbook has real numbers and dates (not text), number formats per column type, frozen
+header, headline figures, notes, and a second sheet "Column guide" (the info-icon text). Text that starts with "=" is stored as text,
+never as a formula. The PDF is landscape A4 from `print_formats/analytics_report.html` through the existing WeasyPrint helper, with page
+numbers, Indian digit grouping and the same notes and guide. CSV stays a client-side export of the visible table.
+- *PDF needs WeasyPrint's native libraries* (Pango/GTK), which the Docker image has and a plain Windows Python does not; there the
+  endpoint answers 501 "PDF generation requires WeasyPrint" and the screen shows a plain message (the PDF helper now treats a failed library
+  load like a missing package). The PDF layout was checked by generating a file inside the project's backend image and viewing it.
+- *Tests:* 12 unit (grouping, cell formats, workbook contents, HTML escaping, file names) and 5 integration (workbook equals the report,
+  PDF path with the engine stubbed, 501 path, every report downloads as Excel, permission / format / unknown-report checks); e2e downloads a
+  real workbook and either a PDF or the friendly message.
+
+### Phase 3 — built (Wave 3: forward-looking)
+
+| Report | Id | Module |
+|---|---|---|
+| B16 Receivables Forecast | `receivables-forecast` | `services/reports/forecast.py` |
+| D2 13-week Cash Forecast | `cash-forecast-13-week` | `forecast.py` |
+| F5 Stock-Out Risk | `stock-out-risk` | `inventory.py` |
+| E9 Budget vs Actual by Month | `budget-vs-actual-monthly` | `budgeting.py` |
+
+All four are rule-based and print their assumptions in `notes[]`; nothing is statistical.
+
+- **B16** gives each open sales invoice an expected date = due date + the customer's usual delay (amount-weighted average of
+  receipt date − due date over the last 365 days) + an optional what-if shift (`extra_delay_days`, −60 to 180). Customers who
+  have never paid use the company average; if nobody has paid, the due date. Money already late is placed in the first
+  week. `view=customer` lists each customer's delay and where it came from.
+- **D2** = cash and bank balance on the date + B16 receipts − open purchase invoices paid on their due date (what-if
+  `payables_delay_days`) − unpaid TDS on its challan date (reuses I6) − the enabled **Recurring Commitments** on their due
+  dates (see below) − `weekly_other_outflow` (an extra figure the user may enter). It reports the lowest balance and the
+  first week cash goes negative.
+- **Recurring Commitment** (new master, Accounts > Accounts Setup > Recurring Commitments, `/m/recurring-commitment`): title, kind
+  (salary, rent, loan instalment, insurance, utilities, tax, other), amount, frequency (weekly / monthly / quarterly /
+  half-yearly / yearly), first due date, optional last due date, disabled flag. Served by the generic engine (no per-doctype
+  screen code); table `recurring_commitments` with row-level security (migration `0118_recurring_commitments`, after 0117).
+  `services/reports/commitments.py` turns each one into due dates in the forecast window (same day of the month, clamped in
+  shorter months; the last due date is included).
+- **F5** = units sold or consumed in the last N days (net of returns; same definition as F4) ÷ N → days of stock left. Risk is
+  *Out of stock* (nothing left but still selling), *Critical* (ends before the item's lead time) or *Low* (under the warning days).
+  Suggested order = pace × (lead time + warning days) − on hand.
+- **E9** spreads each submitted budget over the 12 months (its Monthly Distribution, else evenly) and compares with ledger
+  actuals; the forecast is a straight line (actual so far × days in year ÷ days elapsed). `view=account` flags projected
+  overspend (expenses) and shortfall (income); `budget_type` picks expense or income for the month view.
+
+**Limits recorded while building Phase 3**
+- *Commitments are only as good as what is recorded.* D2 now counts Recurring Commitments, but nobody has entered any yet in an
+  existing company, and a salary that varies month to month is entered at its usual amount. Role permissions for the new
+  doctype are created by `scripts.seed`; run it on an existing database so Accounts Manager / Accounts User can see the list
+  (System Manager already can). Merge note: migration 0118 follows 0117, so re-pointing 0117 (see its docstring) carries 0118 along.
+- *D2 leaves out* GST payments, advance tax, sales not yet invoiced, purchases not yet billed and TDS on future payments, and says so
+  in its notes. Expect it to be optimistic about cash.
+- *B16/D2 balances are as they stand now.* Open invoices are today's unpaid balances, so a past "as on" date moves only the week
+  boundaries (the same rule as C7). Credit notes and unallocated advances are not netted off.
+- *Delay history uses only receipts allocated to invoices* in a payment entry; settlements by journal entry do not count.
+- *F5 ignores open purchase orders and reserved stock*, and counts every warehouse together.
+- *E9 budgets set against a cost centre* are compared with the account's whole ledger balance, as the existing Budget Variance
+  screen does; a per-cost-centre split is not built. Distributions that do not add to 100% are scaled to the annual amount.
+- *The `decimal` parameter type* needed `step="any"` on the generic screen's number input, or the browser refuses cents.
+
+**Tests added:** 22 integration tests (`tests/integration/test_analytics_{receivables_forecast,cash_forecast,stock_out_risk,budget_monthly,access_wave3}.py`)
+and 6 unit tests (`tests/unit/test_forecast_helpers.py`), with hand-computed numbers (including boundary cases: a receipt exactly
+today, a stock cover of exactly the warning days, a half-elapsed month). All four are in the permission test, the company-isolation
+test (company A's payment history does not leak into company B's "company average"), and the row-level-security wrapper.
 
 ### Phase 2 — built (Wave 2: owner-grade analysis)
 
@@ -126,8 +202,8 @@ whole analytics suite is added to the row-level-security wrapper (`tests/rls/tes
 - *I6 reads the TDS ledger accounts*: credits are deductions, debits are deposits (a reversal also counts as a debit), applied
   oldest first; due on the 7th of the next month (30 April for March). Challan numbers and 1.5% a month interest are not calculated.
   The existing `TaxChallan` records income-tax challans, not TDS deposits, so it is not the source.
-- *The browser check was not run this time* (the Playwright connection failed); the existing "every report runs with default
-  parameters" spec covers the new reports automatically, and its floor was raised to 30.
+- *Browser check:* the existing "every report runs with default parameters" Playwright spec covers new reports automatically;
+  its floor is 30 after Phase 2 and 34 after Phase 3.
 
 ### Phase 0 and Phase 1
 

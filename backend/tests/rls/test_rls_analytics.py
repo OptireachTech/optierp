@@ -9,8 +9,16 @@ that company isolation holds in the database, not just in the queries' own WHERE
 
 from tests.integration.test_analytics_access import *  # noqa: F401,F403
 from tests.integration.test_analytics_access_wave2 import *  # noqa: F401,F403
+from tests.integration.test_analytics_access_wave3 import *  # noqa: F401,F403
+from tests.integration.test_analytics_budget_monthly import *  # noqa: F401,F403
+from tests.integration.test_analytics_cash_forecast import *  # noqa: F401,F403
+from tests.integration.test_analytics_recurring_commitments import *  # noqa: F401,F403
+from tests.integration.test_analytics_receivables_forecast import *  # noqa: F401,F403
+from tests.integration.test_analytics_stock_out_risk import *  # noqa: F401,F403
+from tests.integration.test_analytics_column_help import *  # noqa: F401,F403
 from tests.integration.test_analytics_alerts import *  # noqa: F401,F403
 from tests.integration.test_analytics_asset_schedule import *  # noqa: F401,F403
+from tests.integration.test_analytics_export import *  # noqa: F401,F403
 from tests.integration.test_analytics_financial_statements import *  # noqa: F401,F403
 from tests.integration.test_analytics_inventory_turnover import *  # noqa: F401,F403
 from tests.integration.test_analytics_msme import *  # noqa: F401,F403

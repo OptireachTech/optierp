@@ -40,7 +40,7 @@ def render_print_format(template_name: str, context: dict[str, Any]) -> str:
 def html_to_pdf(html: str) -> bytes:
     try:
         from weasyprint import HTML  # noqa: PLC0415 — optional heavy import
-    except ImportError as exc:
+    except (ImportError, OSError) as exc:  # OSError: WeasyPrint is installed but its native libraries are not
         raise PDFEngineUnavailable(
             "PDF generation requires WeasyPrint: pip install 'optireach-erp-backend[pdf]'"
         ) from exc

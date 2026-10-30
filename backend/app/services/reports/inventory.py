@@ -3,7 +3,7 @@
 import uuid
 from collections import defaultdict
 from datetime import date, timedelta
-from decimal import Decimal
+from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
 
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -374,12 +374,15 @@ _SALES_VOUCHERS = ("Delivery Note", "Sales Invoice")
 _CONSUMING_PURPOSES = ("Material Issue", "Manufacture")
 
 
-async def _cost_issued(db: AsyncSession, company_id: uuid.UUID, period: common.Period) -> dict[uuid.UUID, Decimal]:
-    """Cost of stock sold or consumed per item. Sales returns come back in as positive entries and
-    cancellations reverse the original, so both net off."""
+async def issued_by_item(
+    db: AsyncSession, company_id: uuid.UUID, period: common.Period, *, quantity: bool = False
+) -> dict[uuid.UUID, Decimal]:
+    """Cost (or, with ``quantity``, units) of stock sold or consumed per item. Sales returns come back in as
+    positive entries and cancellations reverse the original, so both net off."""
+    measure = StockLedgerEntry.actual_qty if quantity else StockLedgerEntry.stock_value_difference
     rows = (
         await db.execute(
-            select(StockLedgerEntry.item_id, -func.sum(StockLedgerEntry.stock_value_difference))
+            select(StockLedgerEntry.item_id, -func.sum(measure))
             .outerjoin(
                 StockEntry,
                 and_(StockLedgerEntry.voucher_type == "Stock Entry", StockEntry.id == StockLedgerEntry.voucher_id),
@@ -438,7 +441,7 @@ async def inventory_turnover(
         raise ValidationError("top_n must be at least 1")
     period = common.Period(from_date, to_date)
 
-    issued = await _cost_issued(db, company_id, period)
+    issued = await issued_by_item(db, company_id, period)
     opening = await _value_by_item(db, company_id, from_date - timedelta(days=1))
     closing = await _value_by_item(db, company_id, to_date)
     item_ids = set(issued) | set(opening) | set(closing)
@@ -530,4 +533,131 @@ async def inventory_turnover(
             *([f"Showing the top {top_n} of {len(rows)}; the totals cover all of them."] if len(rows) > top_n else []),
         ],
         chart=ChartHint(kind="bar", x="code", y=["turnover"]),
+    )
+
+
+# --- F5 Stock-Out Risk ------------------------------------------------------------------
+
+_RISK_ORDER = {"Out of stock": 0, "Critical": 1, "Low": 2}
+_TWO_PLACES = Decimal("0.01")
+
+
+@register_report(
+    id="stock-out-risk",
+    title="Stock-Out Risk",
+    description="Items that will run out soon at the recent selling pace: days of stock left, the date it runs "
+    "out, and how much to order to cover the supplier's lead time.",
+    category="Inventory",
+    permission=("Stock Ledger Entry", "report"),
+    params=(
+        Param("as_of", "As on", "date"),
+        Param("lookback_days", "Measure the selling pace over (days)", "int", default=30),
+        Param("cover_days", "Warn when stock lasts under (days)", "int", default=14),
+    ),
+)
+async def stock_out_risk(
+    db: AsyncSession,
+    company_id: uuid.UUID,
+    *,
+    as_of: date | None = None,
+    lookback_days: int = 30,
+    cover_days: int = 14,
+) -> ReportResult:
+    today = date.today()
+    as_of = as_of or today
+    if not 1 <= lookback_days <= 365:
+        raise ValidationError("lookback_days must be between 1 and 365")
+    if not 1 <= cover_days <= 365:
+        raise ValidationError("cover_days must be between 1 and 365")
+    period = common.Period(as_of - timedelta(days=lookback_days - 1), as_of)
+
+    used = {k: v for k, v in (await issued_by_item(db, company_id, period, quantity=True)).items() if v > ZERO}
+    on_hand: dict[uuid.UUID, Decimal] = defaultdict(Decimal)
+    for b in await stock_reports.stock_balance(db, company_id, as_of=None if as_of >= today else as_of):
+        on_hand[b.item_id] += b.actual_qty
+    items = (
+        {
+            i.id: i
+            for i in (
+                await db.execute(
+                    select(Item).where(
+                        Item.company_id == company_id, Item.disabled.is_(False), Item.id.in_(list(used))
+                    )
+                )
+            ).scalars()
+        }
+        if used
+        else {}
+    )
+
+    rows, counts = [], {risk: 0 for risk in _RISK_ORDER}
+    for item_id, item in items.items():
+        quantity = max(on_hand.get(item_id, ZERO), ZERO)
+        per_day = used[item_id] / lookback_days
+        cover = quantity * lookback_days / used[item_id]  # multiply first so exact cases stay exact
+        lead = item.lead_time_days or 0
+        if quantity <= ZERO:
+            risk, action = "Out of stock", "Out of stock while still selling: order immediately"
+        elif lead and cover < lead:
+            risk, action = "Critical", f"Runs out before a new order could arrive ({lead}-day lead time): order now"
+        elif cover < cover_days:
+            risk, action = "Low", "Stock is low for the current pace: plan a purchase"
+        else:
+            continue
+        counts[risk] += 1
+        order = (per_day * (lead + cover_days) - quantity).quantize(_TWO_PLACES, rounding=ROUND_CEILING)
+        rows.append(
+            {
+                "item_code": item.item_code,
+                "item_name": item.item_name,
+                "risk": risk,
+                "on_hand": quantity,
+                "sold_per_day": per_day.quantize(_TWO_PLACES, rounding=ROUND_HALF_UP),
+                "days_of_cover": money(cover) if quantity > ZERO else money(ZERO),
+                "runs_out_on": as_of + timedelta(days=int(cover)),
+                "lead_time_days": lead,
+                "suggested_order_qty": max(order, ZERO),
+                "action": action,
+            }
+        )
+    rows.sort(key=lambda r: (_RISK_ORDER[r["risk"]], r["days_of_cover"], r["item_code"]))
+    return ReportResult(
+        id="stock-out-risk",
+        title="Stock-Out Risk",
+        as_of=as_of,
+        filters={"lookback_days": lookback_days, "cover_days": cover_days},
+        columns=[
+            Column(key="item_code", label="Code"),
+            Column(key="item_name", label="Item"),
+            Column(key="risk", label="Risk"),
+            Column(key="on_hand", label="On hand", type="qty"),
+            Column(key="sold_per_day", label="Used per day", type="qty"),
+            Column(key="days_of_cover", label="Days of stock", type="qty"),
+            Column(key="runs_out_on", label="Runs out on", type="date"),
+            Column(key="lead_time_days", label="Lead time (days)", type="int"),
+            Column(key="suggested_order_qty", label="Suggested order", type="qty"),
+            Column(key="action", label="What to do"),
+        ],
+        rows=rows,
+        totals={
+            "items_selling": len(used),
+            "items_at_risk": len(rows),
+            "out_of_stock": counts["Out of stock"],
+            "critical": counts["Critical"],
+            "low": counts["Low"],
+        },
+        total_types={k: "int" for k in ("items_selling", "items_at_risk", "out_of_stock", "critical", "low")},
+        notes=[
+            f"Used per day = units sold or consumed in the last {lookback_days} days (net of sales returns) ÷ "
+            f"{lookback_days}. Days of stock = on hand ÷ used per day; the run-out date is that many days from the "
+            "'as on' date.",
+            "On hand counts every warehouse, so stock sitting in one warehouse hides a shortage in another.",
+            f"Out of stock = nothing on hand but sold in the period. Critical = stock ends before the item's lead time. "
+            f"Low = stock lasts under {cover_days} days.",
+            f"Suggested order = used per day × (lead time + {cover_days} days) − on hand, rounded up; open purchase "
+            "orders and reserved stock are not counted, so check what is already on order.",
+            "Only items sold or consumed in the period are checked, and a steady pace is assumed — seasonal items "
+            "and one-off big orders can distort it.",
+        ],
+        chart=ChartHint(kind="bar", x="item_code", y=["days_of_cover"]),
     )

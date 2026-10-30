@@ -4,7 +4,7 @@
 // the shared ReportTable. A new backend report appears here with no screen code.
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { api } from "@/api/client";
+import { api, downloadFile } from "@/api/client";
 import ReportTable from "@/components/shared/ReportTable.vue";
 import type { ErrorEnvelope } from "@/types/core";
 import type { ReportCatalogue, ReportInfo, ReportResult } from "@/types/analytics";
@@ -18,6 +18,8 @@ const values = reactive<Record<string, string | boolean>>({});
 const result = ref<ReportResult | null>(null);
 const loading = ref(false);
 const error = ref<ErrorEnvelope | null>(null);
+const lastParams = ref<Record<string, string | boolean>>({});
+const downloading = ref(false);
 
 const selected = computed<ReportInfo | undefined>(() =>
   catalogue.value.reports.find((r) => r.id === selectedId.value),
@@ -55,6 +57,7 @@ async function run(): Promise<void> {
       if (v !== "") params[k] = v;
     }
     result.value = (await api.get<ReportResult>(`/analytics/reports/${selectedId.value}`, { params })).data;
+    lastParams.value = params; // downloads repeat exactly what is on screen, not edits made since
   } catch (e) {
     result.value = null;
     error.value = e as ErrorEnvelope;
@@ -89,6 +92,29 @@ onMounted(async () => {
   if (typeof route.query.report === "string") applySelection(route.query.report);
   else if (catalogue.value.reports[0]) choose(catalogue.value.reports[0].id);
 });
+
+// Excel and PDF are built on the server from the same report (title, period, figures, notes, column guide).
+async function download(format: "xlsx" | "pdf"): Promise<void> {
+  const r = result.value;
+  if (!r || downloading.value) return;
+  downloading.value = true;
+  error.value = null;
+  try {
+    const query = new URLSearchParams(
+      Object.entries(lastParams.value).map(([k, v]) => [k, String(v)] as [string, string]),
+    );
+    query.set("format", format);
+    const stamp = r.as_of ?? r.to_date ?? "report";
+    await downloadFile(`/analytics/reports/${r.id}/export?${query}`, `${r.id}-${stamp}.${format}`);
+  } catch (e) {
+    const envelope = e as ErrorEnvelope;
+    error.value = String(envelope.detail).includes("501")
+      ? { ...envelope, detail: "PDF download is not available on this server (its PDF engine is not installed)." }
+      : envelope;
+  } finally {
+    downloading.value = false;
+  }
+}
 
 function exportCsv(): void {
   const r = result.value;
@@ -175,6 +201,7 @@ function exportCsv(): void {
                 :id="`param-${p.name}`"
                 v-model="values[p.name]"
                 :type="p.type === 'date' ? 'date' : p.type === 'int' || p.type === 'decimal' ? 'number' : 'text'"
+                :step="p.type === 'decimal' ? 'any' : undefined"
                 :required="p.required"
                 class="form-input"
               />
@@ -184,8 +211,14 @@ function exportCsv(): void {
 
           <p v-if="loading" class="text-sm text-gray-500">Running…</p>
           <template v-else-if="result">
-            <div v-if="result.status === 'ok' && result.rows.length" class="mb-2 text-right">
-              <button class="text-sm text-primary hover:underline" @click="exportCsv">Export CSV</button>
+            <div v-if="result.status === 'ok' && result.rows.length" class="mb-2 flex justify-end gap-4 text-sm">
+              <button class="text-primary hover:underline" @click="exportCsv">Export CSV</button>
+              <button class="text-primary hover:underline disabled:opacity-50" :disabled="downloading" @click="download('xlsx')">
+                Export Excel
+              </button>
+              <button class="text-primary hover:underline disabled:opacity-50" :disabled="downloading" @click="download('pdf')">
+                Export PDF
+              </button>
             </div>
             <ReportTable :report="result" />
           </template>

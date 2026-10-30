@@ -81,3 +81,34 @@ async def add_fiscal_year(company_id, year, start, end):
     async with tenant_session(company_id) as db:
         db.add(FiscalYear(company_id=uuid.UUID(company_id), year=year, year_start_date=start, year_end_date=end))
         await db.commit()
+
+
+async def bank_account(client, company, headers, name="HDFC Current"):
+    r = await client.get(f"{API}/companies/{company['id']}/chart-of-accounts", headers=headers)
+    group = next(a for a in r.json() if a["account_name"] == "Bank Accounts")
+    r = await client.post(
+        f"{API}/accounts",
+        json={"account_name": name, "parent_account_id": group["id"], "account_type": "Bank"},
+        headers=headers,
+    )
+    assert r.status_code == 201, r.text
+    return r.json()["id"]
+
+
+async def settle(client, headers, bank, invoice, posting_date, amount, *, party="Customer"):
+    """Receive (customer) or pay (supplier) ``amount`` against one invoice and submit the payment."""
+    receive = party == "Customer"
+    body = {
+        "posting_date": posting_date,
+        "payment_type": "Receive" if receive else "Pay",
+        "party_type": party,
+        "party_id": invoice["customer_id" if receive else "supplier_id"],
+        "paid_amount": amount,
+        "paid_to_id" if receive else "paid_from_id": bank,
+        "references": [{"reference_doctype": "Sales Invoice" if receive else "Purchase Invoice",
+                        "reference_id": invoice["id"], "allocated_amount": amount}],
+    }
+    r = await client.post(f"{API}/payment-entries", json=body, headers=headers)
+    assert r.status_code == 201, r.text
+    s = await client.post(f"{API}/payment-entries/{r.json()['id']}/submit", headers=headers)
+    assert s.status_code == 200, s.text

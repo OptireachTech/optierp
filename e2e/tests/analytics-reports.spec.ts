@@ -46,7 +46,7 @@ test("every report runs with its default parameters and shows a table or an empt
   await expect(nav(page)).toBeVisible();
   const buttons = nav(page).locator("button");
   const count = await buttons.count();
-  expect(count).toBeGreaterThanOrEqual(30); // 30 reports (Phases 1-2) + the not-tracked topics
+  expect(count).toBeGreaterThanOrEqual(34); // 34 reports (Phases 1-3) + the not-tracked topics
 
   const failures: string[] = [];
   for (let i = 0; i < count; i++) {
@@ -58,8 +58,25 @@ test("every report runs with its default parameters and shows a table or an empt
     if ((await errorBanner(page).count()) > 0) {
       failures.push(`${title}: ${await errorBanner(page).innerText()}`);
     }
+    // Every column heading carries an info icon that explains it.
+    const heads = await page.locator("thead th").count();
+    const tips = await page.locator("thead th [data-testid=info-tip]").count();
+    if (heads !== tips) failures.push(`${title}: ${tips} info icons for ${heads} columns`);
   }
   expect(failures, failures.join("\n")).toEqual([]);
+});
+
+test("hovering a column's info icon explains the column", async ({ page }) => {
+  await page.goto("/analytics-reports");
+  await open(page, "Cash & Bank Position");
+  const balance = page.locator("thead th", { hasText: "Balance" });
+  await balance.getByTestId("info-tip").hover();
+  const tip = page.getByTestId("info-tip-text");
+  await expect(tip).toBeVisible();
+  await expect(tip).toContainText("Debits minus credits");
+  await expect(tip).toContainText("Balance"); // the column name is the bubble's title
+  await page.mouse.move(5, 5);
+  await expect(tip).toHaveCount(0);
 });
 
 test("a not-tracked topic explains instead of showing numbers", async ({ page }) => {
@@ -98,6 +115,38 @@ test("Export CSV downloads the table that is on screen", async ({ page }) => {
   for await (const chunk of stream) chunks.push(chunk as Buffer);
   const header = Buffer.concat(chunks).toString("utf8").split("\n")[0];
   expect(header).toBe("Account,Type,Currency,Balance");
+});
+
+test("Export Excel downloads a real workbook of the report on screen", async ({ page }) => {
+  await page.goto("/analytics-reports");
+  await open(page, "Cash & Bank Position");
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export Excel" }).click();
+  const file = await download;
+  expect(file.suggestedFilename()).toMatch(/^cash-bank-position-\d{4}-\d\d-\d\d\.xlsx$/);
+  const stream = await file.createReadStream();
+  const chunks: Buffer[] = [];
+  for await (const chunk of stream) chunks.push(chunk as Buffer);
+  const bytes = Buffer.concat(chunks);
+  expect(bytes.subarray(0, 2).toString()).toBe("PK"); // an .xlsx file is a zip archive
+  expect(bytes.length).toBeGreaterThan(2000);
+});
+
+test("Export PDF downloads a PDF, or says plainly that the PDF engine is missing", async ({ page }) => {
+  await page.goto("/analytics-reports");
+  await open(page, "Cash & Bank Position");
+  const download = page.waitForEvent("download", { timeout: 10_000 }).catch(() => null);
+  await page.getByRole("button", { name: "Export PDF" }).click();
+  const file = await download;
+  if (file) {
+    expect(file.suggestedFilename()).toMatch(/\.pdf$/);
+    const stream = await file.createReadStream();
+    const chunks: Buffer[] = [];
+    for await (const chunk of stream) chunks.push(chunk as Buffer);
+    expect(Buffer.concat(chunks).subarray(0, 5).toString()).toBe("%PDF-");
+  } else {
+    await expect(errorBanner(page)).toContainText("PDF engine is not installed");
+  }
 });
 
 test("the period a report covers is shown even when the date boxes are left blank", async ({ page }) => {

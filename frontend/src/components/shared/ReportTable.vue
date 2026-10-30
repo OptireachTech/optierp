@@ -3,6 +3,7 @@
 // so a new report needs no screen code of its own.
 import { computed } from "vue";
 import { RouterLink } from "vue-router";
+import InfoTip from "@/components/shared/InfoTip.vue";
 import { formatCurrency, formatDate, formatNumber, formatQty } from "@/utils/format";
 import type { DrillLink, ReportColumn, ReportResult } from "@/types/analytics";
 
@@ -106,6 +107,7 @@ const drills = computed(() =>
                 :class="{ 'text-right': numeric(col) }"
               >
                 {{ col.label }}
+                <InfoTip v-if="col.help" :text="col.help" :title="col.label" floating />
               </th>
             </tr>
           </thead>

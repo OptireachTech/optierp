@@ -20,6 +20,9 @@ class Column(BaseModel):
     # When set, each row names its own format in this field (e.g. "money" or "int"), for
     # tables that mix amounts and counts in one column. ``type`` is the fallback.
     type_key: str | None = None
+    # Plain-language explanation shown behind the column's info icon. Filled in from
+    # services/reports/column_help.py when the report is run.
+    help: str | None = None
 
 
 class DrillLink(BaseModel):
