@@ -12,7 +12,7 @@ which is the only assertion that means anything.
 """
 
 import uuid
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 import pytest_asyncio
@@ -75,7 +75,7 @@ async def _obligation(company_id: str, entity_id: str, *, title: str, due: date,
 async def test_a_client_sees_their_own_position_without_an_account(ctx):
     client, company, headers = ctx
     entity_id = await _entity(client, headers)
-    await _obligation(company["id"], entity_id, title="AGM for FY 2025-26", due=date(2026, 9, 30))
+    await _obligation(company["id"], entity_id, title="AGM for FY 2025-26", due=date.today() + timedelta(days=60))  # always upcoming
     await _obligation(company["id"], entity_id, title="MSME-1 first half", due=date(2025, 10, 31))
 
     _user, link = await _invite(client, headers, entity_id, "priya@mango.example")
