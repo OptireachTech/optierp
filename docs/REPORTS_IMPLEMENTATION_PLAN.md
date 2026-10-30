@@ -73,9 +73,37 @@ Every report added later ships with at least one test against hand-computed numb
 
 ## Status (2026-10-30)
 
-**Phases 0 to 3 are built and tested, and the first batch of Phase 4** (the foundation, all 16 Wave-1 reports, all 13 Wave-2
-reports, the 4 Wave-3 forecasts and 4 Wave-4 reports — 38 registered reports in total). Phase 4 batch 1 is described first, then
-Phase 3, then Phase 2; Phase 1 follows.
+**Phases 0 to 3 are built and tested, and two batches of Phase 4** (the foundation, all 16 Wave-1 reports, all 13 Wave-2
+reports, the 4 Wave-3 forecasts and 12 Wave-4 reports — 46 registered reports in total). Phase 4 batch 2 is described first, then
+batch 1, Phase 3, Phase 2; Phase 1 follows.
+
+### Phase 4, batch 2 — built (smaller reports that need no product decision)
+
+| Report | Id | Module |
+|---|---|---|
+| B13 Sales Returns Analysis / C9 Purchase Returns Analysis | `sales-returns-analysis`, `purchase-returns-analysis` | `returns.py` |
+| C2 Supplier Concentration & Dependency | `supplier-concentration` | `concentration.py` |
+| B12 Discount & Price Realisation | `discount-realisation` | `pricing.py` |
+| D6 Unallocated / Advance Payments | `unallocated-payments` | `payments.py` |
+| E3 Common-Size Statements | `common-size-statements` | `common_size.py` |
+| F2 ABC Analysis, F6 Stock Movement Summary | `abc-analysis`, `stock-movement-summary` | `stock_analysis.py` |
+
+- **Shared work:** `dimensions.py` gained `dimension_parts` (the group-by selection, now shared by the analysis, returns and pricing
+  queries) and `summarise(returns=...)`, which splits credit / debit notes from ordinary invoices; `common.abc_class` is the one
+  definition of the 80 / 95 ABC lines.
+- **Returns** (B13, C9) list only the rows that have returns, against what was invoiced in the same period; the percentage can exceed
+  100 when a note undoes an earlier period's invoice. OptiERP records no return reason, so there is no breakdown by reason.
+- **C2** adds the Herfindahl index, top 1/5/10 shares and ABC class (the purchasing mirror of B3) and a second view of single-source
+  items (an item bought from only one supplier in the period; free-text lines have no item and are not checked).
+- **B12** compares each line's list price with the rate charged after the line discount; discounts given on a whole invoice are not
+  included, and a line with no list price counts as sold at its rate.
+- **D6** lists payment entries with a not-yet-allocated part, oldest first, with a side filter (received / paid).
+- **E3** shows the profit and loss as a percentage of income, or the balance sheet as a percentage of total assets, from the same
+  ledger reading as the comparative statements (unclosed profit appears on its own line so the balance sheet balances).
+- **F2** ranks items by cost of stock used (same definition as F4 and F5); **F6** rolls each item from opening quantity through bought,
+  sold, made / used and other movements to closing quantity and value, and ties to the Inventory Valuation quantities.
+- **Tests:** 20 integration tests (hand-computed, including permission and company-isolation) and 1 unit test; RLS wrapper updated; e2e count 46.
+- **B4** is not built separately: B3 already shows customer concentration (top shares and HHI).
 
 ### Phase 4, batch 1 — built (reports that need no product decision)
 

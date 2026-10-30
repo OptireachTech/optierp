@@ -203,3 +203,9 @@ def hhi(amounts: Iterable[Decimal]) -> Decimal | None:
     if total == ZERO:
         return None
     return sum(((a / total * HUNDRED) ** 2 for a in values), ZERO)
+
+
+def abc_class(share_before: Decimal) -> str:
+    """ABC class from the cumulative share (in %) held by everything ranked above: A while that is under 80%, B under
+    95%, C after. The row that crosses a line therefore still belongs to the higher class."""
+    return "A" if share_before < 80 else "B" if share_before < 95 else "C"

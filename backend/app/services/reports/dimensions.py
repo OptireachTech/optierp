@@ -46,10 +46,9 @@ class Aggregate:
     documents: int  # invoices, not counting credit / debit notes
 
 
-async def summarise(
-    db: AsyncSession, company_id: uuid.UUID, *, side: str, dimension: str, period: Period
-) -> dict[str, Aggregate]:
-    """Totals per dimension value for ``period``. ``side`` is "sales" or "purchase"."""
+def dimension_parts(side: str, dimension: str):
+    """The invoice and line models for ``side`` and, for ``dimension``, the id and display-name expressions and the
+    joins it needs (``(target, onclause, outer)`` tuples). Shared by the analysis, returns and pricing queries."""
     sales = side == "sales"
     invoice, line = (SalesInvoice, SalesInvoiceItem) if sales else (PurchaseInvoice, PurchaseInvoiceItem)
     party, party_fk = (Customer, invoice.customer_id) if sales else (Supplier, invoice.supplier_id)
@@ -90,17 +89,31 @@ async def summarise(
         key = name = func.to_char(invoice.posting_date, "YYYY-MM")
     else:
         raise ValueError(f"unknown dimension {dimension!r}")
+    return invoice, line, key, name, joins
+
+
+async def summarise(
+    db: AsyncSession, company_id: uuid.UUID, *, side: str, dimension: str, period: Period,
+    returns: bool | None = None,
+) -> dict[str, Aggregate]:
+    """Totals per dimension value for ``period``. ``side`` is "sales" or "purchase".
+
+    ``returns`` None adds credit / debit notes into the totals (net); True keeps only the notes (their amounts are
+    negative and ``documents`` counts the notes); False keeps only ordinary invoices."""
+    invoice, line, key, name, joins = dimension_parts(side, dimension)
 
     stmt = (
         select(
             key, name,
             func.coalesce(func.sum(line.base_net_amount), 0),
             func.coalesce(func.sum(line.qty), 0),
-            func.count(func.distinct(case((invoice.is_return.is_(False), invoice.id)))),
+            func.count(func.distinct(case((invoice.is_return.is_(bool(returns)), invoice.id)))),
         )
         .select_from(line)
         .join(invoice, invoice.id == line.invoice_id)
     )
+    if returns is not None:
+        stmt = stmt.where(invoice.is_return.is_(returns))
     for target, on, outer in joins:
         stmt = stmt.outerjoin(target, on) if outer else stmt.join(target, on)
     stmt = stmt.where(
