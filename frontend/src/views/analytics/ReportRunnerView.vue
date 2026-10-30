@@ -175,6 +175,7 @@ function exportCsv(): void {
                 :id="`param-${p.name}`"
                 v-model="values[p.name]"
                 :type="p.type === 'date' ? 'date' : p.type === 'int' || p.type === 'decimal' ? 'number' : 'text'"
+                :step="p.type === 'decimal' ? 'any' : undefined"
                 :required="p.required"
                 class="form-input"
               />

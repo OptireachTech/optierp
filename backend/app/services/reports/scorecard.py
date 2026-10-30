@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.accounts import PaymentEntry, SalesInvoice
 from app.schemas.report_envelope import Column, ReportResult
 from app.services.reports import common, financials
-from app.services.reports.common import ZERO, money
+from app.services.reports.common import money
 from app.services.reports.ratios import working_capital
 from app.services.reports.registry import Param, register_report
 

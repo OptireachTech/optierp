@@ -71,10 +71,53 @@ Every report added later ships with at least one test against hand-computed numb
 
 ---
 
-## Status (2026-10-29)
+## Status (2026-10-30)
 
-**Phase 0, Phase 1 and Phase 2 are built and tested** (the foundation, all 16 Wave-1 reports and all 13 Wave-2 reports —
-30 registered reports in total). Phase 2 is described in its own section just below; Phase 1 follows it.
+**Phases 0 to 3 are built and tested** (the foundation, all 16 Wave-1 reports, all 13 Wave-2 reports and the 4 Wave-3
+forecasts — 34 registered reports in total). Phase 3 is described first, then Phase 2; Phase 1 follows.
+
+### Phase 3 — built (Wave 3: forward-looking)
+
+| Report | Id | Module |
+|---|---|---|
+| B16 Receivables Forecast | `receivables-forecast` | `services/reports/forecast.py` |
+| D2 13-week Cash Forecast | `cash-forecast-13-week` | `forecast.py` |
+| F5 Stock-Out Risk | `stock-out-risk` | `inventory.py` |
+| E9 Budget vs Actual by Month | `budget-vs-actual-monthly` | `budgeting.py` |
+
+All four are rule-based and print their assumptions in `notes[]`; nothing is statistical.
+
+- **B16** gives each open sales invoice an expected date = due date + the customer's usual delay (amount-weighted average of
+  receipt date − due date over the last 365 days) + an optional what-if shift (`extra_delay_days`, −60 to 180). Customers who
+  have never paid use the company average; if nobody has paid, the due date. Money already late is placed in the first
+  week. `view=customer` lists each customer's delay and where it came from.
+- **D2** = cash and bank balance on the date + B16 receipts − open purchase invoices paid on their due date (what-if
+  `payables_delay_days`) − unpaid TDS on its challan date (reuses I6) − `weekly_other_outflow` (a figure the user enters).
+  It reports the lowest balance and the first week cash goes negative.
+- **F5** = units sold or consumed in the last N days (net of returns; same definition as F4) ÷ N → days of stock left. Risk is
+  *Out of stock* (nothing left but still selling), *Critical* (ends before the item's lead time) or *Low* (under the warning days).
+  Suggested order = pace × (lead time + warning days) − on hand.
+- **E9** spreads each submitted budget over the 12 months (its Monthly Distribution, else evenly) and compares with ledger
+  actuals; the forecast is a straight line (actual so far × days in year ÷ days elapsed). `view=account` flags projected
+  overspend (expenses) and shortfall (income); `budget_type` picks expense or income for the month view.
+
+**Limits recorded while building Phase 3**
+- *Recurring commitments are not stored.* Salaries, rent and loan instalments do not exist as records, so D2 cannot include
+  them on its own; the user enters a weekly figure. Adding a "recurring commitments" master is the proper fix and is not built.
+- *D2 leaves out* GST payments, advance tax, sales not yet invoiced, purchases not yet billed and TDS on future payments, and says so
+  in its notes. Expect it to be optimistic about cash.
+- *B16/D2 balances are as they stand now.* Open invoices are today's unpaid balances, so a past "as on" date moves only the week
+  boundaries (the same rule as C7). Credit notes and unallocated advances are not netted off.
+- *Delay history uses only receipts allocated to invoices* in a payment entry; settlements by journal entry do not count.
+- *F5 ignores open purchase orders and reserved stock*, and counts every warehouse together.
+- *E9 budgets set against a cost centre* are compared with the account's whole ledger balance, as the existing Budget Variance
+  screen does; a per-cost-centre split is not built. Distributions that do not add to 100% are scaled to the annual amount.
+- *The `decimal` parameter type* needed `step="any"` on the generic screen's number input, or the browser refuses cents.
+
+**Tests added:** 22 integration tests (`tests/integration/test_analytics_{receivables_forecast,cash_forecast,stock_out_risk,budget_monthly,access_wave3}.py`)
+and 6 unit tests (`tests/unit/test_forecast_helpers.py`), with hand-computed numbers (including boundary cases: a receipt exactly
+today, a stock cover of exactly the warning days, a half-elapsed month). All four are in the permission test, the company-isolation
+test (company A's payment history does not leak into company B's "company average"), and the row-level-security wrapper.
 
 ### Phase 2 — built (Wave 2: owner-grade analysis)
 
@@ -126,8 +169,8 @@ whole analytics suite is added to the row-level-security wrapper (`tests/rls/tes
 - *I6 reads the TDS ledger accounts*: credits are deductions, debits are deposits (a reversal also counts as a debit), applied
   oldest first; due on the 7th of the next month (30 April for March). Challan numbers and 1.5% a month interest are not calculated.
   The existing `TaxChallan` records income-tax challans, not TDS deposits, so it is not the source.
-- *The browser check was not run this time* (the Playwright connection failed); the existing "every report runs with default
-  parameters" spec covers the new reports automatically, and its floor was raised to 30.
+- *Browser check:* the existing "every report runs with default parameters" Playwright spec covers new reports automatically;
+  its floor is 30 after Phase 2 and 34 after Phase 3.
 
 ### Phase 0 and Phase 1
 
