@@ -203,8 +203,9 @@ HELP: dict[str, dict[str, str]] = {
         "receipts": "Customer payments expected that week (see Receivables Forecast).",
         "supplier_payments": "Open supplier bills expected to be paid that week, on their due dates plus any delay you entered.",
         "tax_deposits": "Unpaid TDS due to be deposited that week.",
-        "other_spend": "The weekly amount you typed in for salary, rent, instalments and similar costs.",
-        "closing": "Opening cash plus receipts minus supplier payments, TDS deposits and other spend.",
+        "commitments": "Recurring commitments (salary, rent, loan instalments and so on, from the Recurring Commitment list) falling due that week.",
+        "other_spend": "The extra weekly amount you typed in for costs that are neither open bills nor recorded commitments.",
+        "closing": "Opening cash plus receipts minus supplier payments, TDS deposits, commitments and extra spend.",
         "status": "Cash short when the closing balance is below zero, otherwise OK.",
     },
     "working-capital-cycle": {

@@ -101,8 +101,15 @@ All four are rule-based and print their assumptions in `notes[]`; nothing is sta
   have never paid use the company average; if nobody has paid, the due date. Money already late is placed in the first
   week. `view=customer` lists each customer's delay and where it came from.
 - **D2** = cash and bank balance on the date + B16 receipts − open purchase invoices paid on their due date (what-if
-  `payables_delay_days`) − unpaid TDS on its challan date (reuses I6) − `weekly_other_outflow` (a figure the user enters).
-  It reports the lowest balance and the first week cash goes negative.
+  `payables_delay_days`) − unpaid TDS on its challan date (reuses I6) − the enabled **Recurring Commitments** on their due
+  dates (see below) − `weekly_other_outflow` (an extra figure the user may enter). It reports the lowest balance and the
+  first week cash goes negative.
+- **Recurring Commitment** (new master, Accounts > Accounts Setup > Recurring Commitments, `/m/recurring-commitment`): title, kind
+  (salary, rent, loan instalment, insurance, utilities, tax, other), amount, frequency (weekly / monthly / quarterly /
+  half-yearly / yearly), first due date, optional last due date, disabled flag. Served by the generic engine (no per-doctype
+  screen code); table `recurring_commitments` with row-level security (migration `0118_recurring_commitments`, after 0117).
+  `services/reports/commitments.py` turns each one into due dates in the forecast window (same day of the month, clamped in
+  shorter months; the last due date is included).
 - **F5** = units sold or consumed in the last N days (net of returns; same definition as F4) ÷ N → days of stock left. Risk is
   *Out of stock* (nothing left but still selling), *Critical* (ends before the item's lead time) or *Low* (under the warning days).
   Suggested order = pace × (lead time + warning days) − on hand.
@@ -111,8 +118,10 @@ All four are rule-based and print their assumptions in `notes[]`; nothing is sta
   overspend (expenses) and shortfall (income); `budget_type` picks expense or income for the month view.
 
 **Limits recorded while building Phase 3**
-- *Recurring commitments are not stored.* Salaries, rent and loan instalments do not exist as records, so D2 cannot include
-  them on its own; the user enters a weekly figure. Adding a "recurring commitments" master is the proper fix and is not built.
+- *Commitments are only as good as what is recorded.* D2 now counts Recurring Commitments, but nobody has entered any yet in an
+  existing company, and a salary that varies month to month is entered at its usual amount. Role permissions for the new
+  doctype are created by `scripts.seed`; run it on an existing database so Accounts Manager / Accounts User can see the list
+  (System Manager already can). Merge note: migration 0118 follows 0117, so re-pointing 0117 (see its docstring) carries 0118 along.
 - *D2 leaves out* GST payments, advance tax, sales not yet invoiced, purchases not yet billed and TDS on future payments, and says so
   in its notes. Expect it to be optimistic about cash.
 - *B16/D2 balances are as they stand now.* Open invoices are today's unpaid balances, so a past "as on" date moves only the week

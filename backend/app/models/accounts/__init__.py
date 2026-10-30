@@ -7,6 +7,11 @@ Everything is re-exported here so existing imports
 """
 
 from app.models.accounts.budget import Budget, BudgetAccount, PeriodClosingVoucher
+from app.models.accounts.commitments import (
+    COMMITMENT_FREQUENCIES,
+    COMMITMENT_KINDS,
+    RecurringCommitment,
+)
 from app.models.accounts.common import (
     CHARGE_TYPES,
     CM_CLASSES,
@@ -95,6 +100,7 @@ __all__ = [
     "PaymentEntry", "PaymentEntryReference", "PaymentEntryDeduction", "BankTransaction",
     "AdvanceGstAdjustment",
     "Budget", "BudgetAccount", "PeriodClosingVoucher",
+    "RecurringCommitment", "COMMITMENT_FREQUENCIES", "COMMITMENT_KINDS",
     "Subscription", "SubscriptionPlan", "SubscriptionPlanDetail",
     "BILLING_INTERVALS", "GENERATE_AT", "SUBSCRIPTION_STATUSES",
     "ShareType", "Shareholder", "ShareTransfer",

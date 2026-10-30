@@ -19,6 +19,7 @@ from app.models.accounts import (
 )
 from app.models.selling import Customer
 from app.schemas.report_envelope import ChartHint, Column, DrillLink, ReportResult
+from app.services.reports import commitments
 from app.services.reports.common import ZERO, money
 from app.services.reports.registry import Param, register_report
 from app.services.reports.tds import tds_payable_vs_deposited
@@ -396,12 +397,20 @@ async def supplier_payments(
     return weekly, later, overdue
 
 
+def _commitments_note(found: list[commitments.Commitment]) -> str:
+    if not found:
+        return ("Recurring commitments: none fall due in these weeks. Record salary, rent and loan instalments under "
+                "Accounts > Recurring Commitment to include them.")
+    parts = [f"{c.title} ({c.frequency.lower()}, {money(c.amount)} x {len(c.due_dates)})" for c in found]
+    return "Recurring commitments counted on their due dates: " + "; ".join(parts) + "."
+
+
 @register_report(
     id="cash-forecast-13-week",
     title="13-week Cash Forecast",
     description="Week-by-week projection of cash and bank: today's balance, plus the receipts expected from "
-    "customers, less supplier payments, TDS deposits and a fixed weekly spend you can enter. Shows the week "
-    "cash would run out, if any.",
+    "customers, less supplier payments, TDS deposits, your recurring commitments (salary, rent, instalments) "
+    "and any extra weekly spend you enter. Shows the week cash would run out, if any.",
     category="Cash & liquidity",
     permission=("GL Entry", "report"),
     params=(
@@ -409,7 +418,7 @@ async def supplier_payments(
         Param("weeks", "Weeks ahead", "int", default=13),
         Param("extra_delay_days", "What-if: customers pay later by (days)", "int", default=0),
         Param("payables_delay_days", "What-if: you pay suppliers later by (days)", "int", default=0),
-        Param("weekly_other_outflow", "Other spend per week (salary, rent, EMI…)", "decimal", default=0),
+        Param("weekly_other_outflow", "Extra spend per week (not in recurring commitments)", "decimal", default=0),
     ),
 )
 async def cash_forecast_13_week(
@@ -439,6 +448,13 @@ async def cash_forecast_13_week(
         db, company_id, as_of=as_of, weeks=weeks, delay_days=payables_delay_days
     )
 
+    horizon_end = as_of + timedelta(days=7 * weeks - 1)
+    due_commitments = await commitments.due_commitments(db, company_id, as_of, horizon_end)
+    committed = [ZERO] * weeks
+    for c in due_commitments:
+        for due_date in c.due_dates:
+            committed[_week_index(due_date, as_of)] += c.amount
+
     tds = [ZERO] * weeks
     tds_report = await tds_payable_vs_deposited(db, company_id, as_of=as_of)
     for r in tds_report.rows:
@@ -450,7 +466,7 @@ async def cash_forecast_13_week(
     first_short = None
     for k in range(weeks):
         start = receipts.week_start(k)
-        out = payables[k] + tds[k] + weekly_other_outflow
+        out = payables[k] + tds[k] + committed[k] + weekly_other_outflow
         week_opening = balance
         balance = balance + receipts.weekly[k] - out
         short = balance < ZERO
@@ -467,6 +483,7 @@ async def cash_forecast_13_week(
                 "receipts": money(receipts.weekly[k]),
                 "supplier_payments": money(payables[k]),
                 "tax_deposits": money(tds[k]),
+                "commitments": money(committed[k]),
                 "other_spend": money(weekly_other_outflow),
                 "closing": money(balance),
                 "status": "Cash short" if short else "OK",
@@ -477,8 +494,8 @@ async def cash_forecast_13_week(
         return None if k is None else rows[k]["bucket"]
 
     notes = [
-        "Closing cash = opening cash + expected receipts − supplier payments − TDS deposits − other spend, week by "
-        "week. Opening cash is the cash and bank balance on the 'as on' date.",
+        "Closing cash = opening cash + expected receipts − supplier payments − TDS deposits − recurring commitments "
+        "− extra spend, week by week. Opening cash is the cash and bank balance on the 'as on' date.",
         "Receipts: each open sales invoice is expected on its due date + the customer's usual delay"
         + (f" + {extra_delay_days} day(s) (what-if)" if extra_delay_days else "")
         + f" — see Receivables Forecast. {_delay_note(receipts)}",
@@ -487,10 +504,11 @@ async def cash_forecast_13_week(
         + ". Anything already past due is paid in the first week.",
         "TDS deposits: unpaid TDS is deposited on its challan due date (7th of the next month; 30 April for March), "
         "or in the first week if that date has passed.",
-        (f"Other spend: {money(weekly_other_outflow)} each week, as entered."
+        _commitments_note(due_commitments),
+        (f"Extra spend: {money(weekly_other_outflow)} each week, as entered, on top of the commitments."
          if weekly_other_outflow else
-         "Other spend: none entered. Salaries, rent, loan instalments and other recurring costs are not recorded as "
-         "commitments in OptiERP, so enter a weekly amount to include them."),
+         "Extra spend: none entered. Costs that are neither open bills nor recorded as recurring commitments are not "
+         "in this forecast; enter a weekly amount to include them."),
         "Not forecast: GST payments, advance tax, sales not yet invoiced, purchases not yet billed, and TDS on "
         "future payments. A forecast built only from open invoices is usually optimistic about cash.",
     ]
@@ -510,7 +528,8 @@ async def cash_forecast_13_week(
             Column(key="receipts", label="Receipts", type="money"),
             Column(key="supplier_payments", label="Supplier payments", type="money"),
             Column(key="tax_deposits", label="TDS deposits", type="money"),
-            Column(key="other_spend", label="Other spend", type="money"),
+            Column(key="commitments", label="Recurring commitments", type="money"),
+            Column(key="other_spend", label="Extra spend", type="money"),
             Column(key="closing", label="Closing cash", type="money"),
             Column(key="status", label="Status"),
         ],
@@ -520,6 +539,7 @@ async def cash_forecast_13_week(
             "total_receipts": money(sum(receipts.weekly, ZERO)),
             "total_supplier_payments": money(sum(payables, ZERO)),
             "total_tax_deposits": money(sum(tds, ZERO)),
+            "total_commitments": money(sum(committed, ZERO)),
             "total_other_spend": money(weekly_other_outflow * weeks),
             "closing_cash": money(balance),
             "lowest_cash": money(lowest[0]),

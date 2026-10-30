@@ -12,6 +12,7 @@ from tests.integration.test_analytics_access_wave2 import *  # noqa: F401,F403
 from tests.integration.test_analytics_access_wave3 import *  # noqa: F401,F403
 from tests.integration.test_analytics_budget_monthly import *  # noqa: F401,F403
 from tests.integration.test_analytics_cash_forecast import *  # noqa: F401,F403
+from tests.integration.test_analytics_recurring_commitments import *  # noqa: F401,F403
 from tests.integration.test_analytics_receivables_forecast import *  # noqa: F401,F403
 from tests.integration.test_analytics_stock_out_risk import *  # noqa: F401,F403
 from tests.integration.test_analytics_column_help import *  # noqa: F401,F403

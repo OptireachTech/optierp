@@ -8,6 +8,8 @@ rest of the simple-master long tail here.
 from __future__ import annotations
 
 from app.models.accounts import (
+    COMMITMENT_FREQUENCIES,
+    COMMITMENT_KINDS,
     Account,
     Bank,
     BankAccount,
@@ -19,6 +21,7 @@ from app.models.accounts import (
     ModeOfPayment,
     PaymentTermsTemplate,
     PaymentTermsTemplateDetail,
+    RecurringCommitment,
     Shareholder,
     ShareType,
     SubscriptionPlan,
@@ -642,6 +645,44 @@ register(
             FieldSpec("enabled", "Enabled", "Check", in_list=True),
         ),
         list_fields=("mode_name", "type", "enabled"),
+    )
+)
+
+async def _validate_recurring_commitment(db, descriptor, obj, user):  # noqa: ANN001 — engine hook signature
+    """A commitment must be a positive amount, and cannot end before it starts."""
+    if obj.amount is None or obj.amount <= 0:
+        raise ValidationError("Amount must be greater than zero", field="amount")
+    if obj.end_date is not None and obj.end_date < obj.start_date:
+        raise ValidationError("End date cannot be before the start date", field="end_date")
+
+
+register(
+    DocTypeDescriptor(
+        name="Recurring Commitment",
+        slug="recurring-commitment",
+        model=RecurringCommitment,
+        title_field="title",
+        naming="field:title",
+        group="Accounts",
+        permission_name="Recurring Commitment",
+        permissions={"Accounts Manager": _ACCOUNTS_MANAGER, "Accounts User": _ACCOUNTS_USER},
+        fields=(
+            FieldSpec("title", "Title", "Data", required=True, in_list=True, span=2, unique=True,
+                      help="What it is, for example 'Office rent' or 'HDFC term loan'."),
+            FieldSpec("kind", "Kind", "Select", options="\n".join(COMMITMENT_KINDS), in_list=True),
+            FieldSpec("amount", "Amount", "Currency", required=True, in_list=True,
+                      help="The amount paid each time."),
+            FieldSpec("frequency", "Frequency", "Select", options="\n".join(COMMITMENT_FREQUENCIES), in_list=True),
+            FieldSpec("start_date", "First due date", "Date", required=True, in_list=True,
+                      help="Later payments fall on the same day of the month (or the last day of a shorter month)."),
+            FieldSpec("end_date", "Last due date", "Date", in_list=True,
+                      help="Leave empty if it continues indefinitely."),
+            FieldSpec("disabled", "Disabled", "Check", in_list=True,
+                      help="A disabled commitment is left out of the cash forecast."),
+            FieldSpec("remarks", "Remarks", "Text", span=2),
+        ),
+        list_fields=("title", "kind", "amount", "frequency", "start_date", "end_date", "disabled"),
+        hooks={"validate": _validate_recurring_commitment},
     )
 )
 

@@ -13,7 +13,7 @@
 > analytics catalogue (`GET /analytics/reports`); see `docs/REPORTS_IMPLEMENTATION_PLAN.md` for ids and files.
 > Wave 1: A2, A6, B2, B3, B7, B8, C3, C7, D1, D3, E5, E7, F1, F3, F7, I1.
 > Wave 2: A1, A3, B1, C1, C8, D4, E1, E2, F4, G1, H1, I2, I6.
-> Wave 3: B16, D2, E9 (monthly view; no per-cost-centre split yet), F5. D2 has no recurring commitments to draw on — see the plan.
+> Wave 3: B16, D2, E9 (monthly view; no per-cost-centre split yet), F5. D2 draws on the new Recurring Commitment master (salary, rent, instalments); see the plan.
 > The tables in §3 are left as originally proposed; each built report's scope and limits are in its `notes[]`.
 
 ---
