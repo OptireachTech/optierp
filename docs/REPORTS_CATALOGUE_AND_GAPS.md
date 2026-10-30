@@ -9,7 +9,7 @@
 > `backend/app/services/{financial_reports,stock_reports,manufacturing_reports,asset_reports,gst_returns,tds_returns,gstr2b_recon,dunning,statements}`,
 > the tax workspace, and the SQLAlchemy models.
 
-> **Build status (2026-10-30).** 54 of the 83 proposed reports below are now built and registered in the
+> **Build status (2026-10-30).** 61 of the 83 proposed reports below are now built and registered in the
 > analytics catalogue (`GET /analytics/reports`); see `docs/REPORTS_IMPLEMENTATION_PLAN.md` for ids and files.
 > Wave 1: A2, A6, B2, B3, B7, B8, C3, C7, D1, D3, E5, E7, F1, F3, F7, I1.
 > Wave 2: A1, A3, B1, C1, C8, D4, E1, E2, F4, G1, H1, I2, I6.
@@ -17,6 +17,7 @@
 > Wave 4 (first batch): G7, H2, I4, I8 (the ones that need no product decision; I9, I10 and E11 are not built).
 > Wave 4 (second batch): B12, B13, C2, C9, D6, E3, F2, F6. B4 (customer concentration) is already covered by B3, which shows the top 1/5/10 shares and the HHI.
 > Wave 4 (third batch, document chains): B5, B6, B9, B10, B11, B14, C4, C5, C6.
+> Wave 4 (fourth batch, banking, costing, stock control): D5, D7, E4, E6, E8, F8, F9. E12 (voucher register) is already covered by the Day Book report.
 > The tables in §3 are left as originally proposed; each built report's scope and limits are in its `notes[]`.
 
 ---

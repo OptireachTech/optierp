@@ -73,9 +73,35 @@ Every report added later ships with at least one test against hand-computed numb
 
 ## Status (2026-10-30)
 
-**Phases 0 to 3 are built and tested, and three batches of Phase 4** (the foundation, all 16 Wave-1 reports, all 13 Wave-2
-reports, the 4 Wave-3 forecasts and 21 Wave-4 reports — 55 registered reports in total). Phase 4 batch 3 is described first, then
-batch 2, batch 1, Phase 3, Phase 2; Phase 1 follows.
+**Phases 0 to 3 are built and tested, and four batches of Phase 4** (the foundation, all 16 Wave-1 reports, all 13 Wave-2
+reports, the 4 Wave-3 forecasts and 28 Wave-4 reports — 62 registered reports in total). Phase 4 batch 4 is described first, then
+batches 3, 2 and 1, Phase 3, Phase 2; Phase 1 follows.
+
+### Phase 4, batch 4 — built (banking, costing, stock control)
+
+| Report | Id | Module |
+|---|---|---|
+| D5 Payment Mode Analysis | `payment-mode-analysis` | `services/reports/banking.py` |
+| D7 Bank Reconciliation Ageing | `bank-reconciliation-ageing` | `banking.py` |
+| E4 Cost Centre / Branch P&L | `cost-centre-pnl` | `costing.py` |
+| E6 Break-Even Analysis | `break-even-analysis` | `costing.py` |
+| E8 Price vs Cost Margin Watch | `margin-watch` | `stock_checks.py` |
+| F8 Stock Reconciliation Variance | `stock-reconciliation-variance` | `stock_checks.py` |
+| F9 Negative Stock & Valuation Anomalies | `stock-anomalies` | `stock_checks.py` |
+
+- **D5** splits payment entries by mode of payment (overall or by month; receipts or payments); payments with no mode are grouped together.
+  **D7** reuses the existing bank reconciliation statement for every bank account and ages what has not cleared, flagging payments older
+  than 90 days as stale-cheque risks.
+- **E4** groups income and expense by the cost centre on each ledger line (summary, or account by cost centre); shared costs are not
+  allocated. **E6** sorts expenses into variable and fixed from each account's contribution-margin class (`cm_class`, the planning module's
+  classes) and computes contribution margin, break-even sales, margin of safety and operating leverage; unclassified expenses are
+  treated as fixed or variable by parameter.
+- **E8** compares each item's latest selling price with its current valuation cost and the cost some days ago, flagging low margins,
+  selling below cost and cost-driven margin falls, with the price that would restore a target margin. **F8** aggregates stock
+  reconciliation lines by item (shortage, gain, shrinkage %; opening-stock entries excluded by default). **F9** lists negative stock,
+  stock carried with no value, and receipt-rate swings.
+- **E12 (voucher register)** is not built separately: the Day Book already lists every voucher with a type filter.
+- **Tests:** 12 integration tests (hand-computed, including permission and company-isolation); RLS wrapper updated; e2e count 62.
 
 ### Phase 4, batch 3 — built (sales and purchase document chains, customers)
 
