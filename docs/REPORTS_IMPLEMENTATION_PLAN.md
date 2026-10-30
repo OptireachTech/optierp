@@ -73,9 +73,39 @@ Every report added later ships with at least one test against hand-computed numb
 
 ## Status (2026-10-30)
 
-**Phases 0 to 3 are built and tested, and two batches of Phase 4** (the foundation, all 16 Wave-1 reports, all 13 Wave-2
-reports, the 4 Wave-3 forecasts and 12 Wave-4 reports — 46 registered reports in total). Phase 4 batch 2 is described first, then
-batch 1, Phase 3, Phase 2; Phase 1 follows.
+**Phases 0 to 3 are built and tested, and three batches of Phase 4** (the foundation, all 16 Wave-1 reports, all 13 Wave-2
+reports, the 4 Wave-3 forecasts and 21 Wave-4 reports — 55 registered reports in total). Phase 4 batch 3 is described first, then
+batch 2, batch 1, Phase 3, Phase 2; Phase 1 follows.
+
+### Phase 4, batch 3 — built (sales and purchase document chains, customers)
+
+| Report | Id | Module |
+|---|---|---|
+| B9 Quotation Funnel | `quotation-funnel` | `services/reports/sales_flow.py` |
+| B14 Campaign Performance | `campaign-performance` | `sales_flow.py` |
+| B10 Order-to-Cash Cycle Time | `order-to-cash-cycle` | `sales_flow.py` |
+| B11 On-Time Delivery Performance | `on-time-delivery` | `sales_flow.py` |
+| C5 Supplier Delivery Performance | `supplier-delivery-performance` | `purchase_flow.py` |
+| C6 Goods Received Not Billed (and billed not received) | `goods-received-not-billed` | `purchase_flow.py` |
+| C4 Purchase Price Variance | `purchase-price-variance` | `purchase_flow.py` |
+| B5 Customer Profitability, B6 New / Repeat / Lapsed Customers | `customer-profitability`, `customer-lifecycle` | `customers.py` |
+
+- **The document links are the source of truth.** A quotation becomes an order through `SalesOrder.quotation_id`; deliveries and
+  invoices follow an order through the order-item links on their lines (`sales_order_item_id`, `delivery_note_item_id`); receipts
+  and bills follow a purchase order and receipt through `purchase_order_item_id` / `purchase_receipt_item_id`. Documents made without
+  those links are not followed, and each report says so.
+- **B9** funnel stages (raised, ordered, delivered in full, invoiced in full, still open, lost), by stage, campaign or customer. "Lost"
+  means expired or past its valid-till date without an order; no loss reason is recorded.
+- **B10** per order: days quote→order, order→first delivery, delivery→first invoice, invoice→last payment, and quote-to-cash; averages
+  count only orders that have both ends of a step. **B11 / C5** compare each delivery or receipt line with the promised or expected
+  date (counting lines, not quantities); C5 also shows the actual lead time against the item's own set lead time.
+- **C6** lists receipt lines not yet billed (the accrual) valued at the receipt rate, with ageing; the second view lists invoices for
+  stock items with no receipt linked. Purchase invoices in OptiERP do not update stock, so "billed not received" means "no linked receipt".
+- **C4** per item: lowest / highest / average / latest rate paid, which supplier charged what, and the saving had everything been bought
+  at the lowest rate. **B5** values cost at each item's latest stock valuation rate (as Item Profitability does) and flags free-text and
+  service lines that have no cost. **B6** needs the invoice history; customers carried over from another system can look new.
+- **Tests:** 15 integration tests (hand-computed, including permission and company-isolation) with a new fixture module
+  `tests/integration/analytics_flow.py`; RLS wrapper updated; e2e count 55.
 
 ### Phase 4, batch 2 — built (smaller reports that need no product decision)
 

@@ -26,6 +26,10 @@ from tests.integration.test_analytics_pricing import *  # noqa: F401,F403
 from tests.integration.test_analytics_common_size import *  # noqa: F401,F403
 from tests.integration.test_analytics_unallocated_payments import *  # noqa: F401,F403
 from tests.integration.test_analytics_stock_analysis import *  # noqa: F401,F403
+from tests.integration.test_analytics_access_batch3 import *  # noqa: F401,F403
+from tests.integration.test_analytics_sales_flow import *  # noqa: F401,F403
+from tests.integration.test_analytics_purchase_flow import *  # noqa: F401,F403
+from tests.integration.test_analytics_customers import *  # noqa: F401,F403
 from tests.integration.test_analytics_alerts import *  # noqa: F401,F403
 from tests.integration.test_analytics_asset_schedule import *  # noqa: F401,F403
 from tests.integration.test_analytics_export import *  # noqa: F401,F403
