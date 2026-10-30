@@ -76,6 +76,15 @@ Every report added later ships with at least one test against hand-computed numb
 **Phases 0 to 3 are built and tested** (the foundation, all 16 Wave-1 reports, all 13 Wave-2 reports and the 4 Wave-3
 forecasts — 34 registered reports in total). Phase 3 is described first, then Phase 2; Phase 1 follows.
 
+### Column explanations (info icons) — built
+Every column heading in a report table has an "i" icon; hovering (or focusing, or tapping) it shows what the column means.
+The text lives in one file, `backend/app/services/reports/column_help.py` (`HELP[report_id][column_key]`, a few `COMMON` keys, and a
+pattern for the generated period columns of the comparative statements). It is attached to `Column.help` when a report is run
+through the API, and the screen draws it with the shared `InfoTip` component (new `floating` mode so a scrolling table does not
+clip the bubble). **A new report must add its columns to `column_help.py`**: `tests/integration/test_analytics_column_help.py`
+runs every report, and every choice of its choice parameters, and fails on any column with no (or a one-line) explanation.
+Summary tiles above the table do not have icons yet; their meaning is in the report's notes.
+
 ### Phase 3 — built (Wave 3: forward-looking)
 
 | Report | Id | Module |

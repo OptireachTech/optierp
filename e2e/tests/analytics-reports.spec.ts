@@ -58,8 +58,25 @@ test("every report runs with its default parameters and shows a table or an empt
     if ((await errorBanner(page).count()) > 0) {
       failures.push(`${title}: ${await errorBanner(page).innerText()}`);
     }
+    // Every column heading carries an info icon that explains it.
+    const heads = await page.locator("thead th").count();
+    const tips = await page.locator("thead th [data-testid=info-tip]").count();
+    if (heads !== tips) failures.push(`${title}: ${tips} info icons for ${heads} columns`);
   }
   expect(failures, failures.join("\n")).toEqual([]);
+});
+
+test("hovering a column's info icon explains the column", async ({ page }) => {
+  await page.goto("/analytics-reports");
+  await open(page, "Cash & Bank Position");
+  const balance = page.locator("thead th", { hasText: "Balance" });
+  await balance.getByTestId("info-tip").hover();
+  const tip = page.getByTestId("info-tip-text");
+  await expect(tip).toBeVisible();
+  await expect(tip).toContainText("Debits minus credits");
+  await expect(tip).toContainText("Balance"); // the column name is the bubble's title
+  await page.mouse.move(5, 5);
+  await expect(tip).toHaveCount(0);
 });
 
 test("a not-tracked topic explains instead of showing numbers", async ({ page }) => {

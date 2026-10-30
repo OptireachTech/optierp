@@ -17,7 +17,7 @@ from app.core.permissions import has_permission
 from app.core.security import CurrentUser, get_current_user, get_tenant_db
 from app.schemas.report_envelope import NotTrackedInfo, ReportCatalogue, ReportResult
 from app.services import reports as _reports  # noqa: F401  (import registers the reports)
-from app.services.reports import registry
+from app.services.reports import column_help, registry
 from app.services.reports.gaps import NOT_TRACKED, not_tracked_result
 
 router = APIRouter(prefix="/analytics", tags=["analytics: reports"])
@@ -75,4 +75,4 @@ async def run_report(
     if not await has_permission(db, current_user, doctype, action):
         raise PermissionDeniedError(f"Insufficient permissions: requires '{action}' on {doctype}")
     params = registry.parse_params(report, dict(request.query_params))
-    return await report.fn(db, _company(current_user), **params)
+    return column_help.attach(await report.fn(db, _company(current_user), **params))

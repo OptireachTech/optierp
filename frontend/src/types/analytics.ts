@@ -8,6 +8,8 @@ export interface ReportColumn {
   label: string;
   type: ColumnType;
   type_key?: string | null;
+  // Plain-language explanation shown behind the column's info icon.
+  help?: string | null;
 }
 
 export interface DrillLink {
