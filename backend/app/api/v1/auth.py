@@ -34,6 +34,23 @@ def _set_refresh_cookie(response: Response, token: str) -> None:
     )
 
 
+async def _company_for_session(db: AsyncSession, user: User, requested) -> object:
+    """The company a new session is scoped to.
+
+    The token's ``company_id`` is what ``get_tenant_db`` hands to RLS, so it must be a
+    company the user actually holds a role in. A company asked for explicitly without
+    one is refused (as ``/switch-company`` already did); a stale *default* company falls
+    back to no company rather than a token that is inside it with no roles
+    (docs/SECURITY_AUDIT_2026-11-13.md C1).
+    """
+    company_id = requested or user.default_company_id
+    if company_id is None or await get_user_roles(db, user.id, company_id):
+        return company_id
+    if requested:
+        raise PermissionDeniedError("You do not have access to this company")
+    return None
+
+
 async def _token_response(
     db: AsyncSession, user: User, company_id, acting_company_id=None
 ) -> TokenResponse:
@@ -62,7 +79,7 @@ async def login(
     payload: LoginRequest, response: Response, db: Annotated[AsyncSession, Depends(get_db)]
 ) -> TokenResponse:
     user = await user_service.authenticate(db, payload.email, payload.password)
-    company_id = payload.company_id or user.default_company_id
+    company_id = await _company_for_session(db, user, payload.company_id)
     token = await auth_sessions.issue_refresh_token(db, user.id)
     _set_refresh_cookie(response, token)
     return await _token_response(db, user, company_id)
@@ -85,7 +102,7 @@ async def refresh(
     new_token, user_id = await auth_sessions.rotate_refresh_token(db, refresh_token)
     user = await user_service.get_user(db, user_id)
     _set_refresh_cookie(response, new_token)
-    return await _token_response(db, user, user.default_company_id)
+    return await _token_response(db, user, await _company_for_session(db, user, None))
 
 
 @router.post(

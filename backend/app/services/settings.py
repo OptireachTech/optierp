@@ -5,7 +5,7 @@ import uuid
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import DuplicateError, NotFoundError
+from app.core.exceptions import DuplicateError, NotFoundError, PermissionDeniedError
 from app.core.security import CurrentUser
 from app.models.core import (
     Currency,
@@ -79,8 +79,15 @@ async def list_roles(db: AsyncSession) -> list[Role]:
 
 
 async def upsert_role_permission(
-    db: AsyncSession, payload: RolePermissionUpsert, user: CurrentUser
+    db: AsyncSession, payload: RolePermissionUpsert, user: CurrentUser, scope: uuid.UUID | None = None
 ) -> RolePermission:
+    """``scope`` is ``permissions.admin_scope``: a company admin's rows always land in their
+    own company. Left as given, the default ``company_id=None`` would write the row every
+    tenant falls back to (docs/SECURITY_AUDIT_2026-11-13.md C2)."""
+    if scope is not None:
+        if payload.company_id not in (None, scope):
+            raise PermissionDeniedError("You can only change permissions for your own company")
+        payload = payload.model_copy(update={"company_id": scope})
     perm = await db.scalar(
         select(RolePermission).where(
             RolePermission.role == payload.role,
@@ -99,8 +106,13 @@ async def upsert_role_permission(
     return perm
 
 
-async def list_role_permissions(db: AsyncSession, role: str | None = None) -> list[RolePermission]:
+async def list_role_permissions(
+    db: AsyncSession, role: str | None = None, scope: uuid.UUID | None = None
+) -> list[RolePermission]:
+    """A company admin sees the platform defaults plus their own company's rows."""
     stmt = select(RolePermission).order_by(RolePermission.role, RolePermission.doctype)
+    if scope is not None:
+        stmt = stmt.where(RolePermission.company_id.is_(None) | (RolePermission.company_id == scope))
     if role:
         stmt = stmt.where(RolePermission.role == role)
     return list((await db.execute(stmt)).scalars().all())

@@ -44,6 +44,37 @@ async def get_user_roles(
     return list((await db.execute(stmt)).scalars().all())
 
 
+async def is_platform_admin(db: AsyncSession, user_id: uuid.UUID) -> bool:
+    """True only for a ``System Manager`` granted with ``company_id IS NULL``.
+
+    Not answerable from the token: ``CurrentUser.roles`` merges global and company-scoped
+    grants, and every company's creator holds a *company-scoped* System Manager. Anything
+    that reaches past one company — platform-wide roles, global permission rows, users of
+    other companies — must be gated on this, not on ``SUPERUSER_ROLE in user.roles``
+    (docs/SECURITY_AUDIT_2026-11-13.md C1-C3).
+    """
+    stmt = (
+        select(UserRole.user_id)
+        .where(
+            UserRole.user_id == user_id,
+            UserRole.role == SUPERUSER_ROLE,
+            UserRole.company_id.is_(None),
+        )
+        .limit(1)
+    )
+    return (await db.scalar(stmt)) is not None
+
+
+async def admin_scope(db: AsyncSession, user: CurrentUser) -> uuid.UUID | None:
+    """The company an administrative action is confined to, or ``None`` for the platform
+    admin (unconfined). Everyone else is confined to the company their token is for."""
+    if await is_platform_admin(db, user.id):
+        return None
+    if user.company_id is None:
+        raise PermissionDeniedError("An active company is required")
+    return user.company_id
+
+
 async def has_permission(
     db: AsyncSession,
     user: CurrentUser,
