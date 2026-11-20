@@ -6,9 +6,15 @@ from fastapi import APIRouter, Depends, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
-from app.core.exceptions import PermissionDeniedError
+from app.core.exceptions import AuthenticationError, PermissionDeniedError
 from app.core.permissions import get_user_roles
-from app.core.rate_limit import rate_limit_login, rate_limit_refresh
+from app.core.rate_limit import (
+    check_account_lockout,
+    clear_login_failures,
+    rate_limit_login,
+    rate_limit_refresh,
+    record_login_failure,
+)
 from app.core.security import CurrentUser, create_access_token, get_current_user, get_refresh_token_from_cookie
 from app.core.database import get_db, set_company_context
 from app.models.core import User
@@ -78,7 +84,13 @@ async def _token_response(
 async def login(
     payload: LoginRequest, response: Response, db: Annotated[AsyncSession, Depends(get_db)]
 ) -> TokenResponse:
-    user = await user_service.authenticate(db, payload.email, payload.password)
+    await check_account_lockout(payload.email)
+    try:
+        user = await user_service.authenticate(db, payload.email, payload.password)
+    except AuthenticationError:
+        await record_login_failure(payload.email)
+        raise
+    await clear_login_failures(payload.email)
     company_id = await _company_for_session(db, user, payload.company_id)
     token = await auth_sessions.issue_refresh_token(db, user.id)
     _set_refresh_cookie(response, token)

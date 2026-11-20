@@ -55,6 +55,15 @@ class Settings(BaseSettings):
     auth_rate_limit_enabled: bool = True
     auth_rate_limit_attempts: int = 10
     auth_rate_limit_window_seconds: int = 60
+    # Per-account lockout (audit H2): failed sign-ins for one email, from any number of
+    # IPs, lock that email for the rest of the window. Same response for unknown emails.
+    login_lockout_attempts: int = 5
+    login_lockout_window_seconds: int = 900
+    # Reverse proxies whose X-Forwarded-For / -Proto are believed (audit H2): comma-separated
+    # IPs or CIDRs, e.g. the nginx container's address. Empty = trust no one, so a client
+    # reaching uvicorn directly can never choose its own IP. Never "*" while the backend
+    # port is reachable from anywhere but the proxy.
+    trusted_proxy_ips: str = ""
 
     # Privacy Phase 2 — the two rate-limiting surfaces the architecture doc's own
     # table deferred to "the phase that ships the surface it protects": a single

@@ -14,6 +14,7 @@ from app.api.v1.router import api_v1_router
 from app.core.config import get_settings
 from app.core.exceptions import AppError
 from app.core.logging import configure_logging, get_logger, new_trace_id
+from app.core.rate_limit import install_proxy_headers
 from app.core.scheduler import shutdown_scheduler, start_scheduler
 from app.core.websocket import ws_manager
 from app.services.audit import request_ip_var
@@ -171,6 +172,9 @@ def create_app() -> FastAPI:
         return {"status": "ok"}
 
     app.include_router(api_v1_router, prefix=settings.api_v1_prefix)
+    # Last, so it is the outermost layer: the trace/audit middleware, every rate limiter
+    # and the portal access log must all see the real client, not the proxy (audit H2).
+    install_proxy_headers(app, settings.trusted_proxy_ips)
     return app
 
 

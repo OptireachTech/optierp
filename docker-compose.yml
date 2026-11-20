@@ -61,6 +61,10 @@ services:
       ALLOWED_ORIGINS: "http://localhost:5173,http://localhost:8080"
       REFRESH_COOKIE_SECURE: "false"
       ENVIRONMENT: "development"
+      # Only nginx (the frontend service's fixed address below) may set the client IP via
+      # X-Forwarded-For. Requests to the published :8000 arrive from the Docker gateway,
+      # are not trusted, and cannot spoof it. Audit H2.
+      TRUSTED_PROXY_IPS: "172.28.0.10"
       # Email → Mailhog (dev). Swap for a real provider (SES/SendGrid) in prod.
       SMTP_HOST: "mailhog"
       SMTP_PORT: "1025"
@@ -132,9 +136,22 @@ services:
     build: ./frontend
     ports:
       - "8080:80"
+    networks:
+      default:
+        # Fixed so the backend can trust exactly this address (TRUSTED_PROXY_IPS).
+        ipv4_address: 172.28.0.10
     depends_on:
       backend:
         condition: service_healthy
+
+# A fixed subnet so nginx can have a fixed address the backend trusts (audit H2).
+# Changing this on an existing stack needs `docker compose down` once: compose will not
+# alter the subnet of a network that already exists.
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.28.0.0/24
 
 volumes:
   pgdata:
