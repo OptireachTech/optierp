@@ -6,7 +6,8 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.permissions import require_permission
+from app.core.exceptions import NotFoundError
+from app.core.permissions import admin_scope, is_platform_admin, require_permission
 from app.core.security import CurrentUser, get_current_user, get_tenant_db
 from app.schemas.core import SystemSettingResponse, SystemSettingUpsert
 from app.services import module_flags as module_flags_service
@@ -74,15 +75,18 @@ async def update_module_flags(
     response_model=SystemSettingResponse,
     summary="Upsert a setting",
     description="Stores a JSON value under a key, instance-wide (company_id null) or "
-    "per company. Example: `{'key': 'print_settings', 'value': {'paper_size': 'A4'}}`",
+    "per company. Only the platform administrator may write instance-wide values or "
+    "another company's; a company administrator's write always lands in their own "
+    "company. Example: `{'key': 'print_settings', 'value': {'paper_size': 'A4'}}`",
 )
 async def upsert_setting(
     payload: SystemSettingUpsert,
     current_user: Annotated[CurrentUser, Depends(require_permission("System Settings", "write"))],
     db: Annotated[AsyncSession, Depends(get_tenant_db)],
 ) -> SystemSettingResponse:
+    scope = await admin_scope(db, current_user)
     return SystemSettingResponse.model_validate(
-        await settings_service.upsert_setting(db, payload, current_user)
+        await settings_service.upsert_setting(db, payload, current_user, scope=scope)
     )
 
 
@@ -90,7 +94,8 @@ async def upsert_setting(
     "/{key}",
     response_model=SystemSettingResponse,
     summary="Get a setting",
-    description="Resolves a setting key; a company-scoped value overrides the instance default.",
+    description="Resolves a setting key; a company-scoped value overrides the instance default. "
+    "`company_id` other than the caller's own is honoured for the platform administrator only.",
 )
 async def get_setting(
     key: str,
@@ -98,5 +103,12 @@ async def get_setting(
     db: Annotated[AsyncSession, Depends(get_tenant_db)],
     company_id: Annotated[uuid.UUID | None, Query()] = None,
 ) -> SystemSettingResponse:
+    if (
+        company_id is not None
+        and company_id != current_user.company_id
+        and not await is_platform_admin(db, current_user.id)
+    ):
+        # 404, not 403: whether another company has this setting is not this caller's business.
+        raise NotFoundError(f"Setting '{key}' not found")
     setting = await settings_service.get_setting(db, key, company_id or current_user.company_id)
     return SystemSettingResponse.model_validate(setting)
