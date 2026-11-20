@@ -22,6 +22,8 @@ export interface TokenResponse {
   full_name: string;
   company_id: string | null;
   roles: string[];
+  /** Someone else chose this password (added to a team, or reset): change it first. */
+  must_change_password?: boolean;
 }
 
 export interface DocumentMeta {

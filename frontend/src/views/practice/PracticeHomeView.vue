@@ -10,6 +10,9 @@ import type { ErrorEnvelope } from "@/types/core";
 import {
   CONSTITUTION_LABEL,
   SERVICE_LABEL,
+  SOURCE_SYSTEMS,
+  panFromGstin,
+  taxIdProblem,
   type Constitution,
   type FirmType,
   type PracticeClientCreate,
@@ -55,14 +58,13 @@ const form = reactive<PracticeClientCreate>({
   notes: null,
 });
 
-const SOURCES = [
-  { value: "tally", label: "Tally" },
-  { value: "busy", label: "Busy" },
-  { value: "zoho", label: "Zoho Books" },
-  { value: "marg", label: "Marg" },
-  { value: "excel", label: "Excel / other" },
-  { value: "none", label: "Starting fresh" },
-];
+const SOURCES = SOURCE_SYSTEMS;
+const taxProblem = computed(() => taxIdProblem(form.gstin, form.pan));
+function onGstin(value: string): void {
+  form.gstin = value.toUpperCase();
+  const pan = panFromGstin(form.gstin);
+  if (pan && !form.pan) form.pan = pan;
+}
 
 const canSecretarial = computed(() => ["company", "llp"].includes(form.constitution));
 const canItr = computed(() => form.constitution === "company");
@@ -317,7 +319,10 @@ onMounted(async () => {
     <div v-if="showAdd" class="fixed inset-0 z-40 flex items-center justify-center bg-black/30 p-4" @click.self="showAdd = false">
       <div class="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-xl bg-white p-6 shadow-xl">
         <h2 class="text-lg font-semibold text-gray-900">Add a client</h2>
-        <p class="mt-1 text-sm text-gray-500">An existing client you are bringing across from another system.</p>
+        <p class="mt-1 text-sm text-gray-500">
+          A client who is not on OptiERP. You hold their records. If they already use OptiERP, use
+          <b>Connect a business on OptiERP</b> instead.
+        </p>
 
         <div class="mt-5 grid gap-4 sm:grid-cols-2">
           <label class="block text-sm sm:col-span-2">
@@ -344,13 +349,15 @@ onMounted(async () => {
           </label>
           <label class="block text-sm">
             <span class="font-medium text-gray-700">GSTIN</span>
-            <input v-model="form.gstin" maxlength="15" class="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm uppercase" />
+            <input :value="form.gstin" maxlength="15" class="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm uppercase"
+                   data-testid="client-gstin" @input="onGstin(($event.target as HTMLInputElement).value)" />
+            <span class="mt-1 block text-xs text-gray-500">Fills in the PAN for you.</span>
           </label>
           <label v-if="canSecretarial" class="block text-sm">
             <span class="font-medium text-gray-700">{{ form.constitution === "llp" ? "LLPIN" : "CIN" }}</span>
             <input v-model="form.cin" maxlength="21" class="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm uppercase" />
           </label>
-          <label class="block text-sm">
+          <label v-if="form.source_system !== 'none'" class="block text-sm">
             <span class="font-medium text-gray-700">Migration cut-off date</span>
             <input v-model="form.cut_off_date" type="date" class="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm" />
           </label>
@@ -381,12 +388,13 @@ onMounted(async () => {
           </p>
         </div>
 
+        <p v-if="taxProblem" class="mt-4 text-sm text-red-600" data-testid="tax-id-problem">{{ taxProblem }}</p>
         <p v-if="addError" class="mt-4 rounded-md bg-red-50 p-3 text-sm text-red-700">{{ addError }}</p>
         <div class="mt-6 flex justify-end gap-3">
           <button class="rounded-md px-4 py-2 text-sm text-gray-700 hover:bg-gray-100" @click="showAdd = false">Cancel</button>
           <button
             class="rounded-md bg-primary px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
-            :disabled="creating || !form.client_name.trim() || form.services.length === 0"
+            :disabled="creating || !form.client_name.trim() || form.services.length === 0 || !!taxProblem"
             data-testid="create-client"
             @click="createClient"
           >

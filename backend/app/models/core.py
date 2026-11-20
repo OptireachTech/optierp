@@ -119,6 +119,11 @@ class User(Base, DocumentMixin):
         UUID(as_uuid=True), ForeignKey("companies.id", use_alter=True, name="fk_user_default_company")
     )
     last_login: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
+    # Set when someone else chose the password (team member added or reset); the app
+    # sends the person to change it before anything else. Migration 0121.
+    must_change_password: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false"), nullable=False
+    )
 
     # user_roles also carries owner/modified_by FKs to users — name the join column
     roles: Mapped[list["UserRole"]] = relationship(

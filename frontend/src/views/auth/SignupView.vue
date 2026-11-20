@@ -8,7 +8,15 @@ import { brand } from "@/brand";
 import { useAuthStore } from "@/stores/auth";
 import type { ErrorEnvelope, TokenResponse } from "@/types/core";
 import type { OrgType, SignupPayload } from "@/types/organisation";
-import { CONSTITUTION_LABEL, SERVICE_LABEL, type Constitution, type Service } from "@/types/practice";
+import {
+  CONSTITUTION_LABEL,
+  SERVICE_LABEL,
+  SOURCE_SYSTEMS,
+  panFromGstin,
+  taxIdProblem,
+  type Constitution,
+  type Service,
+} from "@/types/practice";
 
 const router = useRouter();
 const auth = useAuthStore();
@@ -36,10 +44,22 @@ const form = reactive<SignupPayload>({
   gstin: null,
   pan: null,
   services: ["books", "gst"],
+  source_system: "tally",
   signup_code: null,
 });
 const confirm = ref("");
 const isBusiness = computed(() => form.org_type === "business");
+
+// How the business is starting decides its checklist: an import and a tie-out against
+// the old system, or customers, products and opening balances for one starting fresh.
+const starting = ref<"moving" | "fresh">("moving");
+const MOVING_FROM = SOURCE_SYSTEMS.filter((s) => s.value !== "none");
+const taxProblem = computed(() => (isBusiness.value ? taxIdProblem(form.gstin, form.pan) : ""));
+function onGstin(value: string): void {
+  form.gstin = value.toUpperCase();
+  const pan = panFromGstin(form.gstin);
+  if (pan && !form.pan) form.pan = pan;
+}
 
 function allowed(s: Service): boolean {
   if (s === "secretarial") return ["company", "llp"].includes(form.constitution);
@@ -63,6 +83,7 @@ const canSubmit = computed(
     form.password.length >= 8 &&
     form.password === confirm.value &&
     (!isBusiness.value || form.services.length > 0) &&
+    !taxProblem.value &&
     (!codeRequired.value || !!form.signup_code),
 );
 
@@ -73,6 +94,7 @@ async function submit(): Promise<void> {
     const resp = await api.post<TokenResponse>("/auth/signup", {
       ...form,
       services: isBusiness.value ? form.services : [],
+      source_system: isBusiness.value ? (starting.value === "fresh" ? "none" : form.source_system) : null,
     });
     auth.applyToken(resp.data);
     auth.initialized = true;
@@ -146,11 +168,36 @@ onMounted(async () => {
               </div>
               <div>
                 <label class="form-label">GSTIN</label>
-                <input v-model="form.gstin" maxlength="15" class="form-input uppercase" />
+                <input :value="form.gstin" maxlength="15" class="form-input uppercase" data-testid="gstin"
+                       @input="onGstin(($event.target as HTMLInputElement).value)" />
               </div>
               <div>
                 <label class="form-label">PAN</label>
                 <input v-model="form.pan" maxlength="10" class="form-input uppercase" />
+              </div>
+            </div>
+            <p v-if="taxProblem" class="text-xs text-red-600" data-testid="tax-id-problem">{{ taxProblem }}</p>
+            <div>
+              <div class="form-label">How are you starting?</div>
+              <div class="grid gap-2 sm:grid-cols-2">
+                <button type="button" class="rounded-md border px-3 py-2 text-left text-sm"
+                        :class="starting === 'moving' ? 'border-primary bg-primary/5' : 'border-gray-200'"
+                        data-testid="start-moving" @click="starting = 'moving'">
+                  <span class="font-medium">Moving from other software</span>
+                  <span class="block text-xs text-gray-500">Bring your ledgers, parties, stock and balances across.</span>
+                </button>
+                <button type="button" class="rounded-md border px-3 py-2 text-left text-sm"
+                        :class="starting === 'fresh' ? 'border-primary bg-primary/5' : 'border-gray-200'"
+                        data-testid="start-fresh" @click="starting = 'fresh'">
+                  <span class="font-medium">Starting fresh</span>
+                  <span class="block text-xs text-gray-500">New business, or no accounting software until now.</span>
+                </button>
+              </div>
+              <div v-if="starting === 'moving'" class="mt-2">
+                <label class="form-label" for="src">Moving from</label>
+                <select id="src" v-model="form.source_system" class="form-input" data-testid="source-system">
+                  <option v-for="s in MOVING_FROM" :key="s.value" :value="s.value">{{ s.label }}</option>
+                </select>
               </div>
             </div>
             <div>

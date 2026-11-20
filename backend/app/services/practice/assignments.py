@@ -72,6 +72,19 @@ async def assigned_client_ids(db: AsyncSession, firm_id: uuid.UUID, user_id: uui
 async def can_see(db: AsyncSession, user: CurrentUser, client: PracticeClient) -> bool:
     if await is_partner(db, user, client.company_id):
         return True
+    if client.relationship == "self":
+        # A business's own checklist: everyone on its team (an own role there, not a
+        # role projected for a visiting advisor).
+        from app.services.organisation import DELEGATED_ROLES  # noqa: PLC0415
+
+        roles = set(
+            (
+                await db.scalars(
+                    select(UserRole.role).where(UserRole.user_id == user.id, UserRole.company_id == client.company_id)
+                )
+            ).all()
+        )
+        return bool(roles - DELEGATED_ROLES)
     return client.id in await assigned_client_ids(db, client.company_id, user.id)
 
 

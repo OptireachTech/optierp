@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
-from app.core.exceptions import AuthenticationError, PermissionDeniedError
+from app.core.exceptions import AuthenticationError, PermissionDeniedError, ValidationError
 from app.core.permissions import get_user_roles
 from app.core.rate_limit import (
     check_account_lockout,
@@ -15,10 +15,17 @@ from app.core.rate_limit import (
     rate_limit_refresh,
     record_login_failure,
 )
-from app.core.security import CurrentUser, create_access_token, get_current_user, get_refresh_token_from_cookie
+from app.core.security import (
+    CurrentUser,
+    create_access_token,
+    get_current_user,
+    get_refresh_token_from_cookie,
+    hash_password,
+    verify_password,
+)
 from app.core.database import get_db, set_company_context
 from app.models.core import User
-from app.schemas.auth import LoginRequest, SwitchCompanyRequest, TokenResponse
+from app.schemas.auth import ChangePasswordRequest, LoginRequest, SwitchCompanyRequest, TokenResponse
 from app.schemas.common import MessageResponse
 from app.schemas.organisation import SignupIn, SignupOptions
 from app.schemas.core import UserResponse
@@ -72,6 +79,7 @@ async def _token_response(
         full_name=user.full_name,
         company_id=company_id,
         roles=roles,
+        must_change_password=bool(getattr(user, "must_change_password", False)),
     )
 
 
@@ -147,6 +155,35 @@ async def refresh(
     user = await user_service.get_user(db, user_id)
     _set_refresh_cookie(response, new_token)
     return await _token_response(db, user, await _company_for_session(db, user, None))
+
+
+@router.post(
+    "/change-password",
+    response_model=TokenResponse,
+    summary="Change your own password",
+    description="Needs the current password. Signs the account out everywhere else (every "
+    "other refresh token is revoked) and returns a fresh session for this one. Clears "
+    "`must_change_password`.",
+    dependencies=[Depends(rate_limit_login)],
+)
+async def change_password(
+    payload: ChangePasswordRequest,
+    response: Response,
+    current_user: Annotated[CurrentUser, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> TokenResponse:
+    user = await user_service.get_user(db, current_user.id)
+    if not verify_password(payload.current_password, user.hashed_password):
+        raise ValidationError("Your current password is not right", field="current_password")
+    if payload.new_password == payload.current_password:
+        raise ValidationError("Choose a password different from the current one", field="new_password")
+    user.hashed_password = hash_password(payload.new_password)
+    user.must_change_password = False
+    await auth_sessions.revoke_all_for_user(db, user.id, reason="password_changed")
+    await db.commit()
+    token = await auth_sessions.issue_refresh_token(db, user.id)
+    _set_refresh_cookie(response, token)
+    return await _token_response(db, user, current_user.company_id, current_user.acting_company_id)
 
 
 @router.post(

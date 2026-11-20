@@ -487,3 +487,65 @@ Staff assignment (partner only) is a projection, like engagements:
 accounting work of an Accounts Manager (Data Migration, GST/TDS returns, income tax, payments,
 masters, assets, banking), because a connected CA could otherwise do almost nothing. `Practice
 Accountant` gets the same, plus sales, purchase and stock.
+
+## 13. Smoothing pass (2026-11-20): end to end without help
+
+The walkthrough after §12 showed that every piece existed but a tester still got stuck or saw
+things they should not. What changed, and why:
+
+### 13.1 Trust problems fixed first
+
+| Found | Fix |
+|---|---|
+| A new business owner opening **Companies** saw every company on the server (23 in the dev DB: other businesses, CA firms), and could open and **edit** any of them by id. `companies` carries no RLS; the service treated any company's System Manager as the platform admin (the C1–C3 pattern). | `company.list_companies` filters to companies the user holds a role in unless `is_platform_admin`; `get_company_for` gives the same 404 for "no role here" as for "does not exist" (read, update, chart of accounts). Test fails on the old code. |
+| Nobody could change their password; team members kept the one their owner typed. | `POST /auth/change-password` (signs out every other session). `users.must_change_password` (migration 0121) is set when a member is added or reset; the router sends them to `/change-password` before anything else. |
+| A forgotten password was a dead end (no email). | Team → **Reset password**: a new server-generated temporary password, every session revoked, change forced. Only for accounts whose home company is this organisation, so one organisation cannot take over an account another relies on. |
+| A business's accountant had a Getting started tile that failed (Practice Client permission was partner/staff only). | `Accounts Manager` and `Company Secretary` get read/write and `Accounts User` gets read on Practice Client (seed). `assignments.can_see` lets a business's own team see its `self` row; other organisations still see nothing. |
+
+### 13.2 The flow
+
+* **How are you starting?** Sign-up asks a business whether it is moving from other software or
+  starting fresh (`source_system`, `none` = fresh). A practice already chose this per client.
+* **Two checklists, one engine.** Each item has `start`: `migrate`, `fresh` or both. Fresh
+  businesses get bank account, customers and suppliers, products, opening balances (N/A allowed)
+  and the first invoice, mostly checked automatically. Migrating ones get import, clean import,
+  tie-out and the parity checks. Changing "Data comes from" on Details swaps them.
+* **Business details** is the first item: PAN, GSTIN and CIN edited on the Details tab.
+  * GSTIN and PAN are format-checked and must agree; a blank PAN is read off the GSTIN.
+  * For a managed client or a business's own row they are copied onto the books company, which is
+    what GST returns read. A connected business's company record stays the business's own.
+  * Identity fields need `Company` write: an owner or partner, not an accountant or staff.
+* **Next step** box at the top of every checklist: the first open item, with Go / Pass / N/A.
+  Letterhead moved to Books, so the data comes before the cosmetics.
+* **Way back**:
+  * "Go →" remembers the step (sessionStorage).
+  * A business sees a green "Getting started · Now: … ← Back" bar.
+  * The practice's blue client bar now also names the step.
+* **Getting started** renders in place at `/getting-started` with the business's own menu (no more
+  "Practice / Clients" sidebar); the launcher shows "Continue setting up" until the list is done.
+* **Landing**: practice users sign in to `/practice`; Team and Advisors are hidden from non-admins.
+* "Go →" on the import opens the upload (`/data-migration/imports`), not the statistics page.
+
+### 13.3 Verified
+
+* `tests/rls/test_rls_onboarding_smoothing.py` (4 tests): company isolation (fails on the old
+  code), forced change and reset rules, a business team working a fresh checklist and owner-only
+  GSTIN that reaches the books company, sign-up tax-id checks.
+* **Browser, all 15 checks passed** (`e2e/out/onboarding-smooth/`):
+  * **Business starting fresh:** the PAN fills from the GSTIN; the fresh checklist appears; the
+    next step and the bar back work; Companies shows one row.
+  * **Accountant:** forced to change the password at first sign-in and again after a reset; cannot
+    edit the GSTIN.
+  * **CA client from Tally:** imports the real Tally fixture, and the import step turns green.
+  * **Tie-out:** both party balances match; opening stock and Tally's ₹18,000 opening difference
+    show as *only here*.
+  * **Staff:** after choosing a password, they land on Practice.
+
+### 13.4 Still open
+
+* **Email:** no invitations or password-reset emails. The owner or partner hands over passwords;
+  an owner who forgets theirs needs us.
+* **No MFA**, and no backup/export for a tester leaving.
+* **Connected business:** its constitution defaults to company until edited.
+* **Tie-out matches by ledger name.** Party ledgers match because they come in as named
+  parties; a renamed group needs the mapping.

@@ -177,6 +177,13 @@ _SECRETARIAL_PERMISSIONS: list[tuple[str, str, list[str]]] = [
     # Practice staff work on assigned clients: answer checklists and run tie-outs, but
     # neither add clients nor see unassigned ones (the service filters by assignment).
     ("Practice Staff", "Practice Client", ["read", "write", "report"]),
+    # A business's own Getting started checklist is a Practice Client row too (relationship
+    # "self"). Its accountant does the import and tie-out, its company secretary the
+    # secretarial items, and data entry can at least follow along. Visibility is still
+    # decided by assignments.can_see: a self row is visible inside its own business only.
+    ("Accounts Manager", "Practice Client", ["read", "write", "report"]),
+    ("Company Secretary", "Practice Client", ["read", "write", "report"]),
+    ("Accounts User", "Practice Client", ["read", "report"]),
 ]
 
 DEFAULT_PERMISSIONS: list[tuple[str, str, list[str]]] = [

@@ -23,6 +23,27 @@ import type {
 } from "@/types/practice";
 
 const HOME_KEY = "optireach.practiceHome";
+const GUIDE_KEY = "optireach.onboardingGuide";
+
+/** The checklist item someone left the checklist to do: shown in the banner with the way
+ *  back. Session-only (sessionStorage): a new tab or a new day starts without it. */
+export interface OnboardingGuide {
+  clientId: string;
+  clientName: string;
+  itemTitle: string;
+  /** Where "back" goes: /getting-started for a business's own list, else the client page. */
+  returnTo: string;
+  self: boolean;
+}
+
+function readGuide(): OnboardingGuide | null {
+  try {
+    const raw = sessionStorage.getItem(GUIDE_KEY);
+    return raw ? (JSON.parse(raw) as OnboardingGuide) : null;
+  } catch {
+    return null;
+  }
+}
 
 export interface PracticeVisit {
   firmCompanyId: string;
@@ -47,6 +68,7 @@ export const usePracticeStore = defineStore("practice", {
     firm: null as FirmProfile | null,
     clients: [] as PracticeClient[],
     visit: readVisit(),
+    guide: readGuide(),
     switching: false,
   }),
 
@@ -201,6 +223,24 @@ export const usePracticeStore = defineStore("practice", {
     forgetVisit(): void {
       this.visit = null;
       localStorage.removeItem(HOME_KEY);
+      this.clearGuide();
+    },
+
+    startGuide(client: PracticeClient, itemTitle: string): void {
+      const self = client.relationship === "self";
+      this.guide = {
+        clientId: client.id,
+        clientName: client.client_name,
+        itemTitle,
+        returnTo: self ? "/getting-started" : `/practice/clients/${client.id}`,
+        self,
+      };
+      sessionStorage.setItem(GUIDE_KEY, JSON.stringify(this.guide));
+    },
+
+    clearGuide(): void {
+      this.guide = null;
+      sessionStorage.removeItem(GUIDE_KEY);
     },
   },
 });

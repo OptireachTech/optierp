@@ -20,6 +20,7 @@ from app.schemas.organisation import (
     AdvisorPreviewIn,
     AdvisorPreviewOut,
     OrganisationOut,
+    PasswordResetOut,
     TeamMemberIn,
     TeamMemberOut,
     TeamMemberUpdate,
@@ -78,6 +79,15 @@ async def add_member(payload: TeamMemberIn, user: Me, db: Db) -> TeamMemberOut:
 @router.patch("/team/{member_id}", response_model=TeamMemberOut, summary="Change a member's access profile")
 async def change_member(member_id: uuid.UUID, payload: TeamMemberUpdate, user: Me, db: Db) -> TeamMemberOut:
     return await service.change_member(db, member_id, payload, user)
+
+
+@router.post("/team/{member_id}/reset-password", response_model=PasswordResetOut,
+             summary="Give a team member a new temporary password",
+             description="For someone who forgot theirs. Signs them out everywhere; they choose their "
+             "own password at next sign-in. Only for accounts whose home is this organisation.")
+async def reset_member_password(member_id: uuid.UUID, user: Me, db: Db) -> PasswordResetOut:
+    email, password = await service.reset_member_password(db, member_id, user)
+    return PasswordResetOut(email=email, temporary_password=password)
 
 
 @router.delete("/team/{member_id}", status_code=status.HTTP_204_NO_CONTENT, summary="Remove a team member",

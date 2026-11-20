@@ -17,6 +17,7 @@ delegated roles in a client's tenant) are never a profile and never shown as one
 
 from __future__ import annotations
 
+import secrets
 import uuid
 from dataclasses import dataclass
 
@@ -235,7 +236,7 @@ async def signup(db: AsyncSession, payload: SignupIn) -> tuple[User, Company]:
         )
     else:
         await ensure_self_client(db, acting, services=list(payload.services), constitution=payload.constitution,
-                                 gstin=payload.gstin, pan=payload.pan)
+                                 gstin=payload.gstin, pan=payload.pan, source_system=payload.source_system)
     await log_audit(db, doctype="Organisation", document_id=company.id, action="INSERT", user_id=user.id,
                     company_id=company.id, data_after={"org_type": payload.org_type, "name": payload.org_name})
     await db.commit()
@@ -251,6 +252,7 @@ async def ensure_self_client(
     constitution: str = "company",
     gstin: str | None = None,
     pan: str | None = None,
+    source_system: str | None = None,
 ) -> PracticeClient:
     """A business's own onboarding row (relationship ``self``), created on first use."""
     assert user.company_id is not None
@@ -281,6 +283,7 @@ async def ensure_self_client(
         books_company_id=user.company_id,
         secretarial_entity_id=entity_id,
         relationship="self",
+        source_system=source_system,
         owner=user.id,
         modified_by=user.id,
     )
@@ -370,10 +373,55 @@ async def add_member(db: AsyncSession, payload: TeamMemberIn, user: CurrentUser)
         scope=company_id,
     )
     await set_company_context(db, company_id)
+    member = await db.get(User, created.id)
+    if member is not None:  # the admin chose this password, so the member must replace it
+        member.must_change_password = True
+        await db.commit()
     return TeamMemberOut(
         user_id=created.id, full_name=created.full_name, email=created.email, profile=profile.key,
         is_active=created.is_active, is_me=False,
     )
+
+
+def temporary_password() -> str:
+    """Readable (no 0/O, 1/l/I) and strong enough to pass on once: ~57 bits."""
+    alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
+    body = "".join(secrets.choice(alphabet) for _ in range(10))
+    return f"{body[:5]}-{body[5:]}!{secrets.randbelow(10)}"
+
+
+async def reset_member_password(db: AsyncSession, member_id: uuid.UUID, user: CurrentUser) -> tuple[str, str]:
+    """A new temporary password for a team member who forgot theirs (there is no email
+    reset yet). Signs them out everywhere and makes them choose their own at next sign-in.
+
+    Only for accounts that *belong* to this organisation (their home company is this one):
+    otherwise one organisation's admin could take over an account another organisation
+    relies on.
+    """
+    from app.services import auth_sessions  # noqa: PLC0415
+
+    company_id = await _require_admin(db, user)
+    if member_id == user.id:
+        raise ValidationError("Use Change password for your own account")
+    roles = await _roles_here(db, member_id, company_id)
+    if not roles - DELEGATED_ROLES:
+        raise ValidationError("This person is not on your team")
+    member = await db.get(User, member_id)
+    if member is None:
+        raise ValidationError("This person is not on your team")
+    if member.default_company_id != company_id:
+        raise PermissionDeniedError(
+            "This account belongs to another organisation. Ask them to reset it there."
+        )
+    password = temporary_password()
+    member.hashed_password = hash_password(password)
+    member.must_change_password = True
+    member.is_active = True
+    await auth_sessions.revoke_all_for_user(db, member_id, reason="password_reset_by_admin")
+    await log_audit(db, doctype="Team Member", document_id=member_id, action="UPDATE", user_id=user.id,
+                    company_id=company_id, data_after={"password_reset": True})
+    await db.commit()
+    return member.email, password
 
 
 async def _admins(db: AsyncSession, company_id: uuid.UUID) -> set[uuid.UUID]:

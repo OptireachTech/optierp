@@ -6,10 +6,10 @@ import uuid
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, EmailStr, Field, field_validator
+from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 
 from app.core.sensitivity import pii_field
-from app.schemas.practice import Constitution, Service
+from app.schemas.practice import Constitution, Service, clean_tax_ids
 
 OrgType = Literal["business", "ca", "cs", "ca_cs"]
 
@@ -45,12 +45,20 @@ class SignupIn(BaseModel):
     gstin: str | None = Field(default=None, max_length=15)
     pan: str | None = pii_field(default=None, max_length=10)
     services: list[Service] = Field(default_factory=lambda: ["books", "gst"])
+    # Where the business's data comes from; "none" = starting fresh (no migration).
+    source_system: str | None = Field(default=None, max_length=40)
     signup_code: str | None = Field(default=None, max_length=100)
 
     @field_validator("gstin", "pan", mode="before")
     @classmethod
     def _upper(cls, v: str | None) -> str | None:
         return v.strip().upper() if isinstance(v, str) and v.strip() else None
+
+    @model_validator(mode="after")
+    def _tax_ids(self) -> "SignupIn":
+        if self.org_type == "business":
+            self.gstin, self.pan = clean_tax_ids(self.gstin, self.pan)
+        return self
 
 
 class SignupOptions(BaseModel):
@@ -79,6 +87,11 @@ class TeamMemberIn(BaseModel):
 
 class TeamMemberUpdate(BaseModel):
     profile: str
+
+
+class PasswordResetOut(BaseModel):
+    email: str = pii_field()
+    temporary_password: str
 
 
 class ConnectionCodeIn(BaseModel):

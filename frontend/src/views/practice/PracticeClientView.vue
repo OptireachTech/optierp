@@ -2,7 +2,7 @@
 // One practice client: the onboarding & testing checklist, the trial-balance tie-out, and
 // the client's details. "Go" on any item opens the right screen in the right place —
 // the client's books (switching company) or the client's secretarial record.
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, reactive, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useOrganisationStore } from "@/stores/organisation";
 import { clientTeam, setClientTeam, usePracticeStore } from "@/stores/practice";
@@ -11,6 +11,10 @@ import type { ErrorEnvelope } from "@/types/core";
 import {
   CONSTITUTION_LABEL,
   SERVICE_LABEL,
+  SOURCE_LABEL,
+  SOURCE_SYSTEMS,
+  panFromGstin,
+  taxIdProblem,
   type Checklist,
   type ChecklistItem,
   type PracticeClient,
@@ -19,10 +23,12 @@ import {
 } from "@/types/practice";
 import { formatNumber } from "@/utils/format";
 
+// Rendered at /practice/clients/:id, and by Getting started with a business's own row.
+const props = defineProps<{ clientId?: string }>();
 const store = usePracticeStore();
 const route = useRoute();
 const router = useRouter();
-const clientId = route.params.id as string;
+const clientId = props.clientId ?? (route.params.id as string);
 
 const client = ref<PracticeClient | null>(null);
 const checklist = ref<Checklist | null>(null);
@@ -39,6 +45,15 @@ const sections = computed(() => {
   }
   return out;
 });
+
+// The first thing still to do, in checklist order: what the page puts in front of you.
+const OPEN = ["todo", "pending", "fail"];
+const nextItem = computed(() => checklist.value?.items.find((i) => OPEN.includes(i.status)) ?? null);
+const allDone = computed(() => !!checklist.value && checklist.value.total > 0 && !nextItem.value);
+
+function canGo(item: ChecklistItem): boolean {
+  return !!item.route || item.context === "practice" || item.context === "details";
+}
 
 function sectionDone(items: ChecklistItem[]): number {
   return items.filter((i) => ["done", "pass", "na"].includes(i.status)).length;
@@ -89,7 +104,13 @@ async function go(item: ChecklistItem): Promise<void> {
     tab.value = "tieout";
     return;
   }
+  if (item.context === "details") {
+    tab.value = "details";
+    startEdit();
+    return;
+  }
   try {
+    store.startGuide(client.value, item.title);
     if (item.context === "books") await store.enterBooks(client.value);
     else await store.enterSecretarial(client.value);
     if (item.route) void router.push(item.route);
@@ -143,6 +164,60 @@ async function saveTeam(): Promise<void> {
   }
 }
 
+// --- business details (PAN, GSTIN, how the data comes in) ----------------------------
+const editing = ref(false);
+const savingDetails = ref(false);
+const detailsMsg = ref("");
+const edit = reactive({
+  constitution: "company", pan: "", gstin: "", cin: "", source_system: "", cut_off_date: "", notes: "",
+});
+const editProblem = computed(() => taxIdProblem(edit.gstin, edit.pan));
+// PAN / GSTIN / CIN belong to the owner or a partner (the server checks the same).
+const canEditIdentity = computed(() => org.isAdmin);
+
+function startEdit(): void {
+  const c = client.value;
+  if (!c) return;
+  Object.assign(edit, {
+    constitution: c.constitution, pan: c.pan ?? "", gstin: c.gstin ?? "", cin: c.cin ?? "",
+    source_system: c.source_system ?? "", cut_off_date: c.cut_off_date ?? "", notes: c.notes ?? "",
+  });
+  detailsMsg.value = "";
+  editing.value = true;
+}
+function onEditGstin(value: string): void {
+  edit.gstin = value.toUpperCase();
+  const pan = panFromGstin(edit.gstin);
+  if (pan && !edit.pan) edit.pan = pan;
+}
+async function saveDetails(): Promise<void> {
+  savingDetails.value = true;
+  detailsMsg.value = "";
+  try {
+    const patch: Record<string, unknown> = {
+      source_system: edit.source_system || null,
+      cut_off_date: edit.source_system === "none" ? null : edit.cut_off_date || null,
+      notes: edit.notes || null,
+    };
+    if (canEditIdentity.value) {
+      Object.assign(patch, {
+        constitution: edit.constitution,
+        pan: edit.pan.trim().toUpperCase() || null,
+        gstin: edit.gstin.trim().toUpperCase() || null,
+        cin: edit.cin.trim().toUpperCase() || null,
+      });
+    }
+    client.value = await store.updateClient(clientId, patch as Partial<PracticeClient>);
+    checklist.value = await store.checklist(clientId);
+    editing.value = false;
+    detailsMsg.value = "Saved.";
+  } catch (e) {
+    detailsMsg.value = (e as ErrorEnvelope).detail ?? "Could not save";
+  } finally {
+    savingDetails.value = false;
+  }
+}
+
 const RELATIONSHIP_TEXT: Record<string, string> = {
   managed: "Managed by your practice: you created and hold these records.",
   connected: "A business on OptiERP that gave your practice access. They can end it at any time.",
@@ -191,6 +266,7 @@ onMounted(async () => {
   // in a client's books here, a "Go" just switched company and the page is about to be
   // navigated away from: loading now would read the firm's data in the client's tenant.
   if (store.inClientBooks) return;
+  store.clearGuide(); // back on the checklist: the banner's job is done
   await org.load();
   await load();
   await loadTeam();
@@ -218,6 +294,7 @@ onMounted(async () => {
             <span v-if="client.pan"> · PAN {{ client.pan }}</span>
             <span v-if="client.gstin"> · GSTIN {{ client.gstin }}</span>
             <span v-if="client.cin"> · {{ client.constitution === "llp" ? "LLPIN" : "CIN" }} {{ client.cin }}</span>
+            <span v-if="client.source_system"> · {{ client.source_system === "none" ? "Starting fresh" : `From ${SOURCE_LABEL[client.source_system] ?? client.source_system}` }}</span>
           </p>
           <div class="mt-2">
             <span v-for="s in client.services" :key="s"
@@ -242,6 +319,30 @@ onMounted(async () => {
         <div class="mt-2 h-2 overflow-hidden rounded-full bg-gray-100">
           <div class="h-full bg-green-500" :style="{ width: `${checklist.total ? (checklist.done / checklist.total) * 100 : 0}%` }" />
         </div>
+        <div v-if="nextItem" class="mt-4 flex flex-wrap items-center gap-4 rounded-lg bg-primary/5 p-4" data-testid="next-step">
+          <div class="min-w-0 flex-1">
+            <div class="text-xs font-semibold uppercase tracking-wide text-primary">Next step · {{ nextItem.section.replace(/^\d+\.\s*/, "") }}</div>
+            <div class="mt-1 text-base font-semibold text-gray-900">{{ nextItem.title }}</div>
+            <div class="mt-0.5 text-sm text-gray-600">{{ nextItem.help }}</div>
+            <div v-if="nextItem.detail" class="mt-1 text-xs text-gray-700">{{ nextItem.detail }}</div>
+          </div>
+          <div class="flex shrink-0 items-center gap-2">
+            <template v-if="!nextItem.automatic">
+              <button class="rounded border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50"
+                      data-testid="next-pass" @click="setStatus(nextItem, 'pass')">Done · Pass</button>
+              <button class="rounded border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50"
+                      @click="setStatus(nextItem, 'na')">Not applicable</button>
+            </template>
+            <button v-if="canGo(nextItem)" class="rounded-md bg-primary px-4 py-2 text-sm font-medium text-white hover:opacity-90"
+                    data-testid="next-go" @click="go(nextItem)">
+              {{ nextItem.context === "details" ? "Fill in →" : nextItem.context === "practice" ? "Open tie-out →" : "Go →" }}
+            </button>
+          </div>
+        </div>
+        <p v-else-if="allDone" class="mt-4 rounded-lg bg-green-50 p-3 text-sm text-green-800" data-testid="all-done">
+          Everything on the list is done or answered.
+          <template v-if="!isSelf && client.status !== 'live'"> Mark the client <b>Live</b> on the Details tab.</template>
+        </p>
       </div>
 
       <nav class="mt-6 flex gap-6 border-b border-gray-200 text-sm">
@@ -290,7 +391,7 @@ onMounted(async () => {
                           :data-testid="`mark-${item.key}-${s.v}`"
                           @click="setStatus(item, s.v)">{{ s.l }}</button>
                 </template>
-                <button v-if="item.route || item.context === 'practice'"
+                <button v-if="canGo(item)"
                         class="ml-2 rounded bg-gray-900 px-2.5 py-1 text-xs font-medium text-white hover:bg-gray-700"
                         :data-testid="`go-${item.key}`"
                         @click="go(item)">Go →</button>
@@ -374,13 +475,75 @@ onMounted(async () => {
 
       <!-- Details -->
       <div v-if="tab === 'details'" class="mt-6 rounded-xl border border-gray-200 bg-white p-5 text-sm">
-        <p class="mb-4 text-sm text-gray-700" data-testid="relationship">{{ RELATIONSHIP_TEXT[client.relationship] }}</p>
-        <dl class="grid gap-3 sm:grid-cols-2">
-          <div><dt class="text-xs text-gray-500">Data comes from</dt><dd>{{ client.source_system ?? "—" }}</dd></div>
-          <div><dt class="text-xs text-gray-500">Migration cut-off</dt><dd>{{ client.cut_off_date ?? "—" }}</dd></div>
-          <div><dt class="text-xs text-gray-500">Books company</dt><dd>{{ client.books_company_id ? "Created" : "None (no books services)" }}</dd></div>
+        <div class="mb-4 flex flex-wrap items-start justify-between gap-3">
+          <p class="text-sm text-gray-700" data-testid="relationship">{{ RELATIONSHIP_TEXT[client.relationship] }}</p>
+          <button v-if="!editing" class="rounded-md border border-gray-300 px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50"
+                  data-testid="edit-details" @click="startEdit">Edit details</button>
+        </div>
+        <dl v-if="!editing" class="grid gap-3 sm:grid-cols-2">
+          <div><dt class="text-xs text-gray-500">Constitution</dt><dd>{{ CONSTITUTION_LABEL[client.constitution] }}</dd></div>
+          <div><dt class="text-xs text-gray-500">PAN</dt><dd>{{ client.pan ?? "—" }}</dd></div>
+          <div><dt class="text-xs text-gray-500">GSTIN</dt><dd>{{ client.gstin ?? "—" }}</dd></div>
+          <div v-if="['company', 'llp'].includes(client.constitution)">
+            <dt class="text-xs text-gray-500">{{ client.constitution === "llp" ? "LLPIN" : "CIN" }}</dt><dd>{{ client.cin ?? "—" }}</dd></div>
+          <div><dt class="text-xs text-gray-500">Data comes from</dt><dd>{{ client.source_system ? SOURCE_LABEL[client.source_system] ?? client.source_system : "—" }}</dd></div>
+          <div v-if="client.source_system !== 'none'"><dt class="text-xs text-gray-500">Migration cut-off</dt><dd>{{ client.cut_off_date ?? "—" }}</dd></div>
+          <div><dt class="text-xs text-gray-500">Books</dt><dd>{{ client.books_company_id ? "Created" : "None (no books services)" }}</dd></div>
           <div><dt class="text-xs text-gray-500">Secretarial record</dt><dd>{{ client.secretarial_entity_id ? "Created" : "None" }}</dd></div>
         </dl>
+        <form v-else class="grid gap-4 sm:grid-cols-2" data-testid="details-form" @submit.prevent="saveDetails">
+          <label class="block text-sm">
+            <span class="font-medium text-gray-700">Constitution</span>
+            <select v-model="edit.constitution" :disabled="!canEditIdentity" class="form-input mt-1">
+              <option v-for="(label, key) in CONSTITUTION_LABEL" :key="key" :value="key">{{ label }}</option>
+            </select>
+          </label>
+          <label class="block text-sm">
+            <span class="font-medium text-gray-700">Data comes from</span>
+            <select v-model="edit.source_system" class="form-input mt-1" data-testid="details-source">
+              <option value="">—</option>
+              <option v-for="src in SOURCE_SYSTEMS" :key="src.value" :value="src.value">{{ src.label }}</option>
+            </select>
+            <span class="mt-1 block text-xs text-gray-500">Changes the checklist: an import and tie-out, or the starting-fresh steps.</span>
+          </label>
+          <label class="block text-sm">
+            <span class="font-medium text-gray-700">GSTIN</span>
+            <input :value="edit.gstin" maxlength="15" :disabled="!canEditIdentity" class="form-input mt-1 uppercase"
+                   data-testid="details-gstin" @input="onEditGstin(($event.target as HTMLInputElement).value)" />
+            <span class="mt-1 block text-xs text-gray-500">Fills in the PAN for you.</span>
+          </label>
+          <label class="block text-sm">
+            <span class="font-medium text-gray-700">PAN</span>
+            <input v-model="edit.pan" maxlength="10" :disabled="!canEditIdentity" class="form-input mt-1 uppercase"
+                   data-testid="details-pan" />
+          </label>
+          <label v-if="['company', 'llp'].includes(edit.constitution)" class="block text-sm">
+            <span class="font-medium text-gray-700">{{ edit.constitution === "llp" ? "LLPIN" : "CIN" }}</span>
+            <input v-model="edit.cin" maxlength="21" :disabled="!canEditIdentity" class="form-input mt-1 uppercase" />
+          </label>
+          <label v-if="edit.source_system !== 'none'" class="block text-sm">
+            <span class="font-medium text-gray-700">Migration cut-off date</span>
+            <input v-model="edit.cut_off_date" type="date" class="form-input mt-1" />
+          </label>
+          <label class="block text-sm sm:col-span-2">
+            <span class="font-medium text-gray-700">Notes</span>
+            <textarea v-model="edit.notes" rows="2" class="form-input mt-1" />
+          </label>
+          <p v-if="!canEditIdentity" class="text-xs text-gray-500 sm:col-span-2">
+            PAN, GSTIN and CIN can be changed by the owner or a partner.
+          </p>
+          <p v-if="client.relationship === 'connected'" class="text-xs text-gray-500 sm:col-span-2">
+            This changes your practice's record of the business. The business's own company details are theirs to change.
+          </p>
+          <p v-if="editProblem" class="text-sm text-red-600 sm:col-span-2">{{ editProblem }}</p>
+          <div class="flex gap-2 sm:col-span-2">
+            <button type="submit" class="btn-primary" :disabled="savingDetails || !!editProblem" data-testid="save-details">
+              {{ savingDetails ? "Saving…" : "Save details" }}
+            </button>
+            <button type="button" class="rounded-md px-4 py-2 text-sm text-gray-700 hover:bg-gray-100" @click="editing = false">Cancel</button>
+          </div>
+        </form>
+        <p v-if="detailsMsg" class="mt-3 text-sm text-gray-700" data-testid="details-msg">{{ detailsMsg }}</p>
         <div v-if="!isSelf" class="mt-6 border-t border-gray-100 pt-5" data-testid="client-team">
           <div class="text-sm font-semibold text-gray-900">Who works on this client</div>
           <p class="mt-1 text-xs text-gray-500">

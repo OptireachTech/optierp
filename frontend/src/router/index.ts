@@ -43,6 +43,13 @@ const routes: RouteRecordRaw[] = [
     component: () => import("@/views/auth/SignupView.vue"),
     meta: { public: true },
   },
+  // Signed in, but outside the shell: someone given a temporary password lands here
+  // before anything else (the guard below), and it is also reachable from the menu.
+  {
+    path: "/change-password",
+    name: "change-password",
+    component: () => import("@/views/auth/ChangePasswordView.vue"),
+  },
   // The director portal (Module 13). Public by design: the people opening these links
   // hold a capability token and no account, so they must never meet the login screen.
   // Outside the AppShell too — there is no tenant context and nothing to navigate to.
@@ -653,5 +660,8 @@ router.beforeEach(async (to) => {
   }
   if ((to.name === "login" || to.name === "signup") && auth.isAuthenticated) {
     return { name: "dashboard" };
+  }
+  if (auth.isAuthenticated && auth.mustChangePassword && !to.meta.public && to.name !== "change-password") {
+    return { name: "change-password", query: { redirect: to.fullPath } };
   }
 });

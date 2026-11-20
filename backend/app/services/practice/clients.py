@@ -231,14 +231,38 @@ async def list_clients(
     return list((await db.scalars(stmt.order_by(PracticeClient.client_name))).all())
 
 
+_IDENTITY_FIELDS = frozenset({"pan", "gstin", "cin", "constitution"})
+
+
 async def update_client(
     db: AsyncSession, client_id: uuid.UUID, payload: PracticeClientUpdate, user: CurrentUser
 ) -> PracticeClient:
+    """Change a client's details. Identity fields (PAN, GSTIN, CIN, constitution) are for a
+    partner or a business's owner, and for a managed client or a business's own row they
+    are copied onto the books company, which is what GST and income-tax returns read. A
+    connected business's company record is its own: only the practice's row changes."""
+    from app.core.permissions import has_permission  # noqa: PLC0415
+
     client = await get_client(db, client_id, user)
+    changes = payload.model_dump(exclude_unset=True)
+    if _IDENTITY_FIELDS & changes.keys() and not await has_permission(db, user, "Company", "write"):
+        raise PermissionDeniedError("Only a partner or the owner can change PAN, GSTIN or CIN")
     before = serialize_document(client)
-    for field, value in payload.model_dump(exclude_unset=True).items():
+    for field, value in changes.items():
         setattr(client, field, value)
     client.modified_by = user.id
+    if (
+        client.relationship in ("managed", "self")
+        and client.books_company_id is not None
+        and {"pan", "gstin"} & changes.keys()
+    ):
+        company = await db.get(Company, client.books_company_id)  # companies carry no RLS
+        if company is not None:
+            if "gstin" in changes:
+                company.tax_id = client.gstin
+            if "pan" in changes:
+                company.pan = client.pan
+            company.modified_by = user.id
     await db.flush()
     await log_audit(
         db,

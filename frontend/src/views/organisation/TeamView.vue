@@ -19,10 +19,13 @@ const profiles = computed(() => orgStore.org?.profiles ?? []);
 const label = (key: string | null) => profiles.value.find((p) => p.key === key)?.label ?? "Custom";
 
 function tempPassword(): string {
+  // Readable (no 0/O, 1/l/I) and from the browser's CSPRNG, not Math.random.
   const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789";
-  let out = "";
-  for (let i = 0; i < 10; i++) out += chars[Math.floor(Math.random() * chars.length)];
-  return `${out}!7`;
+  const bytes = new Uint32Array(11);
+  crypto.getRandomValues(bytes);
+  const pick = (n: number) => chars[n % chars.length];
+  const body = Array.from(bytes.slice(0, 10), pick).join("");
+  return `${body.slice(0, 5)}-${body.slice(5)}!${bytes[10] % 10}`;
 }
 
 function openAdd(): void {
@@ -65,6 +68,21 @@ async function change(m: TeamMember, profile: string): Promise<void> {
   } catch (e) {
     error.value = (e as ErrorEnvelope).detail ?? "Could not change access";
     await load();
+  }
+}
+
+// A member forgot their password: give them a new temporary one (there is no email reset
+// yet). They are signed out everywhere and must choose their own at next sign-in.
+const reset = ref<{ name: string; email: string; password: string } | null>(null);
+async function resetPassword(m: TeamMember): Promise<void> {
+  if (!confirm(`Give ${m.full_name} a new temporary password? They are signed out everywhere until they use it.`)) return;
+  try {
+    const r = (await api.post<{ email: string; temporary_password: string }>(
+      `/organisation/team/${m.user_id}/reset-password`,
+    )).data;
+    reset.value = { name: m.full_name, email: r.email, password: r.temporary_password };
+  } catch (e) {
+    error.value = (e as ErrorEnvelope).detail ?? "Could not reset the password";
   }
 }
 
@@ -124,7 +142,11 @@ onMounted(load);
             </td>
             <td v-if="orgStore.isPractice" class="px-4 py-3 text-gray-700">{{ m.assigned_clients }}</td>
             <td class="px-4 py-3 text-right">
-              <button v-if="orgStore.isAdmin && !m.is_me" class="text-xs text-red-600 hover:underline" @click="remove(m)">Remove</button>
+              <template v-if="orgStore.isAdmin && !m.is_me">
+                <button class="mr-4 text-xs text-gray-600 hover:underline" :data-testid="`reset-${m.email}`"
+                        @click="resetPassword(m)">Reset password</button>
+                <button class="text-xs text-red-600 hover:underline" @click="remove(m)">Remove</button>
+              </template>
             </td>
           </tr>
         </tbody>
@@ -149,7 +171,10 @@ onMounted(load);
             <label class="text-sm sm:col-span-2"><span class="font-medium text-gray-700">Temporary password *</span>
               <input v-model="form.password" class="form-input mt-1 font-mono" /></label>
           </div>
-          <p class="mt-2 text-xs text-gray-500">Pass the email and this password to them yourself. They sign in at the usual page.</p>
+          <p class="mt-2 text-xs text-gray-500">
+            Pass the email and this password to them yourself. They sign in at the usual page and are
+            asked to choose their own password straight away.
+          </p>
           <div class="mt-5 flex justify-end gap-3">
             <button class="rounded-md px-4 py-2 text-sm text-gray-700 hover:bg-gray-100" @click="showAdd = false">Cancel</button>
             <button class="btn-primary" :disabled="saving || !form.first_name || !form.email || form.password.length < 8"
@@ -162,8 +187,21 @@ onMounted(load);
           <div class="mt-3 rounded-md bg-gray-50 p-3 font-mono text-sm" data-testid="member-credentials">
             {{ added.email }}<br />{{ added.password }}
           </div>
+          <p class="mt-2 text-xs text-gray-500">They will be asked to choose their own password when they first sign in.</p>
           <div class="mt-5 flex justify-end"><button class="btn-primary" @click="showAdd = false">Done</button></div>
         </template>
+      </div>
+    </div>
+
+    <div v-if="reset" class="fixed inset-0 z-40 flex items-center justify-center bg-black/30 p-4" @click.self="reset = null">
+      <div class="w-full max-w-lg rounded-xl bg-white p-6 shadow-xl">
+        <h2 class="text-lg font-semibold text-gray-900">New temporary password for {{ reset.name }}</h2>
+        <p class="mt-2 text-sm text-gray-700">Send them these sign-in details. It is shown only once.</p>
+        <div class="mt-3 rounded-md bg-gray-50 p-3 font-mono text-sm" data-testid="reset-credentials">
+          {{ reset.email }}<br />{{ reset.password }}
+        </div>
+        <p class="mt-2 text-xs text-gray-500">They are signed out everywhere and choose their own password at next sign-in.</p>
+        <div class="mt-5 flex justify-end"><button class="btn-primary" @click="reset = null">Done</button></div>
       </div>
     </div>
   </div>

@@ -22,6 +22,14 @@ class TokenResponse(BaseModel):
     full_name: str
     company_id: uuid.UUID | None
     roles: list[str]
+    # Someone else chose this person's password (team member added or reset): the app
+    # sends them to choose their own before anything else.
+    must_change_password: bool = False
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=8, max_length=128)
 
 
 class SwitchCompanyRequest(BaseModel):

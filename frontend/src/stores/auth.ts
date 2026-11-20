@@ -13,6 +13,7 @@ interface AuthState {
   roles: string[];
   profile: User | null;
   initialized: boolean;
+  mustChangePassword: boolean;
 }
 
 export const useAuthStore = defineStore("auth", {
@@ -24,6 +25,7 @@ export const useAuthStore = defineStore("auth", {
     roles: [],
     profile: null,
     initialized: false,
+    mustChangePassword: false,
   }),
   getters: {
     isAuthenticated: (state) => state.userId !== null,
@@ -38,6 +40,7 @@ export const useAuthStore = defineStore("auth", {
       this.fullName = token.full_name;
       this.companyId = token.company_id;
       this.roles = token.roles;
+      this.mustChangePassword = !!token.must_change_password;
     },
     async login(email: string, password: string): Promise<void> {
       const resp = await api.post<TokenResponse>("/auth/login", { email, password });
@@ -57,6 +60,13 @@ export const useAuthStore = defineStore("auth", {
     async fetchProfile(): Promise<void> {
       const resp = await api.get<User>("/auth/me");
       this.profile = resp.data;
+    },
+    async changePassword(currentPassword: string, newPassword: string): Promise<void> {
+      const resp = await api.post<TokenResponse>("/auth/change-password", {
+        current_password: currentPassword,
+        new_password: newPassword,
+      });
+      this.applyToken(resp.data);
     },
     async switchCompany(companyId: string): Promise<void> {
       const resp = await api.post<TokenResponse>("/auth/switch-company", { company_id: companyId });

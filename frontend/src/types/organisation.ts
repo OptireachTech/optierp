@@ -32,6 +32,7 @@ export interface SignupPayload {
   gstin: string | null;
   pan: string | null;
   services: Service[];
+  source_system: string | null;
   signup_code: string | null;
 }
 

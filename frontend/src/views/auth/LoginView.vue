@@ -3,6 +3,7 @@ import { ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { brand } from "@/brand";
 import { useAuthStore } from "@/stores/auth";
+import { useOrganisationStore } from "@/stores/organisation";
 import type { ErrorEnvelope } from "@/types/core";
 
 const router = useRouter();
@@ -19,7 +20,12 @@ async function submit(): Promise<void> {
   error.value = null;
   try {
     await auth.login(email.value, password.value);
-    const redirect = (route.query.redirect as string) ?? "/";
+    let redirect = route.query.redirect as string | undefined;
+    if (!redirect) {
+      // A practice works from its client list; everyone else starts at Home.
+      const org = await useOrganisationStore().load(true);
+      redirect = org?.is_practice && !org.acting_as_advisor ? "/practice" : "/";
+    }
     void router.push(redirect);
   } catch (e) {
     error.value = (e as ErrorEnvelope).detail ?? "Login failed";

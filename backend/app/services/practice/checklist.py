@@ -25,11 +25,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import async_session_factory, set_company_context
 from app.core.security import CurrentUser
 from app.models.accounts import Account
+from app.models.accounts.invoicing import SalesInvoice
+from app.models.accounts.masters import BankAccount
+from app.models.buying import Supplier
 from app.models.core import Company, UserRole
 from app.models.migration import MigrationImport
 from app.models.practice import PracticeChecklistResult, PracticeClient, PracticeTieOut
 from app.models.secretarial import SecretarialEntity
 from app.models.secretarial.persons import SecretarialAppointment
+from app.models.selling import Customer
+from app.models.stock import Item as Item_
 from app.models.tax_config import TaxRegistration
 from app.schemas.practice import ChecklistAnswerIn, ChecklistItemOut, ChecklistOut
 from app.services.audit import log_audit
@@ -44,72 +49,106 @@ class Item:
     title: str
     help: str
     services: frozenset[str]
-    context: str = "books"  # books | secretarial | practice
+    context: str = "books"  # books | secretarial | practice | details
     route: str | None = None
     probe: str | None = None
     constitutions: frozenset[str] | None = None  # None = any
+    # "migrate" = only when data comes from another system, "fresh" = only for a business
+    # starting fresh (source_system "none"), None = both.
+    start: str | None = None
+    not_for_self: bool = False  # practice-only ideas (a client portal) on a business's own list
 
 
-def _i(key, section, title, help_, services, *, context="books", route=None, probe=None, constitutions=None):
+def _i(key, section, title, help_, services, *, context="books", route=None, probe=None, constitutions=None,
+       start=None, not_for_self=False):
     return Item(key, section, title, help_, frozenset(services), context, route, probe,
-                frozenset(constitutions) if constitutions else None)
+                frozenset(constitutions) if constitutions else None, start, not_for_self)
 
 
-S_SETUP, S_MIG, S_BOOKS, S_GST, S_TDS, S_ITR, S_CS, S_REP = (
-    "1. Setup", "2. Data migration", "3. Books", "4. GST", "5. TDS", "6. Income tax", "7. Secretarial",
-    "8. Reports",
+S_SETUP, S_MIG, S_START, S_BOOKS, S_GST, S_TDS, S_ITR, S_CS, S_REP = (
+    "1. Setup", "2. Data migration", "2. Starting data", "3. Books", "4. GST", "5. TDS", "6. Income tax",
+    "7. Secretarial", "8. Reports",
 )
+ALL = BOOKS | {"secretarial"}
 
 ITEMS: tuple[Item, ...] = (
     # --- setup
-    _i("books_company", S_SETUP, "Books company created",
-       "Created with the India chart of accounts, a cost centre and the current financial year.",
-       BOOKS, route="/companies", probe="books_company"),
+    _i("details", S_SETUP, "Business details",
+       "PAN, and the GSTIN if registered. The GSTIN decides the state, and so whether GST is "
+       "charged as CGST + SGST or IGST.", ALL, context="details", probe="details"),
+    _i("books_company", S_SETUP, "Books created",
+       "India chart of accounts, a cost centre and the current financial year are ready.",
+       BOOKS, probe="books_company"),
     _i("coa_ready", S_SETUP, "Chart of accounts in place",
-       "Ledgers exist. Review groups against the client's old chart before importing.",
-       BOOKS, route="/chart-of-accounts", probe="coa_ready"),
-    _i("gstin_set", S_SETUP, "GSTIN and GST settings",
-       "GSTIN on the company drives every GST return. Set registration type (Regular / Composition) "
-       "and filing cadence.", {"gst"}, route="/gst-settings", probe="gstin_set"),
+       "Ledgers exist. If you are moving from another system, compare the groups with the old chart "
+       "before importing.", BOOKS, route="/chart-of-accounts", probe="coa_ready"),
+    _i("gstin_set", S_SETUP, "GST settings",
+       "Registration type (Regular / Composition) and filing cadence. Turns green once a GSTIN is "
+       "saved under Business details.", {"gst"}, route="/gst-settings", probe="gstin_set"),
     _i("tax_registration", S_SETUP, "Income-tax registration",
        "PAN, TAN and assessee class. Needed before any computation.",
        {"itr"}, route="/income-tax-settings", probe="tax_registration"),
-    _i("print_settings", S_SETUP, "Letterhead and print settings",
-       "Logo, signatory and bank details on invoices. Print one invoice and check it.",
-       {"books"}, route="/settings/print"),
+    # --- starting fresh: no old system to migrate from
+    _i("bank_account", S_START, "Bank account added",
+       "The account money comes into and goes out of. Needed for receipts, payments and bank "
+       "reconciliation.", BOOKS, route="/m/bank-account", probe="bank_account", start="fresh"),
+    _i("parties", S_START, "Customers and suppliers added",
+       "One at a time, or all at once: on Data migration, download the OptiERP Excel template, fill "
+       "the Customers and Suppliers sheets and upload it.", BOOKS, route="/m/customer", probe="parties",
+       start="fresh"),
+    _i("products", S_START, "Products and services added",
+       "What you sell and buy, with HSN/SAC and GST rate. The Excel template has an Items sheet for "
+       "doing this in bulk.", BOOKS, route="/items", probe="products", start="fresh"),
+    _i("opening_balances", S_START, "Opening balances entered",
+       "If the business already has money in the bank, cash, loans, capital, or amounts owed to or by "
+       "others, enter them as on your start date (the Excel template, or a journal entry marked "
+       "Opening). Brand new with nothing yet? Mark N/A.", {"books"}, route="/data-migration/imports",
+       start="fresh"),
+    _i("first_invoice", S_START, "First sales invoice",
+       "Create and submit one invoice. Check the PDF and the GST on it.", BOOKS,
+       route="/sales-invoices/new", probe="first_invoice", start="fresh"),
     # --- migration
     _i("import_done", S_MIG, "Data imported from the old system",
-       "Data Migration: upload the Tally XML or Excel export, auto-map, dry run, run. "
-       "Masters, opening balances and vouchers.", BOOKS, route="/data-migration", probe="import_done"),
+       "Upload the Tally XML or Excel export, then: auto-map names, dry run, run import. Masters, "
+       "opening balances and vouchers.", BOOKS, route="/data-migration/imports", probe="import_done",
+       start="migrate"),
     _i("import_clean", S_MIG, "No failed rows in the latest import",
        "Open the import, filter to errors, fix the mapping and re-run until nothing fails.",
-       BOOKS, route="/data-migration/imports", probe="import_clean"),
+       BOOKS, route="/data-migration/imports", probe="import_clean", start="migrate"),
     _i("tie_out", S_MIG, "Trial balance ties out with the old system",
        "Upload the old system's trial balance on the Tie-out tab. Every ledger must match or have "
-       "an explained difference.", BOOKS, context="practice", probe="tie_out"),
+       "an explained difference.", BOOKS, context="practice", probe="tie_out", start="migrate"),
     _i("rollback_retry", S_MIG, "Rollback and re-import gives the same result",
        "Roll back one import, re-import it, and check the trial balance is identical.",
-       BOOKS, route="/data-migration/imports"),
-    # --- books
+       BOOKS, route="/data-migration/imports", start="migrate"),
+    # --- books (letterhead here, not in setup: bringing the data across comes first)
+    _i("print_settings", S_BOOKS, "Letterhead and print settings",
+       "Logo, address, signatory and bank details on invoices. Print one invoice and check it.",
+       {"books"}, route="/settings/print"),
     _i("ledgers_sample", S_BOOKS, "Ten sampled ledgers match the old system",
        "Open the general ledger for ten ledgers; opening, every entry and closing must match the old printout.",
-       {"books"}, route="/reports"),
+       {"books"}, route="/reports", start="migrate"),
     _i("ageing", S_BOOKS, "Debtors and creditors match party by party",
        "Accounts receivable / payable ageing against the old outstanding reports.",
-       {"books"}, route="/reports"),
+       {"books"}, route="/reports", start="migrate"),
     _i("bank_reco", S_BOOKS, "Bank reconciliation for one month",
-       "Reconcile one month against the bank statement; book balance must equal the old system's.",
+       "Reconcile one month against the bank statement; the closing balance must agree.",
        {"books"}, route="/bank-reconciliation"),
-    _i("stock", S_BOOKS, "Stock quantity and value match (if the client keeps stock)",
-       "Stock balance per item and warehouse at the cut-off.", {"books"}, route="/stock-balance"),
+    _i("stock", S_BOOKS, "Stock quantity and value match (if the business keeps stock)",
+       "Stock balance per item and warehouse at the cut-off.", {"books"}, route="/stock-balance",
+       start="migrate"),
     _i("statements", S_BOOKS, "Profit & loss and balance sheet match",
-       "For the migrated year, against the old system's printed statements.", {"books"}, route="/reports"),
+       "For the migrated year, against the old system's printed statements.", {"books"}, route="/reports",
+       start="migrate"),
     _i("new_entries", S_BOOKS, "New entries after the cut-off post correctly",
        "Enter one sales invoice, purchase invoice, receipt and payment; check GL and GST postings.",
-       {"books"}, route="/sales-invoices/new"),
+       {"books"}, route="/sales-invoices/new", start="migrate"),
+    _i("daily_entries", S_BOOKS, "A purchase, a receipt and a payment post correctly",
+       "Enter one of each; check the ledger, the party balance and the GST on the purchase.",
+       {"books"}, route="/purchase-invoices/new", start="fresh"),
     # --- GST
     _i("gstr1", S_GST, "GSTR-1 matches the return as filed",
-       "For a migrated month: B2B, B2CL, B2CS, credit notes and HSN totals against the portal.",
+       "For one month: B2B, B2CL, B2CS, credit notes and HSN totals against the portal.",
        {"gst"}, route="/gst-returns"),
     _i("gstr3b", S_GST, "GSTR-3B matches the return as filed",
        "Outward tax and ITC for the same month.", {"gst"}, route="/gst-returns"),
@@ -119,13 +158,13 @@ ITEMS: tuple[Item, ...] = (
        "Download the JSON and validate it in the GST offline utility.", {"gst"}, route="/gst-returns"),
     # --- TDS
     _i("tds_26q", S_TDS, "26Q matches the previous filing",
-       "For a migrated quarter: deductee-wise, section-wise amounts against TRACES.",
+       "For one quarter: deductee-wise, section-wise amounts against TRACES.",
        {"tds"}, route="/tds-returns"),
     _i("tds_16a", S_TDS, "Form 16A values match", "Spot-check two deductees.", {"tds"}, route="/tds-returns"),
-    # --- income tax (companies only — pilot decision D1)
+    # --- income tax (companies only, pilot decision D1)
     _i("itr_computation", S_ITR, "Computation matches last year's",
-       "Book profit from the migrated P&L, IT-Act depreciation and add-backs, against the client's "
-       "previous computation.", {"itr"}, route="/tax", constitutions={"company"}),
+       "Book profit from the P&L, IT-Act depreciation and add-backs, against last year's computation.",
+       {"itr"}, route="/tax", constitutions={"company"}),
     _i("itr_26as", S_ITR, "26AS / AIS reconciliation",
        "Upload 26AS/AIS and reconcile TDS credits.", {"itr"}, route="/tax", constitutions={"company"}),
     _i("itr6_json", S_ITR, "ITR-6 JSON passes schema validation",
@@ -133,7 +172,7 @@ ITEMS: tuple[Item, ...] = (
        constitutions={"company"}),
     # --- secretarial
     _i("cs_entity", S_CS, "Secretarial record created",
-       "The client's statutory record in your practice.", {"secretarial"}, context="secretarial",
+       "The company's statutory record: name, CIN, capital and dates.", {"secretarial"}, context="secretarial",
        route="/secretarial/company", probe="cs_entity"),
     _i("cs_mca", S_CS, "Company master data matches MCA21",
        "Import the MCA master-data export and compare name, CIN, capital and dates.",
@@ -141,7 +180,7 @@ ITEMS: tuple[Item, ...] = (
     _i("cs_directors", S_CS, "Directors and KMP recorded",
        "Import the MCA director data or add them; check DINs and appointment dates.",
        {"secretarial"}, context="secretarial", route="/secretarial/directors", probe="cs_directors"),
-    _i("cs_registers", S_CS, "Registers match the client's registers",
+    _i("cs_registers", S_CS, "Registers match the existing registers",
        "Members, charges and directors' registers against the physical or Excel ones.",
        {"secretarial"}, context="secretarial", route="/secretarial/registers/members"),
     _i("cs_calendar", S_CS, "Compliance calendar is complete",
@@ -151,24 +190,32 @@ ITEMS: tuple[Item, ...] = (
        "Notice, agenda, attendance, minutes signed, certified true copy.", {"secretarial"},
        context="secretarial", route="/secretarial/meetings"),
     _i("cs_transfer", S_CS, "One share transfer updates the registers",
-       "SH-4 transfer → register of members and cap table.", {"secretarial"}, context="secretarial",
+       "SH-4 transfer to register of members and cap table.", {"secretarial"}, context="secretarial",
        route="/secretarial/capital"),
     _i("cs_portal", S_CS, "Client portal works for the client",
        "Invite the client; they sign in, see documents and consent to a circular resolution.",
-       {"secretarial"}, context="secretarial", route="/secretarial/client-access"),
+       {"secretarial"}, context="secretarial", route="/secretarial/client-access", not_for_self=True),
     # --- reports
     _i("reports", S_REP, "Analytics reports are useful",
-       "Open the owner and CA reports for this client; note anything wrong or missing.",
+       "Open the owner and CA reports; note anything wrong or missing.",
        {"books"}, route="/analytics-reports"),
 )
 ITEM_BY_KEY = {item.key: item for item in ITEMS}
 
 
+def is_fresh(client: PracticeClient) -> bool:
+    return (client.source_system or "").lower() == "none"
+
+
 def applicable_items(client: PracticeClient) -> list[Item]:
     services = set(client.services or [])
+    start = "fresh" if is_fresh(client) else "migrate"
     return [
         item for item in ITEMS
-        if item.services & services and (item.constitutions is None or client.constitution in item.constitutions)
+        if item.services & services
+        and (item.constitutions is None or client.constitution in item.constitutions)
+        and (item.start is None or item.start == start)
+        and not (item.not_for_self and client.relationship == "self")
     ]
 
 
@@ -284,7 +331,56 @@ async def _cs_directors(ctx: _Ctx) -> ProbeResult:
     return (bool(n), f"{n} current appointments")
 
 
+async def _details(ctx: _Ctx) -> ProbeResult:
+    c = ctx.client
+    missing = []
+    if not c.pan:
+        missing.append("PAN")
+    if "gst" in (c.services or []) and not c.gstin:
+        missing.append("GSTIN")
+    if missing:
+        return (False, "Missing: " + ", ".join(missing))
+    return (True, " · ".join(x for x in (f"PAN {c.pan}", f"GSTIN {c.gstin}" if c.gstin else None) if x))
+
+
+async def _count(ctx: _Ctx, model, *where) -> int:
+    if ctx.books_db is None:
+        return 0
+    return int(
+        await ctx.books_db.scalar(
+            select(func.count()).select_from(model).where(model.company_id == ctx.client.books_company_id, *where)
+        )
+        or 0
+    )
+
+
+async def _bank_account(ctx: _Ctx) -> ProbeResult:
+    n = await _count(ctx, BankAccount, BankAccount.is_company_account.is_(True))
+    return (bool(n), f"{n} bank account{'s' if n != 1 else ''}" if n else "None yet")
+
+
+async def _parties(ctx: _Ctx) -> ProbeResult:
+    customers = await _count(ctx, Customer)
+    suppliers = await _count(ctx, Supplier)
+    return (bool(customers and suppliers), f"{customers} customers, {suppliers} suppliers")
+
+
+async def _products(ctx: _Ctx) -> ProbeResult:
+    n = await _count(ctx, Item_)
+    return (bool(n), f"{n} products and services" if n else "None yet")
+
+
+async def _first_invoice(ctx: _Ctx) -> ProbeResult:
+    n = await _count(ctx, SalesInvoice, SalesInvoice.docstatus == 1)
+    return (bool(n), f"{n} submitted" if n else "None submitted yet")
+
+
 PROBES: dict[str, Callable[[_Ctx], Awaitable[ProbeResult]]] = {
+    "details": _details,
+    "bank_account": _bank_account,
+    "parties": _parties,
+    "products": _products,
+    "first_invoice": _first_invoice,
     "books_company": _books_company,
     "coa_ready": _coa_ready,
     "import_done": _import_done,

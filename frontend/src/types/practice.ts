@@ -57,7 +57,40 @@ export interface PracticeClientCreate {
   notes: string | null;
 }
 
-export type ItemContext = "books" | "secretarial" | "practice";
+export type ItemContext = "books" | "secretarial" | "practice" | "details";
+
+/** Where a client's data comes from. "none" = starting fresh: the checklist then asks for
+ *  customers, products and opening balances instead of an import and tie-out. */
+export const SOURCE_SYSTEMS: { value: string; label: string }[] = [
+  { value: "tally", label: "Tally" },
+  { value: "busy", label: "Busy" },
+  { value: "zoho", label: "Zoho Books" },
+  { value: "marg", label: "Marg" },
+  { value: "excel", label: "Excel / other software" },
+  { value: "none", label: "Starting fresh (no previous software)" },
+];
+export const SOURCE_LABEL: Record<string, string> = Object.fromEntries(
+  SOURCE_SYSTEMS.map((s) => [s.value, s.label]),
+);
+
+const GSTIN_RE = /^[0-3][0-9][A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
+const PAN_RE = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
+
+/** Characters 3-12 of a GSTIN are the holder's PAN. */
+export function panFromGstin(gstin: string | null | undefined): string | null {
+  const g = (gstin ?? "").trim().toUpperCase();
+  return GSTIN_RE.test(g) ? g.slice(2, 12) : null;
+}
+
+/** "" when fine; otherwise what to say next to the fields (same rules as the server). */
+export function taxIdProblem(gstin: string | null | undefined, pan: string | null | undefined): string {
+  const g = (gstin ?? "").trim().toUpperCase();
+  const p = (pan ?? "").trim().toUpperCase();
+  if (g && !GSTIN_RE.test(g)) return "GSTIN should be 15 characters, like 27AAPFU0939F1ZV";
+  if (p && !PAN_RE.test(p)) return "PAN should be 10 characters, like AAPFU0939F";
+  if (g && p && g.slice(2, 12) !== p) return "The PAN does not match the GSTIN (characters 3 to 12 of a GSTIN are the PAN)";
+  return "";
+}
 
 export interface ChecklistItem {
   key: string;

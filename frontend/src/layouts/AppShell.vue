@@ -87,10 +87,24 @@ const GLOBAL_NAV: WsNavGroup[] = [
   },
 ];
 
+const org = useOrganisationStore();
+void org.load();
+
 const filteredGlobalNav = computed<WsNavGroup[]>(() => {
-  return GLOBAL_NAV.map((g) => ({
+  // The organisation's own starting point leads the menu: a business's Getting started,
+  // a practice's client list. Neither for an advisor visiting a client's books.
+  const o = org.org;
+  const lead =
+    o && !o.acting_as_advisor
+      ? [o.is_practice
+          ? { label: "Practice", to: "/practice", icon: "👥" }
+          : { label: "Getting started", to: "/getting-started", icon: "🚀" }]
+      : [];
+  return GLOBAL_NAV.map((g, gi) => ({
     ...g,
-    items: g.items.filter((i) => {
+    items: [...(gi === 0 ? [g.items[0], ...lead, ...g.items.slice(1)] : g.items)].filter((i) => {
+      if ((i.to === "/team" || i.to === "/advisors") && o && !o.is_admin) return false;
+      if (i.to === "/advisors" && o?.is_practice) return false;
       if (i.to === "/manufacturing" && !flags.flags.manufacturing) return false;
       if (i.to === "/taxation" && !flags.flags.taxation) return false;
       // Module 13 is opt-in — most tenants keeping books here do not run their
@@ -102,7 +116,9 @@ const filteredGlobalNav = computed<WsNavGroup[]>(() => {
 });
 
 const MODULE_KEYS = Object.keys(WORKSPACES);
-const GLOBAL_PREFIXES = ["/companies", "/attachments", "/users", "/roles", "/settings", "/team", "/advisors"];
+const GLOBAL_PREFIXES = [
+  "/companies", "/attachments", "/users", "/roles", "/settings", "/team", "/advisors", "/getting-started",
+];
 
 // Which module(s) list each route path (from the workspace configs). A path in
 // exactly one module is "owned" by it; a path in several (Item, Reports, Sales
@@ -188,7 +204,7 @@ async function logout(): Promise<void> {
   await auth.logout();
   secretarial.reset();
   practice.forgetVisit();
-  useOrganisationStore().reset();
+  org.reset();
   void router.push({ name: "login" });
 }
 </script>
@@ -262,9 +278,11 @@ async function logout(): Promise<void> {
         <template v-if="!sidebarCollapsed">
           <div class="truncate text-sm font-medium text-gray-900">{{ auth.fullName }}</div>
           <div class="truncate text-xs text-gray-500">{{ auth.email }}</div>
-          <button class="mt-2 text-xs font-medium text-primary hover:underline" @click="logout">
-            Sign out
-          </button>
+          <div class="mt-2 flex gap-3 text-xs font-medium">
+            <RouterLink to="/change-password" class="text-gray-500 hover:text-primary hover:underline"
+                        data-testid="change-password-link">Change password</RouterLink>
+            <button class="text-primary hover:underline" @click="logout">Sign out</button>
+          </div>
         </template>
         <button
           v-else
