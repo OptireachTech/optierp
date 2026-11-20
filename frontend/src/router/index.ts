@@ -3,6 +3,12 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from "vue-router";
 import { useAuthStore } from "@/stores/auth";
 
+async function returnToFirm(): Promise<void> {
+  const { usePracticeStore } = await import("@/stores/practice");
+  const practice = usePracticeStore();
+  if (practice.inClientBooks) await practice.backToFirm();
+}
+
 /**
  * Old standalone Income Tax record screens → the workspace section that replaced them.
  * Kept as redirects so existing bookmarks and links keep working.
@@ -60,6 +66,20 @@ const routes: RouteRecordRaw[] = [
     component: () => import("@/layouts/AppShell.vue"),
     children: [
       { path: "", name: "dashboard", component: () => import("@/views/dashboard/LauncherView.vue") },
+      // Practice workspace (CA/CS client onboarding POC). Its records live in the firm's
+      // company, so entering it from a client's books first switches back to the firm.
+      {
+        path: "practice",
+        name: "practice",
+        component: () => import("@/views/practice/PracticeHomeView.vue"),
+        beforeEnter: returnToFirm,
+      },
+      {
+        path: "practice/clients/:id",
+        name: "practice-client",
+        component: () => import("@/views/practice/PracticeClientView.vue"),
+        beforeEnter: returnToFirm,
+      },
       // Module 01 — Core / Setup
       {
         path: "companies",

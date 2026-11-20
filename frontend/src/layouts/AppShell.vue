@@ -5,6 +5,8 @@ import { brand } from "@/brand";
 import ApprovalToast from "@/components/secretarial/ApprovalToast.vue";
 import DelegatedBanner from "@/components/secretarial/DelegatedBanner.vue";
 import EntitySwitcher from "@/components/secretarial/EntitySwitcher.vue";
+import PracticeBanner from "@/components/practice/PracticeBanner.vue";
+import { usePracticeStore } from "@/stores/practice";
 import { WORKSPACES, type WsNavGroup } from "@/config/workspaces";
 import { useAuthStore } from "@/stores/auth";
 import { useModuleFlagsStore } from "@/stores/moduleFlags";
@@ -16,6 +18,7 @@ const router = useRouter();
 const auth = useAuthStore();
 const flags = useModuleFlagsStore();
 const secretarial = useSecretarialStore();
+const practice = usePracticeStore();
 
 const SIDEBAR_COLLAPSED_KEY = "optireach.sidebarCollapsed";
 const sidebarCollapsed = ref(false);
@@ -280,7 +283,8 @@ async function logout(): Promise<void> {
            tenant's data until something happens to refetch it — which, on a page whose
            whole job is "whose company am I looking at", is the one stale state that is
            genuinely unsafe. -->
-      <p v-if="secretarial.switchingTenant" class="p-6 text-sm text-gray-500">Switching company…</p>
+      <PracticeBanner />
+      <p v-if="secretarial.switchingTenant || practice.switching" class="p-6 text-sm text-gray-500">Switching company…</p>
       <RouterView v-else :key="`${auth.companyId ?? 'none'}:${route.path}`" />
     </main>
     <ApprovalToast />

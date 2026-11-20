@@ -1,0 +1,130 @@
+"""Practice workspace schemas (CA/CS client onboarding POC)."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import date
+from decimal import Decimal
+from typing import Literal
+
+from pydantic import BaseModel, Field, field_validator
+
+from app.core.sensitivity import pii_field
+from app.schemas.common import ORMModel
+
+Constitution = Literal["individual", "huf", "proprietorship", "partnership", "llp", "company", "trust", "other"]
+Service = Literal["books", "gst", "tds", "itr", "secretarial"]
+FirmType = Literal["ca", "cs", "both"]
+CheckStatus = Literal["pass", "fail", "na"]
+
+
+class FirmProfile(BaseModel):
+    firm_type: FirmType | None = None
+    firm_name: str | None = None
+    configured: bool = False
+
+
+class FirmProfileIn(BaseModel):
+    firm_type: FirmType
+    firm_name: str | None = Field(default=None, max_length=200)
+
+
+class PracticeClientCreate(BaseModel):
+    client_name: str = Field(min_length=1, max_length=140)
+    constitution: Constitution = "company"
+    pan: str | None = pii_field(default=None, max_length=10)
+    gstin: str | None = Field(default=None, max_length=15)
+    cin: str | None = Field(default=None, max_length=21)
+    services: list[Service] = Field(min_length=1)
+    source_system: str | None = Field(default=None, max_length=40)
+    cut_off_date: date | None = None
+    notes: str | None = None
+
+    @field_validator("pan", "gstin", "cin", mode="before")
+    @classmethod
+    def _upper(cls, v: str | None) -> str | None:
+        return v.strip().upper() if isinstance(v, str) and v.strip() else None
+
+    @field_validator("services")
+    @classmethod
+    def _dedupe(cls, v: list[str]) -> list[str]:
+        return list(dict.fromkeys(v))
+
+
+class PracticeClientUpdate(BaseModel):
+    status: Literal["onboarding", "live", "archived"] | None = None
+    source_system: str | None = Field(default=None, max_length=40)
+    cut_off_date: date | None = None
+    notes: str | None = None
+
+
+class PracticeClientOut(ORMModel):
+    id: uuid.UUID
+    client_name: str
+    constitution: str
+    pan: str | None = pii_field(default=None)
+    gstin: str | None = None
+    cin: str | None = None
+    services: list[str]
+    books_company_id: uuid.UUID | None = None
+    secretarial_entity_id: uuid.UUID | None = None
+    source_system: str | None = None
+    cut_off_date: date | None = None
+    status: str
+    notes: str | None = None
+    progress_done: int
+    progress_total: int
+
+
+class ChecklistItemOut(BaseModel):
+    key: str
+    section: str
+    title: str
+    help: str
+    # Where "Go" leads, and in which context: the client's books company, the firm's
+    # secretarial module with this client's entity selected, or the practice itself.
+    route: str | None = None
+    context: Literal["books", "secretarial", "practice"]
+    automatic: bool
+    # done / todo for automatic items; pass / fail / na / pending for manual ones.
+    status: str
+    note: str | None = None
+    detail: str | None = None
+
+
+class ChecklistOut(BaseModel):
+    client_id: uuid.UUID
+    done: int
+    total: int
+    items: list[ChecklistItemOut]
+
+
+class ChecklistAnswerIn(BaseModel):
+    status: CheckStatus | None = None  # None clears the answer
+    note: str | None = Field(default=None, max_length=2000)
+
+
+class TieOutRequest(BaseModel):
+    as_of_date: date
+    file_name: str = Field(min_length=1, max_length=255)
+    content_base64: str = Field(min_length=1, max_length=20_000_000)
+    tolerance: Decimal = Field(default=Decimal("1.00"), ge=0)
+
+
+class TieOutRowOut(BaseModel):
+    source_name: str | None = None
+    source_balance: Decimal | None = None
+    account_id: uuid.UUID | None = None
+    account_name: str | None = None
+    optierp_balance: Decimal | None = None
+    difference: Decimal | None = None
+    status: Literal["matched", "difference", "only_in_source", "only_in_optierp"]
+    match_method: str | None = None
+
+
+class TieOutOut(ORMModel):
+    id: uuid.UUID
+    as_of_date: date
+    file_name: str | None = None
+    summary: dict
+    rows: list[TieOutRowOut]

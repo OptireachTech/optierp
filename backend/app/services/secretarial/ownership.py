@@ -93,6 +93,10 @@ _NEVER_MOVE: dict[str, str] = {
     # handover.
     "secretarial_tasks": "the firm's own work queue",
     "secretarial_approvals": "the firm's own maker–checker record",
+    # Practice workspace (CA/CS onboarding POC): the firm's record *about* the client —
+    # its onboarding checklist and tie-outs. After hand-over its entity link points at a
+    # row the firm can no longer read, which is accurate: the firm no longer holds it.
+    "practice_clients": "the firm's onboarding record about the client",
 }
 
 # Not walked as part of the graph, but handled explicitly below.

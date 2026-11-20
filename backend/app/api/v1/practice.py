@@ -1,0 +1,117 @@
+"""Practice workspace — CA/CS client onboarding POC (docs/CA_CS_CLIENT_ONBOARDING_PLAN.md §11)."""
+
+import uuid
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Query
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.permissions import require_permission
+from app.core.security import CurrentUser, get_tenant_db
+from app.schemas.practice import (
+    ChecklistAnswerIn,
+    ChecklistOut,
+    FirmProfile,
+    FirmProfileIn,
+    PracticeClientCreate,
+    PracticeClientOut,
+    PracticeClientUpdate,
+    TieOutOut,
+    TieOutRequest,
+)
+from app.services.practice import checklist as checklist_service
+from app.services.practice import clients as client_service
+from app.services.practice import tieout as tieout_service
+
+router = APIRouter(prefix="/practice", tags=["practice"])
+DOCTYPE = "Practice Client"
+
+Reader = Annotated[CurrentUser, Depends(require_permission(DOCTYPE, "read"))]
+Writer = Annotated[CurrentUser, Depends(require_permission(DOCTYPE, "write"))]
+Creator = Annotated[CurrentUser, Depends(require_permission(DOCTYPE, "create"))]
+Db = Annotated[AsyncSession, Depends(get_tenant_db)]
+
+
+@router.get("/firm", response_model=FirmProfile, summary="The firm's practice profile",
+            description="Whether the firm is set up as a CA, CS or combined practice.")
+async def get_firm(user: Reader, db: Db) -> FirmProfile:
+    return await client_service.get_firm(db, user)
+
+
+@router.put("/firm", response_model=FirmProfile, summary="Set up the firm",
+            description="Records the firm type. A CS or combined firm gets the secretarial module "
+            "switched on in practice mode, which is where its clients' statutory records live.")
+async def set_firm(payload: FirmProfileIn, user: Writer, db: Db) -> FirmProfile:
+    return await client_service.set_firm(db, payload, user)
+
+
+@router.get("/clients", response_model=list[PracticeClientOut], summary="List the firm's clients",
+            description="Progress figures are the snapshot from each client's last checklist read.")
+async def list_clients(
+    user: Reader, db: Db, search: Annotated[str | None, Query()] = None,
+    status: Annotated[str | None, Query()] = None,
+) -> list[PracticeClientOut]:
+    rows = await client_service.list_clients(db, user, search=search, status=status)
+    return [PracticeClientOut.model_validate(r) for r in rows]
+
+
+@router.post("/clients", response_model=PracticeClientOut, status_code=201, summary="Add a client",
+             description="Creates the client's books company (books / GST / TDS / ITR) and/or a "
+             "managed secretarial entity (secretarial), and links them to one practice client.")
+async def create_client(payload: PracticeClientCreate, user: Creator, db: Db) -> PracticeClientOut:
+    return PracticeClientOut.model_validate(await client_service.create_client(db, payload, user))
+
+
+@router.get("/clients/{client_id}", response_model=PracticeClientOut, summary="One client")
+async def get_client(client_id: uuid.UUID, user: Reader, db: Db) -> PracticeClientOut:
+    return PracticeClientOut.model_validate(await client_service.get_client(db, client_id, user))
+
+
+@router.patch("/clients/{client_id}", response_model=PracticeClientOut, summary="Update a client",
+              description="Status (onboarding / live / archived), source system, cut-off date, notes.")
+async def update_client(
+    client_id: uuid.UUID, payload: PracticeClientUpdate, user: Writer, db: Db
+) -> PracticeClientOut:
+    return PracticeClientOut.model_validate(await client_service.update_client(db, client_id, payload, user))
+
+
+@router.get("/clients/{client_id}/checklist", response_model=ChecklistOut,
+            summary="Onboarding & testing checklist",
+            description="Items for the client's services. Automatic items are checked against the "
+            "client's records on every read; manual items carry the tester's answer.")
+async def get_checklist(client_id: uuid.UUID, user: Reader, db: Db) -> ChecklistOut:
+    client = await client_service.get_client(db, client_id, user)
+    return await checklist_service.build_checklist(db, client, user)
+
+
+@router.put("/clients/{client_id}/checklist/{item_key}", response_model=ChecklistOut,
+            summary="Answer a checklist item",
+            description="Pass / fail / n/a with an optional note; `status: null` clears the answer.")
+async def answer_item(
+    client_id: uuid.UUID, item_key: str, payload: ChecklistAnswerIn, user: Writer, db: Db
+) -> ChecklistOut:
+    client = await client_service.get_client(db, client_id, user)
+    await checklist_service.answer(db, client, item_key, payload, user)
+    return await checklist_service.build_checklist(db, client, user)
+
+
+@router.post("/clients/{client_id}/tie-outs", response_model=TieOutOut, status_code=201,
+             summary="Run a trial-balance tie-out",
+             description="Upload the old system's trial balance (CSV or XLSX, base64) and an as-of "
+             "date; every ledger is compared with the client's books.")
+async def run_tie_out(client_id: uuid.UUID, payload: TieOutRequest, user: Writer, db: Db) -> TieOutOut:
+    client = await client_service.get_client(db, client_id, user)
+    result = await tieout_service.run_tie_out(
+        db, client, as_of=payload.as_of_date, file_name=payload.file_name,
+        content_base64=payload.content_base64, tolerance=payload.tolerance, user=user,
+    )
+    return TieOutOut.model_validate(result)
+
+
+@router.get("/clients/{client_id}/tie-outs/latest", response_model=TieOutOut | None,
+            summary="The latest tie-out for a client",
+            description="`null` when none has been run yet — a normal state, not an error.")
+async def latest_tie_out(client_id: uuid.UUID, user: Reader, db: Db) -> TieOutOut | None:
+    client = await client_service.get_client(db, client_id, user)
+    result = await tieout_service.latest_tie_out(db, client)
+    return TieOutOut.model_validate(result) if result is not None else None

@@ -18,6 +18,7 @@ interface Tile {
 }
 
 const ALL_TILES: Tile[] = [
+  { label: "Practice", to: "/practice", icon: "👥" },
   { label: "Sales", to: "/selling", icon: "🧭" },
   { label: "Purchase", to: "/buying", icon: "🛍" },
   { label: "Inventory", to: "/stock", icon: "📦" },

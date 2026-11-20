@@ -1,6 +1,11 @@
 # CA / CS Client Onboarding — where we stand and how to get to a pilot
 
-> Status: **design confirmed** (2026-11-20; decisions in §10). Nothing in §6–§9 is built yet.
+> Status: **design confirmed** (2026-11-20; decisions in §10).
+>
+> **Scope change 2026-11-20 — POC first.** After H1, H2 and M1 shipped, the user narrowed the
+> next step to a proof of concept: CA/CS firms onboard clients and test every existing feature.
+> The remaining hardening (MFA, email invites, backups/export) and staff assignment are deferred.
+> POC = §11 below. The full design in §6 still stands for the pilot proper.
 > Build brief: [plans/ca_cs_client_onboarding.plan.md](plans/ca_cs_client_onboarding.plan.md).
 > Goal: hand OptiERP to practising Chartered Accountants and Company Secretaries so they
 > can onboard their *existing* clients, migrate those clients' data, check that every
@@ -377,3 +382,29 @@ after about 8 weeks. The checklist can be run from a shared spreadsheet until P1
 
 Still open (not blocking the build): hosting region/provider for the pilot-that-becomes-production
 environment.
+
+---
+
+## 11. POC scope (2026-11-20) — **built**
+
+Built on `feat/practice-onboarding` (migration `0119_practice_clients`). Code:
+`backend/app/{models,schemas}/practice.py`, `backend/app/services/practice/` (clients, checklist,
+tieout), `backend/app/api/v1/practice.py`, `frontend/src/views/practice/`, `frontend/src/stores/practice.ts`,
+`frontend/src/components/practice/PracticeBanner.vue`. Tests: `tests/unit/test_practice_tieout.py` (22),
+`tests/rls/test_rls_practice_onboarding.py` (4, under real RLS, as a firm admin who is not a platform
+admin). Tester guide: [PRACTICE_POC_TESTER_GUIDE.md](PRACTICE_POC_TESTER_GUIDE.md).
+
+
+One firm user (the partner, who is System Manager of the firm's company) does everything.
+No staff assignment, no MFA, no invites.
+
+| # | Piece | What it does |
+|---|---|---|
+| 1 | **Practice workspace** (`/practice`, launcher tile) | Firm setup (CA / CS / both: turns on the secretarial module in practice mode); client list with progress |
+| 2 | **Add client** | Name, constitution, PAN/GSTIN/CIN, services. Books / GST / TDS / ITR services create a **books company** (existing `create_company`, India CoA, current FY). The secretarial service creates a **managed secretarial entity** in the firm tenant. Both linked from one `practice_clients` row. |
+| 3 | **Open client** | Books: switch company into the client and land on its Accounting home. Secretarial: select the client's entity and open Secretarial. A banner on every screen shows which client you are in, with "Back to practice". |
+| 4 | **Onboarding & testing checklist** | Per client, generated from its services: setup → data migration → tie-out → feature validation (§7). Items with an automatic probe (company created, accounts present, import done without errors, tie-out passed, GST/tax registration, secretarial directors) turn green by themselves; the rest are marked Pass / Fail / N/A with a note. Every item has a "Go" link into the right screen of the right client. |
+| 5 | **Tie-out (POC)** | Upload the source trial balance (CSV or Excel: account name + closing debit/credit, or one signed balance) with an as-of date. Compared ledger by ledger with the client's books via migration mappings, then exact and normalised names. Result: matched / difference / only in source / only in OptiERP, with totals. The latest result feeds the checklist. |
+
+Out of POC: Tally closing-balance fallback (D3 part 2), party/stock/GST tie-outs, PDF certificate,
+bulk CSV of clients, hand-over, staff assignment.
