@@ -33,6 +33,11 @@ const tab = ref<"sheets" | "review" | "map" | "records" | "log">("review");
 
 const session = computed(() => summary.value?.session ?? null);
 const entities = computed(() => summary.value?.entities ?? []);
+// "Sales Invoices", not "voucher_sales", while a run is in progress.
+function entityLabel(key: string | null | undefined): string {
+  if (!key) return "";
+  return entities.value.find((e) => e.entity_key === key)?.label ?? key.replace(/_/g, " ");
+}
 
 // Only a workbook has sheets to argue about; Tally XML and CSV carry their own
 // structure, so the step is hidden rather than shown empty.
@@ -58,8 +63,10 @@ const SUPPORT_TONE: Record<string, string> = {
   none: "bg-red-50 text-red-700",
 };
 
+// "Failed" too: a run that stopped part-way resumes where it left off (records
+// already imported are skipped), which is what its error message tells the user to do.
 const canRun = computed(
-  () => !!session.value && ["Parsed", "Mapped", "Validated"].includes(session.value.status),
+  () => !!session.value && ["Parsed", "Mapped", "Validated", "Failed"].includes(session.value.status),
 );
 // "Rolled Back" is included on purpose: rollback is idempotent, and an earlier
 // attempt that cancelled nothing must be retryable. Hiding the button there left
@@ -348,7 +355,7 @@ onMounted(async () => {
     >
       <div class="flex items-baseline justify-between gap-3">
         <span class="font-medium text-blue-900">
-          Importing{{ progress.current_entity ? ` — ${progress.current_entity}` : "" }}…
+          Importing{{ progress.current_entity ? ` — ${entityLabel(progress.current_entity)}` : "" }}…
         </span>
         <span class="tabular-nums text-blue-800">
           {{ progress.processed }} / {{ progress.total_records }} ({{ progress.percent }}%)

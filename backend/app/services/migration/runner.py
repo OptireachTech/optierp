@@ -528,19 +528,48 @@ async def _staging_for(
 VOUCHER_BATCH = 500
 
 
-async def _heartbeat(db: AsyncSession, session: MigrationImport) -> None:
-    """Mark the run as still alive.
+async def _heartbeat(
+    db: AsyncSession, import_id: uuid.UUID, context: ImportContext | None = None
+) -> None:
+    """Mark the run as still alive, and publish its progress so far.
 
-    Written straight through rather than via the ORM object: a per-row rollback
-    may have expired ``session``, and a heartbeat must never be the thing that
-    raises inside a run.
+    Takes the import's *id*, not the ORM object: a failed row's rollback expires
+    every loaded object, and reading even ``session.id`` off an expired object
+    lazy-loads from sync context (MissingGreenlet). That is exactly how a run whose
+    last row in a stage failed used to die here, at 0%, still marked "Importing".
+
+    The per-entity counters are written as the run goes (not only at the end), so
+    the progress bar moves: ``import_progress`` reads them from the database.
+    ``total`` is left alone until the end, since mid-run it would shrink the plan.
     """
+    if context is not None:
+        for key, counters in context.counters.items():
+            await db.execute(
+                update(MigrationImportEntity)
+                .where(
+                    MigrationImportEntity.migration_import_id == import_id,
+                    MigrationImportEntity.entity_key == key,
+                )
+                .values(
+                    created=counters.created,
+                    updated=counters.updated,
+                    skipped=counters.skipped,
+                    failed=counters.failed,
+                )
+            )
     await db.execute(
         update(MigrationImport)
-        .where(MigrationImport.id == session.id)
+        .where(MigrationImport.id == import_id)
         .values(heartbeat_at=datetime.now(timezone.utc))
     )
     await db.commit()
+
+
+async def _fresh(db: AsyncSession, *objects: Any) -> None:
+    """Reload any object a failed row's rollback expired, before it is read again."""
+    for obj in objects:
+        if obj is not None and sa_inspect(obj).expired:
+            await db.refresh(obj)
 
 
 async def _count_staging(
@@ -832,6 +861,13 @@ def assert_runnable(session: MigrationImport) -> None:
         )
 
 
+_ORDER_INDEX = {key: i for i, key in enumerate(ENTITY_ORDER)}
+
+
+def _run_position(entity: MigrationImportEntity) -> int:
+    return _ORDER_INDEX.get(entity.entity_key, len(_ORDER_INDEX))
+
+
 async def import_progress(db: AsyncSession, session: MigrationImport) -> dict[str, Any]:
     """Cheap progress snapshot for polling while a run is in flight.
 
@@ -856,8 +892,10 @@ async def import_progress(db: AsyncSession, session: MigrationImport) -> dict[st
         "heartbeat_at": session.heartbeat_at,
         "finished_at": session.finished_at,
         "error_message": session.error_message,
+        # The first stage not yet started, in the order the run works through them
+        # (entities are listed by stage and label, which puts contra before sales).
         "current_entity": next(
-            (e.entity_key for e in entities if e.selected and e.total and not (
+            (e.entity_key for e in sorted(entities, key=_run_position) if e.selected and e.total and not (
                 e.created + e.updated + e.skipped + e.failed
             )),
             None,
@@ -869,6 +907,9 @@ async def run_import(
     db: AsyncSession, session: MigrationImport, user: CurrentUser
 ) -> MigrationImport:
     """Create the documents. Every row is its own transaction (see ImportContext)."""
+    # Read once, while ``session`` is certainly loaded: anything below that needs
+    # the id after a row may have failed (and rolled back) uses this instead.
+    import_id = session.id
     if session.status in ("Imported", "Partially Imported"):
         raise ValidationError(
             "This import has already been run. Roll it back first if you want to redo it."
@@ -931,7 +972,8 @@ async def run_import(
                     if pending:
                         await _dispatch(context, entity_key, pending)
                         await db.commit()
-                    await _heartbeat(db, session)
+                    await _heartbeat(db, import_id, context)
+                    await _fresh(db, session, company)
                 continue
 
             rows = [
@@ -946,10 +988,11 @@ async def run_import(
                 continue
             await _dispatch(context, entity_key, rows)
             await db.commit()
-            await _heartbeat(db, session)
+            await _heartbeat(db, import_id, context)
+            await _fresh(db, session, company)
     except Exception as exc:  # noqa: BLE001 - a phase-level failure must be reported, not lost
         await db.rollback()
-        session_row = await db.get(MigrationImport, session.id)
+        session_row = await db.get(MigrationImport, import_id)
         if session_row is not None:
             session_row.status = "Failed"
             session_row.error_message = f"{exc.__class__.__name__}: {exc}"
@@ -957,6 +1000,7 @@ async def run_import(
             await db.commit()
         raise
 
+    await _fresh(db, session, company)
     entities = await _entities(db, session)
     apply_counters(context, entities)
     await _refresh_totals(db, session)

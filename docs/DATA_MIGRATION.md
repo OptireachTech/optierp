@@ -321,7 +321,26 @@ attached, not something an importer should do behind your back.
 that dies with its process would otherwise sit in `Importing` forever — and
 rollback refuses that status, so it could be neither finished nor undone. The run
 writes a heartbeat; a reaper retires runs that stop beating (at startup and every
-10 minutes), leaving them `Failed`, explained, and rollback-able.
+10 minutes), leaving them `Failed`, explained, and rollback-able. A `Failed` run can
+also be **run again** from the import screen: it resumes, skipping what was already
+imported.
+
+Three ways this used to fail, all found on a real 500-transaction workbook on
+2026-11-20, none visible to `tests/integration` (which runs as a superuser, so RLS
+never applied):
+
+- a batch whose **last row failed** crashed the run. The row's rollback expires every
+  loaded object, and the heartbeat read `session.id` off the expired import
+  (MissingGreenlet). The run now keeps the import id from the start and reloads
+  expired objects after each batch;
+- the crash backstop and the reaper wrote **without a tenant context**, so under FORCE
+  RLS they matched no row and the run stayed `Importing` for ever. Both now set it
+  (the reaper walks the companies, like `jobs/assets.py`);
+- the progress bar read per-entity counters written only at the end, so it sat at
+  "0%" on the first stage for the whole run. The heartbeat now writes them as it goes,
+  and the stage shown follows the order the run works in.
+
+`tests/rls/test_rls_migration_runs.py` covers all three under the real app role.
 
 **Rollback cancels each document once, not once per row that names it.**
 Opening balances are deliberately many staging rows against a *single* Journal
