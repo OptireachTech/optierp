@@ -37,6 +37,12 @@ const routes: RouteRecordRaw[] = [
     component: () => import("@/views/auth/LoginView.vue"),
     meta: { public: true },
   },
+  {
+    path: "/signup",
+    name: "signup",
+    component: () => import("@/views/auth/SignupView.vue"),
+    meta: { public: true },
+  },
   // The director portal (Module 13). Public by design: the people opening these links
   // hold a capability token and no account, so they must never meet the login screen.
   // Outside the AppShell too — there is no tenant context and nothing to navigate to.
@@ -74,6 +80,14 @@ const routes: RouteRecordRaw[] = [
         component: () => import("@/views/practice/PracticeHomeView.vue"),
         beforeEnter: returnToFirm,
       },
+      // Organisation (section 12): a business's own onboarding, the team, and its advisors.
+      {
+        path: "getting-started",
+        name: "getting-started",
+        component: () => import("@/views/organisation/GettingStartedView.vue"),
+      },
+      { path: "team", name: "team", component: () => import("@/views/organisation/TeamView.vue") },
+      { path: "advisors", name: "advisors", component: () => import("@/views/organisation/AdvisorsView.vue") },
       {
         path: "practice/clients/:id",
         name: "practice-client",
@@ -637,7 +651,7 @@ router.beforeEach(async (to) => {
   if (!to.meta.public && !auth.isAuthenticated) {
     return { name: "login", query: { redirect: to.fullPath } };
   }
-  if (to.name === "login" && auth.isAuthenticated) {
+  if ((to.name === "login" || to.name === "signup") && auth.isAuthenticated) {
     return { name: "dashboard" };
   }
 });

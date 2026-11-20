@@ -24,7 +24,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import set_company_context
-from app.core.exceptions import DuplicateError, NotFoundError, ValidationError
+from app.core.exceptions import DuplicateError, NotFoundError, PermissionDeniedError, ValidationError
 from app.core.security import CurrentUser
 from app.models.core import Company, SystemSetting
 from app.models.practice import PracticeClient
@@ -98,7 +98,7 @@ async def _enable_secretarial_practice(
 # --- clients ---------------------------------------------------------------------
 
 
-async def _unique_abbr(db: AsyncSession, name: str) -> str:
+async def unique_abbr(db: AsyncSession, name: str) -> str:
     words = re.findall(r"[A-Za-z0-9]+", name.upper())
     stem = "".join(w[0] for w in words)[:4] or "CL"
     for _ in range(20):
@@ -109,7 +109,11 @@ async def _unique_abbr(db: AsyncSession, name: str) -> str:
 
 
 async def create_client(db: AsyncSession, payload: PracticeClientCreate, user: CurrentUser) -> PracticeClient:
+    from app.services.practice import assignments  # noqa: PLC0415
+
     firm_id = _firm_id(user)
+    if not await assignments.is_partner(db, user, firm_id):
+        raise PermissionDeniedError("Only a partner can add clients")
     services = set(payload.services)
 
     if await db.scalar(
@@ -135,7 +139,7 @@ async def create_client(db: AsyncSession, payload: PracticeClientCreate, user: C
             db,
             CompanyCreate(
                 company_name=payload.client_name,
-                abbr=await _unique_abbr(db, payload.client_name),
+                abbr=await unique_abbr(db, payload.client_name),
                 default_currency="INR",
                 country_code="IN",
                 tax_id=payload.gstin,
@@ -168,6 +172,7 @@ async def create_client(db: AsyncSession, payload: PracticeClientCreate, user: C
 
     client = PracticeClient(
         company_id=firm_id,
+        relationship="managed",
         client_name=payload.client_name,
         constitution=payload.constitution,
         pan=payload.pan,
@@ -199,8 +204,10 @@ async def create_client(db: AsyncSession, payload: PracticeClientCreate, user: C
 
 
 async def get_client(db: AsyncSession, client_id: uuid.UUID, user: CurrentUser) -> PracticeClient:
+    from app.services.practice import assignments  # noqa: PLC0415
+
     client = await db.get(PracticeClient, client_id)
-    if client is None or client.company_id != _firm_id(user):
+    if client is None or client.company_id != _firm_id(user) or not await assignments.can_see(db, user, client):
         raise NotFoundError("Client not found")
     return client
 
@@ -208,7 +215,15 @@ async def get_client(db: AsyncSession, client_id: uuid.UUID, user: CurrentUser) 
 async def list_clients(
     db: AsyncSession, user: CurrentUser, *, search: str | None = None, status: str | None = None
 ) -> list[PracticeClient]:
-    stmt = select(PracticeClient).where(PracticeClient.company_id == _firm_id(user))
+    """A partner sees every client; staff see the clients assigned to them. Accepted
+    connections appear here on their own (``connections.sync_connected``)."""
+    from app.services.practice import assignments, connections  # noqa: PLC0415
+
+    firm_id = _firm_id(user)
+    await connections.sync_connected(db, firm_id, user)
+    stmt = select(PracticeClient).where(PracticeClient.company_id == firm_id, PracticeClient.relationship != "self")
+    if not await assignments.is_partner(db, user, firm_id):
+        stmt = stmt.where(PracticeClient.id.in_(await assignments.assigned_client_ids(db, firm_id, user.id)))
     if search:
         stmt = stmt.where(func.lower(PracticeClient.client_name).contains(search.lower()))
     if status:
@@ -238,3 +253,26 @@ async def update_client(
     await db.commit()
     await db.refresh(client)
     return client
+
+
+async def open_targets(db: AsyncSession, client: PracticeClient, user: CurrentUser) -> dict:
+    """Where this client's records live, so "Open books" / "Open secretarial" can switch
+    to the right tenant. A partner opening a managed client's books for the first time is
+    given access there (``assignments.ensure_partner_books_access``)."""
+    from app.models.secretarial import Engagement  # noqa: PLC0415
+    from app.services.practice import assignments  # noqa: PLC0415
+
+    await assignments.ensure_partner_books_access(db, client, user)
+    secretarial_company_id = None
+    if client.secretarial_entity_id is not None:
+        if client.relationship == "connected" and client.engagement_id is not None:
+            engagement = await db.get(Engagement, client.engagement_id)
+            secretarial_company_id = engagement.client_company_id if engagement else None
+        else:
+            secretarial_company_id = client.company_id
+    return {
+        "books_company_id": client.books_company_id,
+        "secretarial_company_id": secretarial_company_id,
+        "secretarial_entity_id": client.secretarial_entity_id,
+        "relationship": client.relationship,
+    }

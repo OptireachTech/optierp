@@ -8,8 +8,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.permissions import require_permission
 from app.core.security import CurrentUser, get_tenant_db
+from app.schemas.organisation import ClientTeamIn, ClientTeamMemberOut, ConnectionCodeIn, ConnectionCodeOut
 from app.schemas.practice import (
     ChecklistAnswerIn,
+    OpenTargetsOut,
     ChecklistOut,
     FirmProfile,
     FirmProfileIn,
@@ -19,7 +21,9 @@ from app.schemas.practice import (
     TieOutOut,
     TieOutRequest,
 )
+from app.services.practice import assignments
 from app.services.practice import checklist as checklist_service
+from app.services.practice import connections
 from app.services.practice import clients as client_service
 from app.services.practice import tieout as tieout_service
 
@@ -115,3 +119,41 @@ async def latest_tie_out(client_id: uuid.UUID, user: Reader, db: Db) -> TieOutOu
     client = await client_service.get_client(db, client_id, user)
     result = await tieout_service.latest_tie_out(db, client)
     return TieOutOut.model_validate(result) if result is not None else None
+
+
+@router.post("/clients/{client_id}/open", response_model=OpenTargetsOut,
+             summary="Where a client's books and secretarial record live",
+             description="Call before switching into a client: returns the company to switch to for "
+             "books and for secretarial work. A partner opening a managed client's books for the first "
+             "time is given access there.")
+async def open_client(client_id: uuid.UUID, user: Reader, db: Db) -> OpenTargetsOut:
+    client = await client_service.get_client(db, client_id, user)
+    return OpenTargetsOut(**await client_service.open_targets(db, client, user))
+
+
+@router.get("/clients/{client_id}/team", response_model=list[ClientTeamMemberOut],
+            summary="Who in the practice works on this client")
+async def client_team(client_id: uuid.UUID, user: Reader, db: Db) -> list[ClientTeamMemberOut]:
+    client = await client_service.get_client(db, client_id, user)
+    return await assignments.team_for_client(db, client)
+
+
+@router.put("/clients/{client_id}/team", response_model=list[ClientTeamMemberOut],
+            summary="Assign staff to a client",
+            description="Partner only. Assigned staff get access to this client's books and secretarial "
+            "record; staff taken off lose it. For a connected business, the business sees every name on "
+            "its Advisors page.")
+async def set_client_team(
+    client_id: uuid.UUID, payload: ClientTeamIn, user: Writer, db: Db
+) -> list[ClientTeamMemberOut]:
+    client = await client_service.get_client(db, client_id, user)
+    await assignments.set_client_team(db, client, payload.user_ids, user)
+    return await assignments.team_for_client(db, client)
+
+
+@router.post("/connections", response_model=ConnectionCodeOut, status_code=201,
+             summary="Get a code to connect a business already on OptiERP",
+             description="Partner only. Give the code to the business; they accept it under "
+             "Advisors and the client appears in your list. Valid for 14 days, single use.")
+async def create_connection(payload: ConnectionCodeIn, user: Reader, db: Db) -> ConnectionCodeOut:
+    return await connections.create_code(db, payload, user)

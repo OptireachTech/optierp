@@ -128,9 +128,13 @@ _FINANCIAL_WORDING = {
         "anything, but change nothing."
     ),
     "ledger_write": (
-        "Full bookkeeping access: can read your books and record journal entries, "
-        "sales invoices and purchase invoices on your behalf. Cannot cancel or "
-        "amend an entry once posted."
+        # Must match what the "Delegated CA Bookkeeping" role actually carries -- the client
+        # consents to this sentence. Since 2026-11-20 that role mirrors an in-house
+        # accountant's work (scripts/seed.py _ROLE_MIRRORS) minus deleting records.
+        "Full bookkeeping access: can keep your books as your own accountant would -- "
+        "import data from your old system, record and correct invoices, payments and "
+        "journal entries (including cancelling an entry), and prepare your GST, TDS and "
+        "income-tax returns. Cannot delete records."
     ),
 }
 
@@ -159,7 +163,7 @@ def access_summary(engagement: Any) -> AccessSummary:
         warnings.append("This firm will be able to read every transaction in your accounts.")
     if financial_in_scope and engagement.financial_access == "ledger_write":
         warnings.append(
-            "This firm will also be able to post journal entries and invoices on your behalf."
+            "This firm will also be able to post, cancel and correct entries on your behalf."
         )
     if financial_in_scope and engagement.include_banking:
         warnings.append(

@@ -1,99 +1,108 @@
-# Testing OptiERP with your clients: a guide for CA and CS firms
+# Testing OptiERP: a guide for businesses, CA firms and CS firms
 
-This is a test version. You will move a few of your real clients into OptiERP, check that their
-numbers came across exactly, and then try every feature on their books. The app keeps a checklist
-for each client, so you always know what is done and what is next.
+This is a test version. Please use it on real work, with real (but backed-up) data, and tell us
+directly whatever is wrong, missing or confusing: which screen, what you did, what you expected.
+A screenshot helps.
 
-When something is wrong or confusing, tell us directly. Say which client, which screen, and what
-you expected. A screenshot helps.
+There are three kinds of account. Pick the section that fits you.
 
----
-
-## What you need before you start
-
-- Your login. You will be the administrator of your firm's account.
-- For each client you want to test, from their current system:
-  - **Tally:** the data export. *Gateway of Tally → Export → Data*, XML format. Masters and
-    vouchers, for the period you want. The app has a step-by-step Tally export guide (Practice →
-    *Exporting from Tally*).
-  - **Busy, Zoho Books, Marg or Excel:** the Excel export of masters and vouchers.
-  - **Trial balance** as of the cut-off date, as Excel or CSV. This is what we check the migration
-    against.
-  - For GST and TDS checks: the returns as filed for one month or quarter (portal downloads).
-
-Pick 3 to 5 clients that are typical of your practice, for example one trading business with stock,
-one service business, and one private limited company if you do secretarial work.
+| You are… | You create… | You start at… |
+|---|---|---|
+| A **business** owner | A business account | **Getting started**: a checklist that walks you through setting up and importing your data |
+| A **CA firm** | A CA practice | **Practice**: your client list |
+| A **CS firm** | A CS practice (or CA + CS) | **Practice**: your client list |
 
 ---
 
-## Step 1: set up your practice (once, 1 minute)
+## 1. Create your account (2 minutes)
 
-1. Sign in and open **Practice** on the home screen.
-2. Choose **Chartered Accountant**, **Company Secretary** or **Both**, check the firm name, and press
-   **Continue**.
+1. Open the sign-in page and choose **Create an account**.
+2. Choose **A business**, **A CA practice**, **A CS practice** or **A CA and CS practice**.
+3. Enter the name, your name, email and a password. A business also gives its constitution,
+   GSTIN, PAN and what it will use OptiERP for.
+4. If we gave you a **sign-up code**, enter it.
 
-## Step 2: add a client (2 minutes per client)
+You are now the **owner** (business) or a **partner** (practice): you can do everything,
+including adding people.
 
-1. Press **+ Add client**.
-2. Enter the name, constitution, PAN, GSTIN and (for companies and LLPs) CIN or LLPIN.
-3. Choose **what you do for this client**: Bookkeeping, GST, TDS, Income tax, Secretarial.
-   - Bookkeeping, GST, TDS or Income tax creates the client's **own books** with the Indian chart of
-     accounts and the current financial year.
-   - Secretarial creates the client's **statutory record** inside your practice.
-4. Press **Add client**. The client's checklist opens.
+---
 
-> **In this test version:** income tax covers companies only (ITR-6). Returns for individuals,
-> firms and LLPs (ITR-3, ITR-5) come in the next version. Secretarial applies to companies and LLPs.
+## 2. If you are a business
 
-## Step 3: follow the checklist
+### Get set up and bring your data across
+**Getting started** is your checklist, in sections: Setup → Data migration → Books → GST → TDS →
+Income tax → Secretarial → Reports. You only see the sections you chose at sign-up.
 
-Every client has a checklist in sections: **Setup → Data migration → Books → GST → TDS → Income tax
-→ Secretarial → Reports**. You only see the sections for the services you chose.
+- Items marked **checked automatically** turn green when the work is done.
+- For the rest, do what the item says, then mark **Pass**, **Fail** or **N/A** with a note.
+- **Go →** takes you to the right screen.
+- **Data migration:** upload your Tally XML or Excel export (Tally, Busy, Zoho, Marg…), check the
+  names it was unsure about, run a dry run, then import. **Roll back** undoes an import completely.
+- **Tie-out:** on the Tie-out tab, upload your old trial balance. Every ledger is compared with
+  the books here.
 
-- Items marked **checked automatically** turn green by themselves when the work is done.
-- For every other item, do what it says, then mark **Pass**, **Fail** or **N/A** and write a short
-  note: what you compared, and what was wrong if it failed.
-- **Go →** opens the right screen *inside that client's books*. A blue bar at the top always shows
-  whose books you are in. **← Back to client checklist** returns you to your practice.
+### Add your people (Team)
+**Team → + Add member**: give them an access profile and a temporary password, and pass both on.
 
-## Step 4: bring the data across (Data migration section)
-
-1. On the item *Data imported from the old system*, press **Go →**. This opens Data Migration for
-   that client.
-2. Upload the export, let it auto-map, look at the names it was not sure about (shown first), run
-   the dry run, then run the import.
-3. If rows fail, open the import, fix the mapping and run again. **Roll back** undoes an import
-   completely, with reversing entries, so you can try as often as you like.
-
-## Step 5: check the numbers (Tie-out tab)
-
-1. On the client page, open the **Tie-out** tab.
-2. Pick the **as of** date (the cut-off) and choose the old system's **trial balance** file. It needs a
-   ledger-name column (Particulars / Account / Ledger) and either Debit and Credit columns, or a
-   Closing Balance column. "12,000 Dr" and "(500)" are both understood.
-3. Press **Run tie-out**. Every ledger is compared:
-   - **Matched:** same balance (within ₹1).
-   - **Difference:** the ledger exists in both, with different balances.
-   - **Only in old system:** we could not find this ledger in the client's books.
-   - **Only here:** a ledger with a balance here that the old trial balance does not show.
-4. Fix and re-run until everything matches, or note why a difference is expected. The checklist
-   item turns green when nothing is left unmatched.
-
-## Step 6: test the features
-
-Work through the rest of the checklist. Each item tells you what to compare and against what (the
-old system's printouts, the GST portal, TRACES, MCA21). Typical first week:
-
-| Day | What |
+| Profile | Can do |
 |---|---|
-| 1 | Set up, add clients, import the first client |
-| 2 | Tie-out until it is clean; sample ledgers, debtors and creditors, bank, stock |
-| 3 | GST: GSTR-1 and GSTR-3B for one month against the portal; 2B reconciliation |
-| 4 | TDS 26Q for one quarter; income-tax computation for a company client |
-| 5 | Secretarial: directors, registers, compliance calendar, one board meeting end to end |
+| Owner | Everything, including users, settings and advisors |
+| Accountant | Accounts, GST, TDS, income tax, data import, sales, purchase and stock |
+| Data entry | Enter invoices, payments, orders and stock; cannot cancel or set up |
+| Company secretary | Meetings, registers, filings and the compliance calendar |
 
-## Not in this test version
+### Connect your CA or CS (Advisors)
+1. Ask your CA or CS for their **connection code**.
+2. **Advisors → enter the code → Check code.** You see in plain words exactly what they will be able
+   to do.
+3. **Give access.** Your advisor and the people from their firm working on your records are listed
+   there. **End access** removes it immediately.
 
-E-filing to the GST or MCA portals (returns are prepared and downloaded, and you upload them
-yourself), ITR for individuals and firms, payroll and Form 16 / 24Q, GSTR-9/9C, the tax audit
-report (3CD), and adding your staff to client books. These are planned.
+---
+
+## 3. If you are a CA or CS firm
+
+### Your clients
+There are two kinds of client, and both appear in **Practice**:
+
+- **Not on OptiERP** (most clients today): **+ Add client**. For bookkeeping, GST, TDS or income tax
+  we create the client's own books; for secretarial work we create their statutory record in your
+  practice. You hold these records.
+- **Already on OptiERP**: **Connect a business on OptiERP** → choose the services → you get a code
+  (looks like `ABCD-EFGH-JKLM`). Give it to the business; when they accept it under **Advisors**,
+  they appear in your list marked *connected*. The business can end your access at any time.
+
+Each client has the same checklist, Data migration, Tie-out and feature tests as described for a
+business above. **Open books** / **Open secretarial** / **Go →** take you into that client's records,
+and a blue bar at the top always shows whose records you are in, with **← Back to client checklist**.
+
+### Your team
+**Team → + Add member**:
+
+| Profile | Can do |
+|---|---|
+| Partner | Everything: add and connect clients, manage the team, see every client |
+| Staff | Only the clients a partner assigns to them |
+
+To assign staff: open the client → **Details → Who works on this client** → tick → **Save team**.
+Assigned staff can open that client's books and secretarial record; staff taken off lose access
+straight away. For a *connected* business, the business sees your staff's names under Advisors.
+
+---
+
+## 4. Suggested first week
+
+| Day | Business | CA firm | CS firm |
+|---|---|---|---|
+| 1 | Create account, add your accountant | Create account, add staff, add 3–5 clients | Create account, add staff, add 3–5 clients |
+| 2 | Import your data; tie-out until clean | Import each client; tie-out until clean | Import MCA master and director data; check against MCA21 |
+| 3 | Check ledgers, debtors, creditors, bank, stock | Connect one client who is already on OptiERP | Registers and compliance calendar |
+| 4 | GSTR-1 / 3B for one month against the portal | GST and TDS for one period; ITR-6 for a company | One board meeting end to end |
+| 5 | Connect your CA / CS; try the reports | Assign staff; let them work a client | Connect one business; client portal |
+
+## 5. Not in this test version
+
+E-filing to the GST or MCA portals (returns are prepared for you to upload), income-tax returns for
+individuals, firms and LLPs (ITR-3/ITR-5 come next), payroll and Form 16 / 24Q, GSTR-9/9C and the tax
+audit report (3CD). Added team members get a temporary password from you; there are no email
+invitations or two-factor sign-in yet.

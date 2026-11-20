@@ -20,8 +20,10 @@ from app.core.database import get_db, set_company_context
 from app.models.core import User
 from app.schemas.auth import LoginRequest, SwitchCompanyRequest, TokenResponse
 from app.schemas.common import MessageResponse
+from app.schemas.organisation import SignupIn, SignupOptions
 from app.schemas.core import UserResponse
 from app.services import auth_sessions, user as user_service
+from app.services import organisation as organisation_service
 from app.services.secretarial import engagement as engagement_service
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -71,6 +73,36 @@ async def _token_response(
         company_id=company_id,
         roles=roles,
     )
+
+
+@router.get(
+    "/signup-options",
+    response_model=SignupOptions,
+    summary="Whether self sign-up is open",
+    description="Public. `code_required` means the sign-up form must ask for a sign-up code.",
+)
+async def signup_options() -> SignupOptions:
+    open_, code_required = organisation_service.signup_options()
+    return SignupOptions(open=open_, code_required=code_required)
+
+
+@router.post(
+    "/signup",
+    response_model=TokenResponse,
+    status_code=201,
+    summary="Create an organisation and sign in",
+    description="Public. Creates a business or a practice (CA / CS / both) with its first "
+    "administrator, then signs them in exactly like `/login`. Gated by SIGNUP_ENABLED and, "
+    "when set, SIGNUP_CODE.",
+    dependencies=[Depends(rate_limit_login)],
+)
+async def signup(
+    payload: SignupIn, response: Response, db: Annotated[AsyncSession, Depends(get_db)]
+) -> TokenResponse:
+    user, company = await organisation_service.signup(db, payload)
+    token = await auth_sessions.issue_refresh_token(db, user.id)
+    _set_refresh_cookie(response, token)
+    return await _token_response(db, user, company.id)
 
 
 @router.post(

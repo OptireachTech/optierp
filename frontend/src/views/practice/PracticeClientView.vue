@@ -4,7 +4,9 @@
 // the client's books (switching company) or the client's secretarial record.
 import { computed, onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { usePracticeStore } from "@/stores/practice";
+import { useOrganisationStore } from "@/stores/organisation";
+import { clientTeam, setClientTeam, usePracticeStore } from "@/stores/practice";
+import type { ClientTeamMember } from "@/types/organisation";
 import type { ErrorEnvelope } from "@/types/core";
 import {
   CONSTITUTION_LABEL,
@@ -113,6 +115,40 @@ async function setClientStatus(status: string): Promise<void> {
   client.value = await store.updateClient(clientId, { status } as Partial<PracticeClient>);
 }
 
+// --- who works on this client (partners assign; section 12.3) -----------------------
+const org = useOrganisationStore();
+const isSelf = computed(() => client.value?.relationship === "self");
+const team = ref<ClientTeamMember[]>([]);
+const teamSaving = ref(false);
+const teamMsg = ref("");
+
+async function loadTeam(): Promise<void> {
+  if (!client.value || isSelf.value) return;
+  try {
+    team.value = await clientTeam(clientId);
+  } catch {
+    team.value = [];
+  }
+}
+async function saveTeam(): Promise<void> {
+  teamSaving.value = true;
+  teamMsg.value = "";
+  try {
+    team.value = await setClientTeam(clientId, team.value.filter((m) => m.assigned).map((m) => m.user_id));
+    teamMsg.value = "Saved. Assigned staff can now open this client; staff taken off cannot.";
+  } catch (e) {
+    teamMsg.value = (e as ErrorEnvelope).detail ?? "Could not save";
+  } finally {
+    teamSaving.value = false;
+  }
+}
+
+const RELATIONSHIP_TEXT: Record<string, string> = {
+  managed: "Managed by your practice: you created and hold these records.",
+  connected: "A business on OptiERP that gave your practice access. They can end it at any time.",
+  self: "Your own business.",
+};
+
 // --- tie-out -------------------------------------------------------------------------
 const tieOut = ref<TieOut | null>(null);
 const asOf = ref("");
@@ -155,7 +191,9 @@ onMounted(async () => {
   // in a client's books here, a "Go" just switched company and the page is about to be
   // navigated away from: loading now would read the firm's data in the client's tenant.
   if (store.inClientBooks) return;
+  await org.load();
   await load();
+  await loadTeam();
   if (client.value?.books_company_id) {
     tieOut.value = await store.latestTieOut(clientId);
     asOf.value = tieOut.value?.as_of_date ?? client.value.cut_off_date ?? "";
@@ -165,13 +203,16 @@ onMounted(async () => {
 
 <template>
   <div class="mx-auto max-w-6xl">
-    <RouterLink to="/practice" class="text-sm text-primary hover:underline">← All clients</RouterLink>
+    <RouterLink v-if="client && isSelf" to="/" class="text-sm text-primary hover:underline">← Home</RouterLink>
+    <RouterLink v-else to="/practice" class="text-sm text-primary hover:underline">← All clients</RouterLink>
     <p v-if="error" class="mt-4 rounded-md bg-red-50 p-3 text-sm text-red-700">{{ error }}</p>
 
     <template v-if="client">
       <div class="mt-3 flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h1 class="text-2xl font-semibold text-gray-900">{{ client.client_name }}</h1>
+          <h1 class="text-2xl font-semibold text-gray-900">
+            <template v-if="isSelf">Getting started · </template>{{ client.client_name }}
+          </h1>
           <p class="mt-1 text-sm text-gray-500">
             {{ CONSTITUTION_LABEL[client.constitution] }}
             <span v-if="client.pan"> · PAN {{ client.pan }}</span>
@@ -184,7 +225,7 @@ onMounted(async () => {
           </div>
         </div>
         <div class="flex gap-2">
-          <button v-if="client.books_company_id" data-testid="open-books"
+          <button v-if="client.books_company_id && !isSelf" data-testid="open-books"
                   class="rounded-md bg-primary px-4 py-2 text-sm font-medium text-white hover:opacity-90"
                   @click="openBooks">Open books</button>
           <button v-if="client.secretarial_entity_id" data-testid="open-secretarial"
@@ -333,12 +374,34 @@ onMounted(async () => {
 
       <!-- Details -->
       <div v-if="tab === 'details'" class="mt-6 rounded-xl border border-gray-200 bg-white p-5 text-sm">
+        <p class="mb-4 text-sm text-gray-700" data-testid="relationship">{{ RELATIONSHIP_TEXT[client.relationship] }}</p>
         <dl class="grid gap-3 sm:grid-cols-2">
           <div><dt class="text-xs text-gray-500">Data comes from</dt><dd>{{ client.source_system ?? "—" }}</dd></div>
           <div><dt class="text-xs text-gray-500">Migration cut-off</dt><dd>{{ client.cut_off_date ?? "—" }}</dd></div>
           <div><dt class="text-xs text-gray-500">Books company</dt><dd>{{ client.books_company_id ? "Created" : "None (no books services)" }}</dd></div>
           <div><dt class="text-xs text-gray-500">Secretarial record</dt><dd>{{ client.secretarial_entity_id ? "Created" : "None" }}</dd></div>
         </dl>
+        <div v-if="!isSelf" class="mt-6 border-t border-gray-100 pt-5" data-testid="client-team">
+          <div class="text-sm font-semibold text-gray-900">Who works on this client</div>
+          <p class="mt-1 text-xs text-gray-500">
+            Partners see every client. Staff see and open only the clients ticked here.
+            <template v-if="client.relationship === 'connected'"> The business sees these names under Advisors.</template>
+          </p>
+          <div class="mt-3 space-y-2">
+            <label v-for="m in team" :key="m.user_id" class="flex items-center gap-2 text-sm">
+              <input v-model="m.assigned" type="checkbox" :disabled="!org.isAdmin || m.profile === 'partner'"
+                     :data-testid="`assign-${m.email}`" />
+              <span>{{ m.full_name }}</span>
+              <span class="text-xs text-gray-500">{{ m.email }} · {{ m.profile === "partner" ? "partner (always)" : "staff" }}</span>
+            </label>
+            <p v-if="team.length === 0" class="text-xs text-gray-500">Add staff under Team first.</p>
+          </div>
+          <button v-if="org.isAdmin" class="mt-3 rounded-md bg-primary px-3 py-1.5 text-sm text-white disabled:opacity-50"
+                  :disabled="teamSaving" data-testid="save-team" @click="saveTeam">
+            {{ teamSaving ? "Saving…" : "Save team" }}
+          </button>
+          <p v-if="teamMsg" class="mt-2 text-xs text-gray-700">{{ teamMsg }}</p>
+        </div>
         <div class="mt-5">
           <div class="text-xs text-gray-500">Status</div>
           <div class="mt-1 flex gap-2">

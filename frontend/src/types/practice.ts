@@ -34,6 +34,15 @@ export interface PracticeClient {
   notes: string | null;
   progress_done: number;
   progress_total: number;
+  relationship: "managed" | "connected" | "self";
+  engagement_id: string | null;
+}
+
+export interface OpenTargets {
+  books_company_id: string | null;
+  secretarial_company_id: string | null;
+  secretarial_entity_id: string | null;
+  relationship: string;
 }
 
 export interface PracticeClientCreate {

@@ -408,3 +408,82 @@ No staff assignment, no MFA, no invites.
 
 Out of POC: Tally closing-balance fallback (D3 part 2), party/stock/GST tie-outs, PDF certificate,
 bulk CSV of clients, hand-over, staff assignment.
+
+---
+
+## 12. Organisations, roles and connections (2026-11-20, for real-firm testing)
+
+**Built** 2026-11-20 on `feat/practice-onboarding` (migration `0120_practice_organisations`).
+Backend: `app/services/organisation.py` (sign-up, profiles, team), `app/services/practice/connections.py`,
+`app/services/practice/assignments.py`, `app/api/v1/organisation.py`, `POST /auth/signup`. Frontend:
+`/signup`, `/getting-started`, `/team`, `/advisors`, and the Practice screens. Tests:
+`tests/rls/test_rls_organisations.py` (4, with the real role matrix seeded; disabling the role mirror
+makes two of them fail, which proves the widened rung is what they exercise). Tester guide:
+[PRACTICE_POC_TESTER_GUIDE.md](PRACTICE_POC_TESTER_GUIDE.md).
+
+Two things found while building that changed behaviour:
+* **Consent wording.** The `ledger_write` sentence the business agrees to described the old
+  four-doctype rung. It now says what the widened role does (import, record and correct including
+  cancel, prepare returns; no delete).
+* **Page reload inside a client.** A reload re-issues the token for the user's default company, so a
+  partner pressing F5 in a client's books was silently back in the firm's own books. The shell now
+  restores the client visit after a reload (`practice.restoreVisit`), except on Practice pages.
+
+Known limits: a connected client's constitution defaults to *company* (edit it on Details if not);
+there are no email invites (admins pass on a temporary password) and no forced password change.
+
+Requested: proper RBAC for three kinds of organisation, each with its own onboarding and data
+import, plus new-business onboarding, ready for testing with actual firms the next day.
+
+### 12.1 Organisations
+
+Every organisation is a company (tenant). Its **type** is stored in the `organisation_profile` setting:
+
+| Type | Who | Lands on after sign-up |
+|---|---|---|
+| `business` | An owner running their business on OptiERP (e.g. "A Traders") | **Getting started**: the same checklist, data migration and tie-out as a practice client, run on their own books |
+| `ca` / `cs` / `ca_cs` | A practice | **Practice**: their clients |
+
+Self sign-up at `/signup` creates the company, the owner's login (System Manager of that company
+only), and the type. It is gated by `SIGNUP_ENABLED`, and by `SIGNUP_CODE` when that is set.
+
+### 12.2 How a practice holds a client
+
+`practice_clients.relationship`:
+
+* `managed`: the client is not on OptiERP. The practice created their books (and/or a managed
+  secretarial entity) and holds them. (The §11 POC.)
+* `connected`: the client is a business already on OptiERP (like "A"). The practice issues a
+  **connection code**, and the business accepts it on its **Advisors** page. Underneath is the
+  existing engagement handshake (firm-issued invitation, client picks the entity, client consents).
+  Services map to scope: books/GST/TDS/ITR → `accounting` with `ledger_write`, secretarial →
+  `secretarial`, both → `both`. The business can end access at any time.
+* `self`: the business's own row, which drives its Getting started checklist.
+
+### 12.3 Roles: access profiles over the existing permission matrix
+
+No new permission engine. An **access profile** is a named bundle of existing roles:
+
+| Organisation | Profile | Roles |
+|---|---|---|
+| Business | Owner | System Manager |
+| Business | Accountant | Accounts Manager, Sales Manager, Purchase Manager, Stock Manager |
+| Business | Data entry | Accounts User, Sales User, Purchase User, Stock User |
+| Business | Company secretary (in-house) | Company Secretary |
+| Practice | Partner | System Manager (of the practice) |
+| Practice | Staff | Practice Staff (works on **assigned** clients only) |
+
+Staff assignment (partner only) is a projection, like engagements:
+
+* managed books company → `Practice Accountant` role in that company;
+* managed secretarial entity → `CS Associate` in the practice plus a `manual` entity-access row, so
+  the staff member sees only the entities they are assigned;
+* connected client → added to the engagement's granted users and re-projected. The business's
+  consent covers the practice; which of the practice's own people do the work is the practice's
+  call, and the business sees every name on its Advisors page. Scope and access level stay
+  client-only (invariant 1).
+
+`Delegated CA Bookkeeping` (the `ledger_write` rung) is widened from four doctypes to the full
+accounting work of an Accounts Manager (Data Migration, GST/TDS returns, income tax, payments,
+masters, assets, banking), because a connected CA could otherwise do almost nothing. `Practice
+Accountant` gets the same, plus sales, purchase and stock.

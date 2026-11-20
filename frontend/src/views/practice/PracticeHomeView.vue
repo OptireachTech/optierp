@@ -3,7 +3,9 @@
 // POC — docs/CA_CS_CLIENT_ONBOARDING_PLAN.md §11.
 import { computed, onMounted, reactive, ref } from "vue";
 import { useRouter } from "vue-router";
-import { usePracticeStore } from "@/stores/practice";
+import { useOrganisationStore } from "@/stores/organisation";
+import { connectionCode, usePracticeStore } from "@/stores/practice";
+import type { ConnectionCode } from "@/types/organisation";
 import type { ErrorEnvelope } from "@/types/core";
 import {
   CONSTITUTION_LABEL,
@@ -116,6 +118,43 @@ const visible = computed(() => {
   return store.clients.filter((c) => !q || c.client_name.toLowerCase().includes(q));
 });
 
+// --- connect a business already on OptiERP -----------------------------------------
+const org = useOrganisationStore();
+const isPartner = computed(() => org.isAdmin);
+const showConnect = ref(false);
+const connectServices = ref<Service[]>(["books", "gst", "tds"]);
+const connectMessage = ref("");
+const connecting = ref(false);
+const issued = ref<ConnectionCode | null>(null);
+const connectError = ref("");
+
+function openConnect(): void {
+  issued.value = null;
+  connectError.value = "";
+  showConnect.value = true;
+}
+function toggleConnect(s: Service): void {
+  connectServices.value = connectServices.value.includes(s)
+    ? connectServices.value.filter((x) => x !== s)
+    : [...connectServices.value, s];
+}
+async function createCode(): Promise<void> {
+  connecting.value = true;
+  connectError.value = "";
+  try {
+    issued.value = await connectionCode(connectServices.value, connectMessage.value || null);
+  } catch (e) {
+    connectError.value = (e as ErrorEnvelope).detail ?? "Could not create a code";
+  } finally {
+    connecting.value = false;
+  }
+}
+
+const RELATIONSHIP_BADGE: Record<string, { label: string; cls: string }> = {
+  managed: { label: "Managed by you", cls: "bg-gray-100 text-gray-700" },
+  connected: { label: "On OptiERP · connected", cls: "bg-blue-100 text-blue-800" },
+};
+
 function pct(done: number, total: number): number {
   return total ? Math.round((done / total) * 100) : 0;
 }
@@ -123,6 +162,7 @@ function pct(done: number, total: number): number {
 onMounted(async () => {
   if (store.inClientBooks) return; // see PracticeClientView: the guard handles the switch back
   try {
+    await org.load(true);
     const firm = await store.loadFirm();
     firmName.value = firm.firm_name ?? "";
     if (firm.configured) await store.loadClients();
@@ -143,14 +183,22 @@ onMounted(async () => {
           Onboard your clients, bring their data across, check it, and test every feature on real books.
         </p>
       </div>
-      <button
-        v-if="store.firm?.configured"
-        class="rounded-md bg-primary px-4 py-2 text-sm font-medium text-white hover:opacity-90"
-        data-testid="add-client"
-        @click="showAdd = true"
-      >
-        + Add client
-      </button>
+      <div v-if="store.firm?.configured && isPartner" class="flex flex-wrap gap-2">
+        <button
+          class="rounded-md border border-primary px-4 py-2 text-sm font-medium text-primary hover:bg-primary/5"
+          data-testid="connect-business"
+          @click="openConnect"
+        >
+          Connect a business on OptiERP
+        </button>
+        <button
+          class="rounded-md bg-primary px-4 py-2 text-sm font-medium text-white hover:opacity-90"
+          data-testid="add-client"
+          @click="showAdd = true"
+        >
+          + Add client
+        </button>
+      </div>
     </div>
 
     <p v-if="error" class="mb-4 rounded-md bg-red-50 p-3 text-sm text-red-700">{{ error }}</p>
@@ -192,7 +240,12 @@ onMounted(async () => {
 
     <!-- Client list -->
     <section v-else>
-      <div v-if="store.clients.length === 0" class="rounded-xl border border-dashed border-gray-300 bg-white p-10 text-center">
+      <div v-if="store.clients.length === 0 && !isPartner"
+           class="rounded-xl border border-dashed border-gray-300 bg-white p-10 text-center text-sm text-gray-600"
+           data-testid="no-assigned">
+        No clients are assigned to you yet. A partner assigns clients on each client's page.
+      </div>
+      <div v-else-if="store.clients.length === 0" class="rounded-xl border border-dashed border-gray-300 bg-white p-10 text-center">
         <p class="text-sm font-medium text-gray-900">No clients yet</p>
         <p class="mt-1 text-sm text-gray-500">
           Add your first client. For bookkeeping, GST, TDS or income tax we create their books; for
@@ -227,7 +280,11 @@ onMounted(async () => {
                 @click="router.push(`/practice/clients/${c.id}`)"
               >
                 <td class="px-4 py-3">
-                  <div class="font-medium text-gray-900">{{ c.client_name }}</div>
+                  <div class="font-medium text-gray-900">
+                    {{ c.client_name }}
+                    <span v-if="RELATIONSHIP_BADGE[c.relationship]" class="ml-1 rounded px-1.5 py-0.5 text-[11px] font-normal"
+                          :class="RELATIONSHIP_BADGE[c.relationship].cls">{{ RELATIONSHIP_BADGE[c.relationship].label }}</span>
+                  </div>
                   <div class="text-xs text-gray-500">
                     {{ CONSTITUTION_LABEL[c.constitution] }}<span v-if="c.gstin"> · {{ c.gstin }}</span>
                   </div>
@@ -336,6 +393,46 @@ onMounted(async () => {
             {{ creating ? "Creating…" : "Add client" }}
           </button>
         </div>
+      </div>
+    </div>
+
+    <!-- Connect a business that already uses OptiERP -->
+    <div v-if="showConnect" class="fixed inset-0 z-40 flex items-center justify-center bg-black/30 p-4" @click.self="showConnect = false">
+      <div class="w-full max-w-lg rounded-xl bg-white p-6 shadow-xl">
+        <template v-if="!issued">
+          <h2 class="text-lg font-semibold text-gray-900">Connect a business on OptiERP</h2>
+          <p class="mt-1 text-sm text-gray-500">
+            For a client who already runs their business here. You get a code; they accept it under
+            <b>Advisors</b>, and they appear in your client list. They can end your access at any time.
+          </p>
+          <div class="mt-4 text-sm font-medium text-gray-700">What you will do for them</div>
+          <div class="mt-2 grid gap-2 sm:grid-cols-2">
+            <button v-for="(label, key) in SERVICE_LABEL" :key="key" type="button"
+                    class="rounded-md border px-3 py-2 text-left text-sm"
+                    :class="connectServices.includes(key) ? 'border-primary bg-primary/5' : 'border-gray-200'"
+                    :data-testid="`connect-service-${key}`"
+                    @click="toggleConnect(key)">{{ connectServices.includes(key) ? "✓ " : "" }}{{ label }}</button>
+          </div>
+          <label class="mt-4 block text-sm"><span class="font-medium text-gray-700">Message to the business (optional)</span>
+            <textarea v-model="connectMessage" rows="2" class="form-input mt-1" /></label>
+          <p v-if="connectError" class="mt-3 rounded-md bg-red-50 p-3 text-sm text-red-700">{{ connectError }}</p>
+          <div class="mt-5 flex justify-end gap-3">
+            <button class="rounded-md px-4 py-2 text-sm text-gray-700 hover:bg-gray-100" @click="showConnect = false">Cancel</button>
+            <button class="btn-primary" :disabled="connecting || connectServices.length === 0" data-testid="create-code"
+                    @click="createCode">{{ connecting ? "Creating…" : "Get connection code" }}</button>
+          </div>
+        </template>
+        <template v-else>
+          <h2 class="text-lg font-semibold text-gray-900">Give this code to the business</h2>
+          <div class="mt-4 rounded-lg bg-gray-50 p-4 text-center font-mono text-2xl tracking-widest text-gray-900"
+               data-testid="issued-code">{{ issued.code }}</div>
+          <p class="mt-3 text-sm text-gray-700">
+            They sign in, open <b>Advisors</b>, enter the code and press <b>Give access</b>. It works once and expires
+            in 14 days. This is the only time the code is shown.
+          </p>
+          <p class="mt-2 text-xs text-gray-500">What they will be agreeing to: {{ issued.summary }}</p>
+          <div class="mt-5 flex justify-end"><button class="btn-primary" @click="showConnect = false">Done</button></div>
+        </template>
       </div>
     </div>
   </div>

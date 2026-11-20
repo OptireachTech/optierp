@@ -65,6 +65,12 @@ class Settings(BaseSettings):
     # port is reachable from anywhere but the proxy.
     trusted_proxy_ips: str = ""
 
+    # --- Self sign-up (docs/CA_CS_CLIENT_ONBOARDING_PLAN.md section 12.1) ---
+    # Businesses and practices create their own organisation at /signup. Set SIGNUP_CODE to
+    # require a code (e.g. one you hand to the firms in a test); SIGNUP_ENABLED=false closes it.
+    signup_enabled: bool = True
+    signup_code: str = ""
+
     # Privacy Phase 2 — the two rate-limiting surfaces the architecture doc's own
     # table deferred to "the phase that ships the surface it protects": a single
     # download is a per-record read, export is the realistic bulk-exfiltration

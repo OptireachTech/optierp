@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter
 
-from app.api.v1 import attachments, auth, practice
+from app.api.v1 import attachments, auth, organisation, practice
 from app.api.v1.analytics import reports as analytics_reports
 from app.api.v1.assets import assets as assets_module, reports as assets_reports
 from app.api.v1.compliance import (
@@ -112,6 +112,7 @@ api_v1_router.include_router(attachments.router)
 api_v1_router.include_router(companies.router)
 # Practice workspace — CA/CS client onboarding POC
 api_v1_router.include_router(practice.router)
+api_v1_router.include_router(organisation.router)
 api_v1_router.include_router(users.router)
 api_v1_router.include_router(roles.router)
 api_v1_router.include_router(currencies.router)

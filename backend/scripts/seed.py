@@ -168,12 +168,15 @@ _SECRETARIAL_PERMISSIONS: list[tuple[str, str, list[str]]] = [
     # Privacy Phase 5: the one write-capable rung in the whole ladder — an
     # accounting-scoped engagement's "ledger_write" financial_access, gated to
     # only be reachable that way (migration 0108's ck_engagement_ledger_write_scope).
-    # No cancel/amend: a delegated external party can post and correct going
-    # forward, but reversing an already-posted entry stays with the client's
-    # own team — a deliberately more conservative grant than an in-house
-    # Accounts User gets, consistent with every other rung on this ladder only
-    # ever granting the minimum the relationship actually needs.
+    # These four rows were the whole rung until 2026-11-20 (no cancel/amend). The rung
+    # is now widened by _mirror_role below to an in-house accountant's work minus
+    # delete, because a connected CA could otherwise not import data, file returns or
+    # correct a posted entry. The consent sentence the client sees says exactly that
+    # (services/secretarial/engagement.py _FINANCIAL_WORDING["ledger_write"]).
     *[("Delegated CA Bookkeeping", dt, ["read", "write", "create", "submit", "report"]) for dt in _LEDGER_DOCTYPES],
+    # Practice staff work on assigned clients: answer checklists and run tie-outs, but
+    # neither add clients nor see unassigned ones (the service filters by assignment).
+    ("Practice Staff", "Practice Client", ["read", "write", "report"]),
 ]
 
 DEFAULT_PERMISSIONS: list[tuple[str, str, list[str]]] = [
@@ -482,6 +485,45 @@ async def _grant(db: AsyncSession, role: str, doctype: str, actions) -> None:
         setattr(perm, f"can_{action}", True)
 
 
+# --- Practice roles (docs/CA_CS_CLIENT_ONBOARDING_PLAN.md section 12.3) -----------------
+# Mirrored from existing roles rather than listed, so they keep up as modules add
+# doctypes. `Practice Accountant` is what an assigned staff member gets in a *managed*
+# client's books (the practice holds them); `Delegated CA Bookkeeping` is the
+# `ledger_write` engagement rung in a *connected* business's books. That rung used to
+# cover only GL Entry, Journal Entry, Sales Invoice and Purchase Invoice, which left a
+# connected CA unable to import data, file GST/TDS returns, compute income tax or even
+# record a payment. The business chose `ledger_write` to have its books kept; this is
+# what keeping books takes. Delete and restricted (KYC-tier) reads stay off for an
+# outside firm.
+_ACCOUNTING_WORK_SOURCES = ("Accounts Manager", "Sales Manager", "Purchase Manager", "Stock Manager")
+_PERMISSION_FLAGS = (
+    "can_read", "can_write", "can_create", "can_delete", "can_submit", "can_cancel", "can_amend",
+    "can_print", "can_email", "can_report", "can_read_pii", "can_read_restricted", "can_download",
+    "can_export",
+)
+_ROLE_MIRRORS: tuple[tuple[str, tuple[str, ...], frozenset[str]], ...] = (
+    ("Practice Accountant", _ACCOUNTING_WORK_SOURCES, frozenset({"can_read_restricted"})),
+    ("Delegated CA Bookkeeping", _ACCOUNTING_WORK_SOURCES, frozenset({"can_delete", "can_read_restricted"})),
+)
+
+
+async def _mirror_role(db: AsyncSession, target: str, sources: tuple[str, ...], drop: frozenset[str]) -> None:
+    """Give ``target`` the union of ``sources``' global permission rows, minus ``drop``.
+    Only ever turns flags on, like ``_grant``."""
+    rows = (
+        await db.scalars(
+            select(RolePermission).where(RolePermission.role.in_(sources), RolePermission.company_id.is_(None))
+        )
+    ).all()
+    union: dict[str, set[str]] = {}
+    for row in rows:
+        flags = union.setdefault(row.doctype, set())
+        flags.update(f for f in _PERMISSION_FLAGS if getattr(row, f) and f not in drop)
+    for doctype, flags in union.items():
+        if flags:
+            await _grant(db, target, doctype, [f.removeprefix("can_") for f in flags])
+
+
 async def seed_permissions(db: AsyncSession) -> None:
     for role, doctype, actions in DEFAULT_PERMISSIONS:
         await _grant(db, role, doctype, actions)
@@ -490,6 +532,9 @@ async def seed_permissions(db: AsyncSession) -> None:
     for descriptor in REGISTRY.values():
         for role, actions in descriptor.permissions.items():
             await _grant(db, role, descriptor.permission_name, actions)
+    await db.flush()
+    for target, sources, drop in _ROLE_MIRRORS:
+        await _mirror_role(db, target, sources, drop)
     await db.flush()
 
 

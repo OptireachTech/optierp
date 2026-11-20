@@ -58,7 +58,10 @@ async function submit(): Promise<void> {
           {{ loading ? "Signing in…" : "Sign in" }}
         </button>
       </form>
-      <p class="mt-4 text-center text-xs text-gray-400">
+      <p class="mt-4 text-center text-sm text-gray-500">
+        New here? <RouterLink to="/signup" class="font-medium text-primary" data-testid="signup-link">Create an account</RouterLink>
+      </p>
+      <p class="mt-2 text-center text-xs text-gray-400">
         Need help? <a :href="`mailto:${brand.support_email}`" class="text-primary">{{ brand.support_email }}</a>
       </p>
     </div>

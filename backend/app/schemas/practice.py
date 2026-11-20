@@ -53,6 +53,9 @@ class PracticeClientCreate(BaseModel):
 
 class PracticeClientUpdate(BaseModel):
     status: Literal["onboarding", "live", "archived"] | None = None
+    # Editable mainly for connected clients, whose details come from the grant.
+    constitution: Constitution | None = None
+    services: list[Service] | None = None
     source_system: str | None = Field(default=None, max_length=40)
     cut_off_date: date | None = None
     notes: str | None = None
@@ -74,6 +77,15 @@ class PracticeClientOut(ORMModel):
     notes: str | None = None
     progress_done: int
     progress_total: int
+    relationship: str = "managed"
+    engagement_id: uuid.UUID | None = None
+
+
+class OpenTargetsOut(BaseModel):
+    books_company_id: uuid.UUID | None = None
+    secretarial_company_id: uuid.UUID | None = None
+    secretarial_entity_id: uuid.UUID | None = None
+    relationship: str
 
 
 class ChecklistItemOut(BaseModel):

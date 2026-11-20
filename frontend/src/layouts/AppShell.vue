@@ -6,6 +6,7 @@ import ApprovalToast from "@/components/secretarial/ApprovalToast.vue";
 import DelegatedBanner from "@/components/secretarial/DelegatedBanner.vue";
 import EntitySwitcher from "@/components/secretarial/EntitySwitcher.vue";
 import PracticeBanner from "@/components/practice/PracticeBanner.vue";
+import { useOrganisationStore } from "@/stores/organisation";
 import { usePracticeStore } from "@/stores/practice";
 import { WORKSPACES, type WsNavGroup } from "@/config/workspaces";
 import { useAuthStore } from "@/stores/auth";
@@ -31,6 +32,8 @@ onMounted(() => {
   }
   void flags.load();
   window.addEventListener("auth:company-changed", onCompanyChanged);
+  // After a reload, return to the client whose records were open (see restoreVisit).
+  if (!route.path.startsWith("/practice")) void practice.restoreVisit();
 });
 
 onUnmounted(() => {
@@ -73,6 +76,8 @@ const GLOBAL_NAV: WsNavGroup[] = [
   {
     title: "Setup",
     items: [
+      { label: "Team", to: "/team", icon: "🧑‍🤝‍🧑" },
+      { label: "Advisors", to: "/advisors", icon: "🤝" },
       { label: "Companies", to: "/companies", icon: "🏢" },
       { label: "Attachments", to: "/attachments", icon: "📎" },
       { label: "Users", to: "/users", icon: "👤" },
@@ -97,7 +102,7 @@ const filteredGlobalNav = computed<WsNavGroup[]>(() => {
 });
 
 const MODULE_KEYS = Object.keys(WORKSPACES);
-const GLOBAL_PREFIXES = ["/companies", "/attachments", "/users", "/roles", "/settings"];
+const GLOBAL_PREFIXES = ["/companies", "/attachments", "/users", "/roles", "/settings", "/team", "/advisors"];
 
 // Which module(s) list each route path (from the workspace configs). A path in
 // exactly one module is "owned" by it; a path in several (Item, Reports, Sales
@@ -182,6 +187,8 @@ function isActive(to: string): boolean {
 async function logout(): Promise<void> {
   await auth.logout();
   secretarial.reset();
+  practice.forgetVisit();
+  useOrganisationStore().reset();
   void router.push({ name: "login" });
 }
 </script>

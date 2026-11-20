@@ -182,6 +182,7 @@ class _Ctx:
     client: PracticeClient
     firm_db: AsyncSession
     books_db: AsyncSession | None
+    entity_db: AsyncSession | None = None
     cache: dict[str, object] = field(default_factory=dict)
 
 
@@ -267,13 +268,14 @@ async def _tax_registration(ctx: _Ctx) -> ProbeResult:
 async def _cs_entity(ctx: _Ctx) -> ProbeResult:
     if ctx.client.secretarial_entity_id is None:
         return (False, None)
-    return (await ctx.firm_db.get(SecretarialEntity, ctx.client.secretarial_entity_id) is not None, None)
+    db = ctx.entity_db or ctx.firm_db
+    return (await db.get(SecretarialEntity, ctx.client.secretarial_entity_id) is not None, None)
 
 
 async def _cs_directors(ctx: _Ctx) -> ProbeResult:
     if ctx.client.secretarial_entity_id is None:
         return (False, None)
-    n = await ctx.firm_db.scalar(
+    n = await (ctx.entity_db or ctx.firm_db).scalar(
         select(func.count()).select_from(SecretarialAppointment).where(
             SecretarialAppointment.entity_id == ctx.client.secretarial_entity_id,
             SecretarialAppointment.ceased_on.is_(None),
@@ -318,8 +320,17 @@ async def build_checklist(db: AsyncSession, client: PracticeClient, user: Curren
     if client.books_company_id and await user_can_open_books(db, user, client.books_company_id):
         books_db = async_session_factory()
         await set_company_context(books_db, client.books_company_id)
+    # A connected client's secretarial record lives in the client's tenant, not ours.
+    entity_db: AsyncSession = db
+    if client.relationship == "connected" and client.secretarial_entity_id and client.engagement_id:
+        from app.models.secretarial import Engagement  # noqa: PLC0415
+
+        engagement = await db.get(Engagement, client.engagement_id)
+        if engagement is not None and await user_can_open_books(db, user, engagement.client_company_id):
+            entity_db = async_session_factory()
+            await set_company_context(entity_db, engagement.client_company_id)
     try:
-        ctx = _Ctx(client=client, firm_db=db, books_db=books_db)
+        ctx = _Ctx(client=client, firm_db=db, books_db=books_db, entity_db=entity_db)
         out: list[ChecklistItemOut] = []
         done = 0
         for item in items:
@@ -345,6 +356,8 @@ async def build_checklist(db: AsyncSession, client: PracticeClient, user: Curren
     finally:
         if books_db is not None:
             await books_db.close()
+        if entity_db is not db:
+            await entity_db.close()
 
     if (client.progress_done, client.progress_total) != (done, len(items)):
         client.progress_done, client.progress_total = done, len(items)

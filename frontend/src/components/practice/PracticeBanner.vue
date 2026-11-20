@@ -22,7 +22,7 @@ async function back(): Promise<void> {
     data-testid="practice-banner"
   >
     <span class="text-blue-900">
-      Working in <b>{{ practice.visit.clientName }}</b>'s books
+      Working in <b>{{ practice.visit.clientName }}</b>'s records
       <span v-if="practice.visit.firmName" class="text-blue-700">· for {{ practice.visit.firmName }}</span>
     </span>
     <button class="font-medium text-blue-800 hover:underline" :disabled="practice.switching" @click="back">

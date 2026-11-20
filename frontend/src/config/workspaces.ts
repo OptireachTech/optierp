@@ -949,6 +949,7 @@ const PRACTICE: WorkspaceConfig = {
       items: [
         { label: "Home", to: "/", icon: "⌂" },
         { label: "Clients", to: "/practice", icon: "👥" },
+        { label: "Team", to: "/team", icon: "🧑‍🤝‍🧑" },
       ],
     },
     {

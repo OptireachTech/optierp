@@ -27,6 +27,9 @@ from app.models.base import Base, CompanyScopedMixin, DocumentMixin
 CONSTITUTIONS = ("individual", "huf", "proprietorship", "partnership", "llp", "company", "trust", "other")
 SERVICES = ("books", "gst", "tds", "itr", "secretarial")
 CLIENT_STATUSES = ("onboarding", "live", "archived")
+# managed: the practice holds the records · connected: an OptiERP business granted the
+# practice access (engagement_id) · self: a business's own row (its Getting started list).
+RELATIONSHIPS = ("managed", "connected", "self")
 CHECK_STATUSES = ("pass", "fail", "na")
 
 
@@ -50,9 +53,27 @@ class PracticeClient(Base, DocumentMixin, CompanyScopedMixin):
     cut_off_date: Mapped[date | None] = mapped_column(Date)
     status: Mapped[str] = mapped_column(String(20), nullable=False, server_default=text("'onboarding'"))
     notes: Mapped[str | None] = mapped_column(Text)
+    relationship: Mapped[str] = mapped_column(String(20), nullable=False, server_default=text("'managed'"))
+    engagement_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("engagements.id", ondelete="SET NULL"), index=True
+    )
     # Snapshot from the last checklist read, so the client list needs no cross-tenant probes.
     progress_done: Mapped[int] = mapped_column(nullable=False, server_default=text("0"))
     progress_total: Mapped[int] = mapped_column(nullable=False, server_default=text("0"))
+
+
+class PracticeClientMember(Base, DocumentMixin, CompanyScopedMixin):
+    """A practice staff member assigned to work on a client (section 12.3)."""
+
+    __tablename__ = "practice_client_members"
+    __table_args__ = (UniqueConstraint("practice_client_id", "user_id", name="uq_practice_client_member"),)
+
+    practice_client_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("practice_clients.id", ondelete="CASCADE"), nullable=False
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
 
 
 class PracticeChecklistResult(Base, DocumentMixin, CompanyScopedMixin):

@@ -8,6 +8,8 @@ import { useRouter } from "vue-router";
 import { brand } from "@/brand";
 import { useAuthStore } from "@/stores/auth";
 import { useModuleFlagsStore, type ModuleFlags } from "@/stores/moduleFlags";
+import { useOrganisationStore } from "@/stores/organisation";
+import { usePracticeStore } from "@/stores/practice";
 import { useSecretarialStore } from "@/stores/secretarial";
 
 interface Tile {
@@ -18,7 +20,6 @@ interface Tile {
 }
 
 const ALL_TILES: Tile[] = [
-  { label: "Practice", to: "/practice", icon: "👥" },
   { label: "Sales", to: "/selling", icon: "🧭" },
   { label: "Purchase", to: "/buying", icon: "🛍" },
   { label: "Inventory", to: "/stock", icon: "📦" },
@@ -37,12 +38,30 @@ const auth = useAuthStore();
 const flags = useModuleFlagsStore();
 const secretarial = useSecretarialStore();
 
-const tiles = computed(() =>
-  ALL_TILES.filter((t) => !t.flag || flags.flags[t.flag] !== false),
-);
+const org = useOrganisationStore();
+
+// The organisation's own tiles come first: a practice works from Practice; a business
+// starts from Getting started and manages its CA / CS under Advisors. An advisor visiting
+// a client's books sees only the modules (the banner takes them back).
+const orgTiles = computed<Tile[]>(() => {
+  const o = org.org;
+  if (!o || o.acting_as_advisor) return [];
+  const out: Tile[] = [];
+  if (o.is_practice) out.push({ label: "Practice", to: "/practice", icon: "👥" });
+  else out.push({ label: "Getting started", to: "/getting-started", icon: "🚀" });
+  if (!o.is_practice && o.is_admin) out.push({ label: "Advisors", to: "/advisors", icon: "🤝" });
+  if (o.is_admin) out.push({ label: "Team", to: "/team", icon: "🧑‍🤝‍🧑" });
+  return out;
+});
+
+const tiles = computed(() => [
+  ...orgTiles.value,
+  ...ALL_TILES.filter((t) => !t.flag || flags.flags[t.flag] !== false),
+]);
 
 onMounted(() => {
   void flags.load();
+  void org.load();
 });
 
 function open(tile: Tile): void {
@@ -51,6 +70,8 @@ function open(tile: Tile): void {
 async function logout(): Promise<void> {
   await auth.logout();
   secretarial.reset();
+  org.reset();
+  usePracticeStore().forgetVisit();
   void router.push({ name: "login" });
 }
 </script>
@@ -61,6 +82,9 @@ async function logout(): Promise<void> {
       <div class="flex items-center gap-3">
         <img :src="brand.logo_url" :alt="brand.product_name" class="h-8 w-8" />
         <span class="text-lg font-semibold text-gray-900">{{ brand.product_name }}</span>
+        <span v-if="org.org" class="ml-2 rounded bg-gray-100 px-2 py-0.5 text-xs text-gray-600" data-testid="org-name">
+          {{ org.org.name }}
+        </span>
       </div>
       <div class="flex items-center gap-3 text-sm text-gray-500">
         <span class="truncate">{{ auth.email }}</span>
