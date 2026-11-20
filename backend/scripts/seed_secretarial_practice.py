@@ -596,6 +596,9 @@ def write_samples(directory: Path) -> list[Path]:
 
 
 async def main() -> None:
+    from app.core.production_guard import refuse_demo_seed  # noqa: PLC0415
+
+    refuse_demo_seed("seed_secretarial_practice")
     await check_prerequisites()
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         api = Api(client)

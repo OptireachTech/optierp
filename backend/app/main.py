@@ -14,6 +14,7 @@ from app.api.v1.router import api_v1_router
 from app.core.config import get_settings
 from app.core.exceptions import AppError
 from app.core.logging import configure_logging, get_logger, new_trace_id
+from app.core.production_guard import enforce as enforce_production_config
 from app.core.rate_limit import install_proxy_headers
 from app.core.scheduler import shutdown_scheduler, start_scheduler
 from app.core.websocket import ws_manager
@@ -56,6 +57,8 @@ async def lifespan(app: FastAPI):
 
 def create_app() -> FastAPI:
     settings = get_settings()
+    # Production/staging refuse to start on published defaults (audit M1).
+    enforce_production_config(settings)
     app = FastAPI(
         title=settings.app_name,
         version="0.1.0",

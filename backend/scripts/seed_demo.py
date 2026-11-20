@@ -368,6 +368,9 @@ async def seed_extra_masters(db: AsyncSession, actor, company) -> dict[str, uuid
 
 
 async def main() -> None:  # noqa: PLR0915 — linear demo scenario, clearer unsplit
+    from app.core.production_guard import refuse_demo_seed  # noqa: PLC0415
+
+    refuse_demo_seed("seed_demo")
     async with async_session_factory() as db:
         # --- base seed (idempotent) + admin ------------------------------------
         await seed_masters(db)

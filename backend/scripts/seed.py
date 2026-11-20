@@ -543,6 +543,10 @@ async def main() -> None:
     parser.add_argument("--admin-email", default=os.environ.get("ADMIN_EMAIL"))
     parser.add_argument("--admin-password", default=os.environ.get("ADMIN_PASSWORD"))
     args = parser.parse_args()
+    if args.admin_password:
+        from app.core.production_guard import check_admin_password  # noqa: PLC0415
+
+        check_admin_password(args.admin_password)
 
     async with async_session_factory() as db:
         await seed_masters(db)

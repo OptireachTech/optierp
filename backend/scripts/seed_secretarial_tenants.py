@@ -53,6 +53,9 @@ TENANTS = [("Mango Appliances Demo", "MAD"), ("OptiReach Demo Pvt Ltd", "ODPL")]
 
 
 async def main() -> None:
+    from app.core.production_guard import refuse_demo_seed  # noqa: PLC0415
+
+    refuse_demo_seed("seed_secretarial_tenants")
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         login = await client.post(
             "/api/v1/auth/login", json={"email": ARGS.admin_email, "password": ARGS.admin_password}

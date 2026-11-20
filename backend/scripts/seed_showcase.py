@@ -373,6 +373,9 @@ async def seed_demo_user() -> None:
 
 
 async def main() -> None:
+    from app.core.production_guard import refuse_demo_seed  # noqa: PLC0415
+
+    refuse_demo_seed("seed_showcase")
     stamp = {} if ARGS.force else await _load_stamp()
     done: set[str] = set(stamp.get("done", []))
     only = {s.strip() for s in ARGS.only.split(",")} if ARGS.only else None

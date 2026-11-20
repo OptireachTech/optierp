@@ -30,6 +30,9 @@ RECEIVE = {
 
 
 async def main() -> None:
+    from app.core.production_guard import refuse_demo_seed  # noqa: PLC0415
+
+    refuse_demo_seed("seed_phase1_manual")
     async with httpx.AsyncClient(base_url=BASE, timeout=60.0) as c:
         r = await c.post("/auth/login", json={"email": EMAIL, "password": PASSWORD})
         r.raise_for_status()
