@@ -27,13 +27,16 @@ from typing import Any, Callable
 
 from app.services.migration.catalogue import (
     ENTITY_BY_KEY,
+    VOUCHER_TYPES,
     classify_voucher,
     normalise_unit,
+    suggest_voucher_type,
 )
 from app.services.migration.sources import builders as b
 from app.services.migration.sources.ir import (
     ZERO,
     ParsedFile,
+    as_list,
     parse_amount,
     parse_bool,
     parse_date,
@@ -229,6 +232,7 @@ class Normaliser:
             return
 
         if spec.continuation:
+            spec = _with_row_keys(spec)
             sheet = self._grouped(spec, sheet)
         trimmed = resolve(spec, sheet)
         gaps = missing_required(trimmed, sheet)
@@ -617,6 +621,13 @@ class Normaliser:
     # -- vouchers: the source already holds the double entry --------------------------
 
     def _shape_voucher_relational(self, spec: SheetSpec, sheet: Sheet) -> None:
+        if any(h.startswith("pos details") for h in sheet.headers):
+            self.result.warnings.append(
+                f"Sheet '{sheet.name}' has POS payment details (cash, card, cheque, "
+                "gift voucher). They are not imported: each POS invoice comes across "
+                "as a sale to its party, left outstanding. Record the receipts against "
+                "them, or import them as Receipt vouchers."
+            )
         children = self._children(spec)
         for row in sheet.rows:
             key = _text(row, spec, "key") or _text(row, spec, "number")
@@ -625,8 +636,8 @@ class Normaliser:
             if entity is None:
                 continue
 
-            ledger_rows = self._ledger_lines(children.get("ledger_lines"), key)
             item_rows = self._item_lines(children.get("item_lines"), key)
+            ledger_rows = self._ledger_lines(children.get("ledger_lines"), key, item_rows)
             bills = self._bill_lines(children.get("bill_allocations"), key)
             banks = self._bank_lines(children.get("bank_allocations"), key)
 
@@ -746,9 +757,9 @@ class Normaliser:
             if taxable and (cgst or sgst or igst):
                 # The source states the split, so post it rather than lumping the
                 # tax into the revenue ledger: GST returns read these accounts.
-                tax_side = "credit" if _is_income(resolved_type) else "debit"
-                base_side = "credit" if _is_income(resolved_type) else "debit"
-                party_side = "debit" if _is_income(resolved_type) else "credit"
+                tax_side = "credit" if _is_income(self._base(resolved_type)) else "debit"
+                base_side = "credit" if _is_income(self._base(resolved_type)) else "debit"
+                party_side = "debit" if _is_income(self._base(resolved_type)) else "credit"
                 posting._add(
                     debit_ledger if party_side == "debit" else credit_ledger,
                     total, side=party_side, is_party=bool(party), bills=bills,
@@ -819,7 +830,7 @@ class Normaliser:
                     igst = combined
             total = _num(row, spec, "total") or (taxable + cgst + sgst + igst)
 
-            income = _is_income(resolved_type)
+            income = _is_income(self._base(resolved_type))
             party_side, other_side = ("debit", "credit") if income else ("credit", "debit")
 
             posting = b.Posting()
@@ -904,7 +915,7 @@ class Normaliser:
                     children.get("bill_allocations"), key
                 )
             ]
-            receive = resolved_type == "Receipt"
+            receive = self._base(resolved_type) == "Receipt"
             posting = b.Posting()
             if receive:
                 posting.debit(bank, amount)
@@ -1526,11 +1537,15 @@ class Normaliser:
         spec, index = entry
         return spec, index.get(key, [])
 
-    def _ledger_lines(self, entry: Any, key: str | None) -> list[dict[str, Any]]:
+    def _ledger_lines(
+        self, entry: Any, key: str | None, items: list[dict[str, Any]] | None = None
+    ) -> list[dict[str, Any]]:
         spec, rows = self._rows_for(entry, key)
         if spec is None:
             return []
         out: list[dict[str, Any]] = []
+        #: Ledgers named with no amount: (position in ``out``, ledger, row).
+        unpriced: list[tuple[int, str, dict[str, Any]]] = []
         for row in rows:
             ledger = _text(row, spec, "ledger")
             bill_ref = _text(row, spec, "bill_ref")
@@ -1550,6 +1565,7 @@ class Normaliser:
             if not debit and not credit:
                 amount = _num(row, spec, "amount")
                 if not amount:
+                    unpriced.append((len(out), ledger, row))
                     continue
                 if _is_debit(_text(row, spec, "dr_cr"), amount=amount):
                     debit, credit = abs(amount), ZERO
@@ -1568,6 +1584,39 @@ class Normaliser:
                     bills=[self._bill(row, spec, bill_ref, debit or credit)] if bill_ref else (),
                 )
             )
+
+        # One ledger named with no amount takes the difference, as it does when the
+        # voucher is keyed into Tally: a POS invoice's template leaves the party's
+        # amount blank because Tally computes it. Two or more blanks are ambiguous
+        # and stay out, so the voucher shows as unbalanced instead of guessed.
+        # Only when the ledger lines are the whole voucher, though: an item posting
+        # to an account that is not one of them carries an amount they do not show.
+        named = {normalise_header(e["LEDGERNAME"]) for e in out} | {
+            normalise_header(u[1]) for u in unpriced
+        }
+        off_ledger = any(
+            normalise_header(a.get("LEDGERNAME") or "") not in named
+            for item in items or ()
+            for a in as_list(item.get("ACCOUNTINGALLOCATIONS.LIST"))
+        )
+        if len(unpriced) == 1 and not off_ledger:
+            position, ledger, row = unpriced[0]
+            # Negative is a debit, so a positive net means the credits are ahead.
+            net = sum((parse_amount(e["AMOUNT"]) for e in out), ZERO)
+            if net:
+                bill_ref = _text(row, spec, "bill_ref")
+                debit, credit = (net, ZERO) if net > ZERO else (ZERO, -net)
+                out.insert(
+                    position,
+                    b.ledger_entry(
+                        ledger,
+                        debit=debit,
+                        credit=credit,
+                        is_party=bool(bill_ref),
+                        cost_centre=_text(row, spec, "cost_centre"),
+                        bills=[self._bill(row, spec, bill_ref, debit or credit)] if bill_ref else (),
+                    ),
+                )
         return out
 
     @staticmethod
@@ -1632,7 +1681,7 @@ class Normaliser:
         return self._revenue_split_rows(entry, key, fallback, voucher_type)
     def _default_revenue(self, voucher_type: str) -> str:
         """The account a line falls back to when it names none of its own."""
-        income = _is_income(voucher_type)
+        income = _is_income(self._base(voucher_type))
         return self._ledger("sales" if income else "purchases", "Sales" if income else "Purchases")
 
     def _revenue_split_rows(
@@ -1713,7 +1762,7 @@ class Normaliser:
         if not name:
             self.result.note_unknown("(voucher with no type)")
             return None, ""
-        spec = classify_voucher(name)
+        spec = classify_voucher(name, self.profile.voucher_types.get(normalise_header(name)))
         if spec is None:
             self.result.note_unknown(f"Voucher type: {name}")
             return None, name
@@ -1722,6 +1771,18 @@ class Normaliser:
             self.result.note_unknown(f"Voucher type: {name}")
             return None, name
         return entity, name
+
+    def _base(self, voucher_type: str | None) -> str:
+        """The reserved type behind a voucher type: itself, or what the tester mapped it to.
+
+        Everything that branches on the type (output or input GST, which side the
+        party sits on, receipt or payment) has to ask this, not the raw name.
+        Otherwise a "GST Sales" mapped to Sales would book its GST as input tax.
+        """
+        name = (voucher_type or "").strip()
+        if name in VOUCHER_TYPES:
+            return name
+        return self.profile.voucher_types.get(normalise_header(name), name)
 
     def _ledger(self, role: str, fallback: str) -> str:
         """A ledger a synthesised posting needs, remembered if we had to invent it."""
@@ -1738,7 +1799,7 @@ class Normaliser:
         A head with no amount is not resolved at all, so an intra-state-only book
         never grows an IGST account it will never post to.
         """
-        prefix = "output" if _is_income(voucher_type) else "input"
+        prefix = "output" if _is_income(self._base(voucher_type)) else "input"
         side = "Output" if prefix == "output" else "Input"
         return [
             (self._ledger(f"{prefix}_{head}", f"{side} {head.upper()}"), amount)
@@ -1805,6 +1866,32 @@ class Normaliser:
             self.result.add("opening_ledger", record)
         for _priority, record in self._opening_stock.values():
             self.result.add("opening_stock", record)
+
+        # A voucher of a mapped user-defined type carries its parent the way a
+        # Tally XML voucher does, so the importer resolves "GST Sales Return" to a
+        # Credit Note (a return) rather than reading the name alone.
+        for key, records in self.result.records.items():
+            if not key.startswith("voucher_"):
+                continue
+            for record in records:
+                name = record.get("voucher_type") or ""
+                base = self._base(name)
+                if base != name.strip() and base in VOUCHER_TYPES:
+                    record.setdefault("data", {})["PARENTVOUCHERTYPE"] = base
+
+        # A type nobody has placed yet is the most common reason a whole class of
+        # vouchers is missing, so say which, how many, and what it looks like.
+        for tag, count in self.result.unknown_tags.items():
+            if not tag.startswith("Voucher type: "):
+                continue
+            name = tag.removeprefix("Voucher type: ")
+            hint = suggest_voucher_type(name)
+            self.result.warnings.append(
+                f"{count} voucher(s) of type '{name}' were not imported: OptiERP does "
+                "not know what kind of voucher that is. Say what it is under Voucher "
+                "types on the Sheets & columns step and re-read the file"
+                + (f" (its name suggests {hint})." if hint else ".")
+            )
         if self._dates:
             self.result.from_date = min(self._dates)
             self.result.to_date = max(self._dates)
@@ -1834,6 +1921,24 @@ _INVENTED_GROUPS = {
 
 #: Voucher types where the party is a debtor and the tax is output tax.
 _INCOME_TYPES = {"sales", "credit note", "sales order", "delivery note", "rejections in"}
+
+
+def _with_row_keys(spec: SheetSpec) -> SheetSpec:
+    """Join a continuation sheet and its same-tab lines on the record they belong to.
+
+    With continuation rows the record *is* the join: every line row already knows
+    which voucher it continues. Asking a tester to also find a "document ID"
+    column, which such files rarely have, would block a mapping that is complete.
+    """
+    tab = normalise_header(spec.sheet)
+    columns = spec.columns if "key" in spec.columns else {**spec.columns, "key": (ROW_GROUP,)}
+    children = tuple(
+        replace(c, key=ROW_GROUP, columns={**c.columns, "key": (ROW_GROUP,)})
+        if normalise_header(c.sheet) == tab and "key" not in c.columns
+        else c
+        for c in spec.children
+    )
+    return replace(spec, columns=columns, key=spec.key or ROW_GROUP, children=children)
 
 
 #: Key an item line carries between ``_item_lines`` and its voucher shaper, when

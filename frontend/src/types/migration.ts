@@ -340,9 +340,27 @@ export interface MappingAssignment {
   key: string | null;
   reason: string;
   constants: Record<string, string>;
+  /**
+   * Fields that start a new record. A row with all of them blank continues the
+   * record above (Tally and Busy write one voucher over several rows). Empty
+   * means every row is a record of its own.
+   */
+  continuation: string[];
   /** canonical field name -> the column header it was found in */
   columns: Record<string, string>;
   children: MappingChild[];
+}
+
+/** A voucher type the file uses that OptiERP does not know by name. */
+export interface MappingVoucherType {
+  name: string;
+  /** Folded form, which is how the mapping is keyed. */
+  key: string;
+  count: number;
+  /** The reserved type it is mapped to now, if any. */
+  mapped: string | null;
+  /** What its name suggests. Pre-selected, never applied unconfirmed. */
+  suggested: string | null;
 }
 
 export interface MappingColumn {
@@ -377,7 +395,15 @@ export interface MappingCandidate {
 export interface MigrationMapping {
   source_type: string;
   source_app: string | null;
-  profile: { key: string; label: string; app: string; notes: string; saved: boolean };
+  profile: {
+    key: string;
+    label: string;
+    app: string;
+    notes: string;
+    saved: boolean;
+    /** The whole stored mapping; edits are layered on it so nothing unshown is lost. */
+    definition: Record<string, unknown> & { sheets?: { sheet: string; fingerprint?: string[] }[] };
+  };
   candidates: MappingCandidate[];
   kinds: MappingKind[];
   child_fields: Record<string, MappingField[]>;
@@ -385,6 +411,13 @@ export interface MigrationMapping {
   defaults: Record<string, string>;
   sheets: MappingSheet[];
   unreadable_sheets: Record<string, string>;
+  voucher_types: {
+    /** What a type can be imported as. */
+    choices: { name: string; target: string }[];
+    found: MappingVoucherType[];
+    /** The current map, keyed by folded type name. */
+    mapped: Record<string, string>;
+  };
 }
 
 /** A saved, named workbook shape belonging to this company. */

@@ -671,6 +671,11 @@ class SourceProfile:
     account_parents: dict[str, str] = field(default_factory=dict)
     #: Source's party vocabulary -> Tally reserved group.
     party_types: dict[str, str] = field(default_factory=dict)
+    #: User-defined voucher type (folded) -> the reserved type it is built on.
+    #: Tally lets a company define "POS" or "GST Sales" on top of Sales. Its XML
+    #: names the parent, but a spreadsheet only says "POS", so the tester says
+    #: what it is once and a saved profile remembers it.
+    voucher_types: dict[str, str] = field(default_factory=dict)
     #: Sheets whose presence identifies this shape.
     signature: tuple[str, ...] = ()
     #: True when *any one* signature sheet (with its required columns) is proof,
@@ -705,6 +710,7 @@ class SourceProfile:
             "account_types": dict(self.account_types),
             "account_parents": dict(self.account_parents),
             "party_types": dict(self.party_types),
+            "voucher_types": dict(self.voucher_types),
             "defaults": dict(self.defaults),
             "signature": list(self.signature),
             "signature_any": self.signature_any,
@@ -799,6 +805,7 @@ class SourceProfile:
             account_types={k: str(v) for k, v in (payload.get("account_types") or {}).items()},
             account_parents={k: str(v) for k, v in (payload.get("account_parents") or {}).items()},
             party_types={k: str(v) for k, v in (payload.get("party_types") or {}).items()},
+            voucher_types=_voucher_types(payload.get("voucher_types")),
             signature=tuple(payload.get("signature") or ()),
             signature_any=bool(payload.get("signature_any")),
             defaults={k: str(v) for k, v in (payload.get("defaults") or {}).items()},
@@ -808,6 +815,28 @@ class SourceProfile:
 
     def with_sheets(self, sheets: Iterable[SheetSpec]) -> "SourceProfile":
         return replace(self, sheets=tuple(sheets))
+
+
+def _voucher_types(raw: Any) -> dict[str, str]:
+    """Validate a voucher-type map: every target must be a type the importer knows.
+
+    An empty target means "skip this type" and is dropped rather than stored.
+    """
+    from app.services.migration.catalogue import VOUCHER_TYPES
+
+    out: dict[str, str] = {}
+    for source, target in (raw or {}).items():
+        target = str(target or "").strip()
+        if not target:
+            continue
+        if target not in VOUCHER_TYPES:
+            raise ValidationError(
+                f"Voucher type '{source}' is mapped to '{target}', which is not a type "
+                f"OptiERP imports. Choose one of: {', '.join(VOUCHER_TYPES)}.",
+                field="definition",
+            )
+        out[normalise_header(source)] = target
+    return out
 
 
 def _continuation(raw: Any, kind: str, sheet: Any) -> tuple[str, ...]:

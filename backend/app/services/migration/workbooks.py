@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import re
 import uuid
+from collections import Counter
 from typing import Any
 
 from sqlalchemy import select
@@ -31,15 +32,18 @@ from app.core.exceptions import NotFoundError, ValidationError
 from app.core.security import CurrentUser
 from app.models.migration import MigrationImport, MigrationSourceProfile
 from app.services.migration import runner
-from app.services.migration.catalogue import ENTITIES
+from app.services.migration.catalogue import ENTITIES, VOUCHER_TYPES, suggest_voucher_type
 from app.services.migration.sources import decode_payload, detect, workbook
 from app.services.migration.sources.builtin import BUILTIN_BY_KEY, BUILTIN_PROFILES, CUSTOM
 from app.services.migration.sources.profiles import (
     CHILD_FIELDS,
     KINDS,
+    ROW_GROUP,
+    ROW_LEDGER,
     SourceProfile,
     missing_required,
     resolve,
+    value,
 )
 
 #: Sample values shown per column in the wizard. Enough to recognise a column at
@@ -257,10 +261,30 @@ def _samples(sheet: workbook.Sheet, header: str) -> list[str]:
     return out
 
 
+def _found(aliases: tuple[str, ...], present: set[str]) -> str | None:
+    """The alias this file actually has, which is what a wizard dropdown binds to."""
+    return next((a for a in aliases if a in present), None)
+
+
+def _bound(columns: dict[str, tuple[str, ...]], present: set[str]) -> dict[str, str]:
+    """``{field: header found}``, leaving out the join key a continuation tab makes itself.
+
+    That key is not a column of the file, so a dropdown cannot show it; the
+    normaliser adds it whenever continuation rows are on.
+    """
+    out: dict[str, str] = {}
+    for name, aliases in columns.items():
+        header = _found(aliases, present)
+        if header and header != ROW_GROUP:
+            out[name] = header
+    return out
+
+
 def _sheet_view(
     sheet: workbook.Sheet,
     profile: SourceProfile,
     child_index: dict[str, tuple[str, str]],
+    book: workbook.Workbook,
 ) -> dict[str, Any]:
     spec = profile.sheet_for(sheet.name)
     view: dict[str, Any] = {
@@ -288,29 +312,78 @@ def _sheet_view(
         return view
 
     trimmed = resolve(spec, sheet)
+    # A continuation tab gains two columns when it is folded: the record join and
+    # the ledger an item row sits under. The second is a real choice for the item
+    # account, so it is offered like a column of the file.
+    synthetic = {ROW_GROUP, ROW_LEDGER} if spec.continuation else set()
+
+    def present_on(tab: str) -> set[str]:
+        other = book.by_name(tab)
+        headers = set(other.headers) if other else set()
+        if workbook.normalise_header(tab) == folded:
+            headers |= synthetic
+        return headers
+
     view["assigned"] = {
         "kind": spec.kind,
         "entity": spec.entity,
-        "key": spec.key,
+        "key": spec.key if spec.key != ROW_GROUP else None,
         "reason": spec.reason,
         "constants": dict(spec.constants),
+        "continuation": list(spec.continuation),
         # Reported as the *found* header per field, which is what the wizard's
         # dropdowns bind to; the alias list behind it is a profile-authoring
         # detail nobody editing a mapping needs to see.
-        "columns": {name: aliases[0] for name, aliases in trimmed.columns.items()},
+        "columns": _bound(spec.columns, set(sheet.headers) | synthetic),
         "children": [
             {
                 "sheet": child.sheet,
                 "role": child.role,
-                "key": child.key,
+                "key": child.key if child.key != ROW_GROUP else "",
                 "constants": dict(child.constants),
-                "columns": {n: a[0] for n, a in child.columns.items() if a},
+                "columns": _bound(child.columns, present_on(child.sheet)),
             }
             for child in spec.children
         ],
     }
     view["missing"] = missing_required(trimmed, sheet)
     return view
+
+
+#: Shapes whose rows say which kind of voucher they are.
+_VOUCHER_KINDS = tuple(
+    key for key, kind in KINDS.items() if any(f.name == "voucher_type" for f in kind.fields)
+)
+
+
+def _voucher_types_found(book: workbook.Workbook, profile: SourceProfile) -> list[dict[str, Any]]:
+    """Every voucher type the mapped sheets use that is not one OptiERP knows by name.
+
+    These are the ones a tester has to place. A reserved type ("Sales") needs no
+    decision, so listing it would only bury the ones that do.
+    """
+    counts: Counter[str] = Counter()
+    for spec in profile.sheets:
+        if spec.kind not in _VOUCHER_KINDS:
+            continue
+        sheet = book.by_name(spec.sheet)
+        if sheet is None:
+            continue
+        trimmed = resolve(spec, sheet)
+        for row in sheet.rows:
+            name = str(value(row, trimmed, "voucher_type") or "").strip()
+            if name and name not in VOUCHER_TYPES:
+                counts[name] += 1
+    return [
+        {
+            "name": name,
+            "key": workbook.normalise_header(name),
+            "count": count,
+            "mapped": profile.voucher_types.get(workbook.normalise_header(name)),
+            "suggested": suggest_voucher_type(name),
+        }
+        for name, count in counts.most_common()
+    ]
 
 
 def mapping_view(
@@ -342,6 +415,9 @@ def mapping_view(
             "app": chosen.app,
             "notes": chosen.notes,
             "saved": chosen.saved,
+            # The whole mapping as stored. The wizard edits sheets and voucher
+            # types on top of it, so Apply and Save keep what it never shows.
+            "definition": chosen.to_dict(),
         },
         "candidates": [
             {
@@ -364,8 +440,19 @@ def mapping_view(
         },
         "entities": _catalogue_entities(),
         "defaults": dict(chosen.defaults),
-        "sheets": [_sheet_view(sheet, chosen, child_index) for sheet in book.sheets],
+        "sheets": [_sheet_view(sheet, chosen, child_index, book) for sheet in book.sheets],
         "unreadable_sheets": dict(book.skipped),
+        "voucher_types": {
+            # What a type can be imported as. Memorandum and payroll have no
+            # document here, so offering them would only stage rows that skip.
+            "choices": [
+                {"name": name, "target": spec.doctype}
+                for name, spec in VOUCHER_TYPES.items()
+                if spec.doctype != "—"
+            ],
+            "found": _voucher_types_found(book, chosen),
+            "mapped": dict(chosen.voucher_types),
+        },
     }
 
 
@@ -401,6 +488,7 @@ async def apply_mapping(
         )
 
     if definition is not None:
+        definition = _carry_forward(definition, await session_profile(db, session))
         profile = SourceProfile.from_dict(definition, saved=True)
     elif profile_key:
         profile = BUILTIN_BY_KEY.get(profile_key)
@@ -417,6 +505,43 @@ async def apply_mapping(
     await runner.parse_import(db, session, user, profile=profile)
     await db.commit()
     return session
+
+
+#: Profile-level settings the wizard does not edit. Without carrying them, pressing
+#: Apply on a detected Zoho file dropped its account-type vocabulary (so every
+#: account fell back to its raw parent), and on a Tally template file dropped the
+#: signature that lets a saved copy be recognised.
+_PROFILE_CARRIED = ("account_types", "account_parents", "party_types", "signature", "signature_any")
+#: Per-sheet settings the wizard does not show.
+_SHEET_CARRIED = ("fingerprint",)
+
+
+def _carry_forward(definition: dict[str, Any], current: SourceProfile | None) -> dict[str, Any]:
+    """The wizard's edits, plus whatever of the current mapping it never displayed.
+
+    Only keys the wizard did not send are filled in. A key it did send, even
+    empty (continuation switched off, a voucher type set back to skip), is the
+    tester's decision and stands.
+    """
+    if current is None:
+        return definition
+    base = current.to_dict()
+    out = dict(definition)
+    for key in (*_PROFILE_CARRIED, "voucher_types"):
+        if key not in out:
+            out[key] = base.get(key)
+    by_name = {workbook.normalise_header(s["sheet"]): s for s in base.get("sheets") or []}
+    sheets = []
+    for raw in out.get("sheets") or []:
+        sheet = dict(raw)
+        before = by_name.get(workbook.normalise_header(str(sheet.get("sheet") or "")))
+        if before:
+            for key in (*_SHEET_CARRIED, "continuation"):
+                if key not in sheet:
+                    sheet[key] = before.get(key)
+        sheets.append(sheet)
+    out["sheets"] = sheets
+    return out
 
 
 def catalogue() -> dict[str, Any]:

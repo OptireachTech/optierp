@@ -71,8 +71,8 @@ staged, and `CostCentre` could not be read at all.
 |---|---|---|
 | Masters in Tally's default template (ledgers, units, godowns, cost centres, stock items) | 15 | Recognised as `tally_excel` and staged. Address continuation lines and opening balances come across. |
 | Accounting, order and stock-journal vouchers in Tally's default template | 9 | Recognised and staged. Invoices, receipts, payments and purchases balance. Bills mark the party, and items keep their sales ledger. Orders carry their item lines. Stock journals keep their consumption and production sides. |
-| `POS-Sales-Invoice` | 1 | Recognised, but its voucher type `POS` is user-defined, so its 4 vouchers are counted and skipped (see [DATA_MIGRATION.md §5](../DATA_MIGRATION.md)). |
-| Free-form layouts shipped with a `.tsf` mapping file (`Sheet1`, `Sales Bills`, `Amount in two columns`, ...), plus `Ledger-in-Hindi` (a renamed ledger tab with no opening-balance column) | 17 | "Custom", as intended. These are the test for the mapping wizard. Several put one voucher over several rows, and the wizard cannot yet say "a blank number continues the row above". |
+| `POS-Sales-Invoice` | 1 | Recognised. Its voucher type `POS` is user-defined: the Voucher types step lists it with Sales pre-selected, and after *Apply* its 4 vouchers import as balanced sales (the party's blank amount is the balancing figure). The tenders are not imported. |
+| Free-form layouts shipped with a `.tsf` mapping file (`Sheet1`, `Sales Bills`, `Amount in two columns`, ...), plus `Ledger-in-Hindi` (a renamed ledger tab with no opening-balance column) | 17 | "Custom", as intended. These are the test for the mapping wizard. The multi-row ones (`Sales Voucher in Multiple Rows`, `Ledger-Entries-in-Rows`) map with "One record spans several rows" plus ledger and item lines from the same sheet. Checked in a browser on 2026-11-21: 4 vouchers staged. `Amount in Same Column` needs "every voucher on this sheet is a …" and is read with negative as debit, which is the opposite of how that sample means it. |
 | Payroll, employee and attendance | 6 | Read and counted, not imported (no HR module). |
 
 End to end, under row-level security (`backend/tests/rls/test_rls_migration_tally_excel.py`):
@@ -80,7 +80,9 @@ End to end, under row-level security (`backend/tests/rls/test_rls_migration_tall
 - **Tally's ledger sample, then its accounting-voucher sample, into one company.** Ledgers, 3 customers, 1 supplier and the opening balances import. All 5 vouchers import with no party column: the receipt and payment become Payment Entries, not journals.
 - **A template workbook with items and bills.** Each invoice line posts to its own sales ledger, and the receipt's `Agst Ref` settles the invoice (outstanding 0).
 
-Unit tests: `backend/tests/unit/test_migration_tally_excel.py`. They include the real samples when this folder is present and skip otherwise.
+- **The mapping step, driven through the API as the wizard drives it** (`backend/tests/rls/test_rls_migration_voucher_types.py`). Placing `POS` as Sales gives a ₹3,540 sales invoice to National Traders. A free-form multi-row file, mapped with continuation and same-tab lines, gives a balanced invoice whose item posts to the ledger it sits under.
+
+Unit tests: `backend/tests/unit/test_migration_tally_excel.py` and `test_migration_voucher_types.py`. The first includes the real samples when this folder is present and skips otherwise.
 
 ### Busy: `test-data/busy/`
 

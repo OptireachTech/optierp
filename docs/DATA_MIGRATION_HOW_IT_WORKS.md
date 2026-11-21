@@ -243,6 +243,24 @@ here can corroborate.
 Anything you disagree with, you can override: pick a shape for the sheet in the
 same panel and it imports.
 
+## "Why are my POS (or GST Sales, or Sales Return) vouchers missing?"
+
+Tally lets a company invent its own voucher types on top of the standard ones.
+Tally's XML says what each is built on, but a spreadsheet only says "POS". So
+the **Sheets & columns** step lists every voucher type it does not recognise,
+with how many vouchers each has, and asks what it is: a Sales, a Credit Note, a
+Receipt, and so on. When the name makes it obvious, the answer is filled in for
+you, but nothing imports until you press *Apply*. Save the mapping and the next
+file from the same company is read the same way.
+
+## "My file writes one invoice over several rows"
+
+Tally and Busy write an invoice's date and number on its first row, then one
+row per further ledger or item underneath. Tally's own Excel format is
+recognised as it is. For a layout of your own, tick **One record spans several
+rows** on that sheet and add its ledger and item lines "from this sheet". Each
+row then joins the invoice above it.
+
 ## What it can't do yet
 
 Stated plainly, because a migration tool that overstates itself is worse than

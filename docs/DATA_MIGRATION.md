@@ -53,6 +53,14 @@ Anything else lands on the **Sheets & columns** step: say which sheet is what an
 which column is which, press *Apply*, then save it as a profile. The next file of
 that shape is recognised automatically, for the whole company.
 
+Three things on that step matter for files from Tally, Busy and similar systems:
+
+- **Voucher types.** A company's own voucher types (`POS`, `GST Sales`, `Sales Return`) are listed with how many vouchers each has. Say what each one is (Sales, Credit Note, Receipt, …). Where the name says it, the choice is pre-filled; nothing is imported on a guess until you press *Apply*. A type left on "skip" is counted and reported, not imported. The choice is part of the mapping, so a saved profile remembers it.
+- **One record spans several rows.** Tick this when a voucher's date, type or number is written on its first row only, with one row per further ledger or item below it. Choose which fields start a new record. The usual ones are pre-ticked.
+- **Add lines.** Ledger lines, item lines, bill references and bank details can come from the same sheet or another one. On the same sheet with multi-row records on, they join to their record automatically; from another sheet, map the Document ID on both. For item lines on a multi-row sheet, the income account can be "the ledger this item row sits under".
+
+A sheet with no voucher-type column can say "every voucher on this sheet is a …".
+
 No usable export at all? **Download the OptiERP template** (Data Migration →
 Sources & Templates, or `GET /api/v1/migration/template.xlsx`), paste your data
 in, and upload it back. A filled template skips the mapping step entirely.
@@ -516,7 +524,7 @@ file to find out why something was skipped.
   says to set the amount on the ledgers under it.
 - **Batch numbers** — kept only for items that are batch-tracked here (see §4).
 - **TallyPrime Excel template**:
-  - **User-defined voucher types** (`POS`, `GST Sales`) are counted and skipped, because the template carries no parent type and spreadsheets have no voucher-type mapping step yet. Tally XML is unaffected: it names the parent.
+  - **POS invoices** import as sales once `POS` is placed as Sales on the Voucher types step, with the party's blank amount taken as the balancing figure. The tenders (cash, card, cheque, gift voucher) are not imported, so each POS invoice is left outstanding until its receipt is recorded. The import log says so.
   - **A ledger split across several cost centres** keeps only the first centre, at the line's full amount.
   - **Compound units** (`Box of 10 Pcs`) are not imported.
   - **BOMs and price lists** on the Stock Item sheet are not imported.
@@ -533,6 +541,14 @@ file to find out why something was skipped.
   a stock transfer afterwards if it belongs somewhere else.
 - **Negative stock** — tick *Let stock go below zero* on upload if the source
   books went below zero; otherwise those vouchers fail and say so.
+- **Voucher types of your own** — a spreadsheet says "POS" but not that POS is a
+  kind of Sales. Place each one on the Voucher types step (see §1), or its
+  vouchers are skipped. The parse log names every unplaced type and what its name
+  suggests.
+- **A sign-only amount column** — a file with one Amount column and no Dr/Cr
+  marker (Tally's "Amount in Same Column" sample) is read in Tally's convention:
+  negative is a debit. Check one voucher before running if your system writes it
+  the other way round.
 
 ---
 

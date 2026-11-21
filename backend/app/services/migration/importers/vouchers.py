@@ -68,7 +68,12 @@ from app.services import (
     stock_entry as stock_entry_service,
     stock_reconciliation as stock_reconciliation_service,
 )
-from app.services.migration.catalogue import DUTY_HEADS, VOUCHER_TYPES, normalise_unit
+from app.services.migration.catalogue import (
+    DUTY_HEADS,
+    VoucherSpec,
+    classify_voucher,
+    normalise_unit,
+)
 from app.services.migration.context import ImportContext
 from app.services.migration.sources.tally_xml import as_list, parse_amount, parse_bool, text_of
 
@@ -244,6 +249,18 @@ def _inventory_rows(data: dict[str, Any], *, key: str = "ALLINVENTORYENTRIES.LIS
 def _raw(record: MigrationStagingRecord) -> dict[str, Any]:
     data = (record.raw or {}).get("data")
     return data if isinstance(data, dict) else {}
+
+
+def _voucher_spec(record: MigrationStagingRecord) -> VoucherSpec | None:
+    """The reserved type behind a staged voucher, through its parent if it has one.
+
+    Looking the name up alone lost everything a user-defined type inherits: a
+    "GST Sales Return" built on Credit Note was not a return, and a "Mfg Journal"
+    built on Manufacturing Journal was not a repack.
+    """
+    return classify_voucher(
+        record.source_voucher_type or "", text_of(_raw(record), "PARENTVOUCHERTYPE")
+    )
 
 
 def _posting_date(context: ImportContext, record: MigrationStagingRecord) -> date:
@@ -477,7 +494,7 @@ async def import_invoices(
         async with context.row(record):
             if _skip_cancelled(context, record):
                 continue
-            spec = VOUCHER_TYPES.get(record.source_voucher_type or "")
+            spec = _voucher_spec(record)
             is_return = bool(spec and spec.is_return)
             data = _raw(record)
             rows = _ledger_rows(data)
@@ -708,7 +725,7 @@ async def import_payments(context: ImportContext, records: list[MigrationStaging
         async with context.row(record):
             if _skip_cancelled(context, record):
                 continue
-            spec = VOUCHER_TYPES.get(record.source_voucher_type or "")
+            spec = _voucher_spec(record)
             payment_type = (spec.payment_type if spec else None) or "Receive"
             data = _raw(record)
             rows = _ledger_rows(data)
@@ -882,7 +899,7 @@ async def import_stock_notes(
         async with context.row(record):
             if _skip_cancelled(context, record):
                 continue
-            spec = VOUCHER_TYPES.get(record.source_voucher_type or "")
+            spec = _voucher_spec(record)
             is_return = bool(spec and spec.is_return)
             data = _raw(record)
             inventory = _inventory_rows(data)
@@ -1112,7 +1129,7 @@ async def import_stock_journals(context: ImportContext, records: list[MigrationS
             else:
                 purpose = "Material Issue"
 
-            spec = VOUCHER_TYPES.get(record.source_voucher_type or "")
+            spec = _voucher_spec(record)
             if spec and spec.stock_purpose == "Repack" and sources and destinations:
                 purpose = "Repack"
 

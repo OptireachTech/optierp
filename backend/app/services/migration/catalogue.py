@@ -28,6 +28,7 @@ ERPNext data-migration mappings under reference/erpnext.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
 # --------------------------------------------------------------------------------------
@@ -494,6 +495,75 @@ def classify_voucher(voucher_type: str, parent_type: str | None = None) -> Vouch
         if candidate and candidate.strip() in VOUCHER_TYPES:
             return VOUCHER_TYPES[candidate.strip()]
     return None
+
+
+#: Words in a user-defined voucher type's name, checked in order, and the reserved
+#: type each points at. Order matters: "Sales Return" must hit "return" before
+#: "sales", and "Purchase Order" must hit "order" before "purchase".
+_SUGGEST_RULES: tuple[tuple[tuple[str, ...], tuple[str, ...], str], ...] = (
+    # (words that must all appear, words that must not, reserved type)
+    (("credit", "note"), (), "Credit Note"),
+    (("debit", "note"), (), "Debit Note"),
+    (("sales", "return"), (), "Credit Note"),
+    (("sale", "return"), (), "Credit Note"),
+    (("purchase", "return"), (), "Debit Note"),
+    (("sales", "order"), (), "Sales Order"),
+    (("purchase", "order"), (), "Purchase Order"),
+    (("receipt", "note"), (), "Receipt Note"),
+    (("delivery",), (), "Delivery Note"),
+    (("grn",), (), "Receipt Note"),
+    (("quotation",), (), "Quotation"),
+    (("manufactur",), (), "Manufacturing Journal"),
+    (("stock", "journal"), (), "Stock Journal"),
+    (("stock", "transfer"), (), "Stock Journal"),
+    (("physical", "stock"), (), "Physical Stock"),
+    (("purchase",), (), "Purchase"),
+    (("purc",), (), "Purchase"),
+    (("sales",), (), "Sales"),
+    (("sale",), (), "Sales"),
+    (("pos",), (), "Sales"),
+    (("invoice",), (), "Sales"),
+    (("receipt",), (), "Receipt"),
+    (("rcpt",), (), "Receipt"),
+    (("payment",), (), "Payment"),
+    (("pymt",), (), "Payment"),
+    (("contra",), (), "Contra"),
+    (("journal",), (), "Journal"),
+    (("jv",), (), "Journal"),
+)
+
+
+def suggest_voucher_type(name: str | None) -> str | None:
+    """The reserved type a user-defined voucher type's *name* points at, if any.
+
+    Only ever a suggestion: the mapping step pre-selects it and the tester
+    confirms. A name is not proof ("Sales Commission" could be a journal), so
+    nothing is imported on a guess.
+    """
+    text = (name or "").strip()
+    if not text:
+        return None
+    if text in VOUCHER_TYPES:
+        return text
+    folded = text.casefold()
+    exact = next((k for k in VOUCHER_TYPES if k.casefold() == folded), None)
+    if exact:
+        return exact
+    words = re.findall(r"[a-z]+", folded)
+    joined = " ".join(words)
+    for needed, banned, reserved in _SUGGEST_RULES:
+        if all(_has_word(words, joined, w) for w in needed) and not any(
+            _has_word(words, joined, w) for w in banned
+        ):
+            return reserved
+    return None
+
+
+def _has_word(words: list[str], joined: str, word: str) -> bool:
+    """Whole word for short tokens ("pos", "jv"); a word prefix otherwise ("manufactur")."""
+    if len(word) <= 3:
+        return word in words
+    return any(w.startswith(word) for w in words) or word in joined
 
 
 # --------------------------------------------------------------------------------------
