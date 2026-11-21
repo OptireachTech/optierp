@@ -256,6 +256,7 @@ async def import_opening_ledgers(
         # single document — so nothing above would catch this, and letting it
         # escape aborts the whole run at the openings phase.
         await context.db.rollback()
+        await context.after_rollback(*contributing)
         for record in contributing:
             _fail(context, record, f"Opening entry could not be posted: {exc}")
         return
@@ -354,6 +355,7 @@ async def import_opening_stock(
         # single document — so nothing above would catch this. Letting it escape
         # aborts the whole run at the openings phase.
         await context.db.rollback()
+        await context.after_rollback(*contributing)
         for record in contributing:
             _fail(context, record, f"Opening stock could not be posted: {exc}")
         return

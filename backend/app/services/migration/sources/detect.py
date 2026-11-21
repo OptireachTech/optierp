@@ -18,7 +18,7 @@ That shapes the scoring:
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from app.services.migration.sources.builtin import (
     BUILTIN_PROFILES,
@@ -49,6 +49,9 @@ class SheetMatch:
     expected_columns: int = 0
     missing: list[str] = field(default_factory=list)
     rows: int = 0
+    #: The profile's own name for the sheet, when the file's tab is called
+    #: something else and was recognised by its columns instead.
+    origin: str | None = None
 
     @property
     def usable(self) -> bool:
@@ -114,24 +117,60 @@ def _match_sheet(spec: SheetSpec, sheet: Sheet) -> SheetMatch:
     )
 
 
+def _renamed(spec: SheetSpec, tab: str) -> SheetSpec:
+    """``spec`` pointed at a tab of another name, with its same-tab line sheets."""
+    own = normalise_header(spec.sheet)
+    children = tuple(
+        replace(c, sheet=tab) if normalise_header(c.sheet) == own else c
+        for c in spec.children
+    )
+    return replace(spec, sheet=tab, children=children)
+
+
+def _by_fingerprint(profile: SourceProfile, sheet: Sheet) -> SheetSpec | None:
+    """The spec whose fingerprint columns this sheet has, first in profile order."""
+    present = set(sheet.headers)
+    for spec in profile.sheets:
+        if spec.fingerprint and all(h in present for h in spec.fingerprint):
+            return spec
+    return None
+
+
 def score(profile: SourceProfile, book: Workbook) -> Detection:
     """How well this profile explains this workbook, 0-100."""
     matches: list[SheetMatch] = []
     unmatched: list[str] = []
     children = _child_sheets(profile)
+    # Specs re-pointed at a tab recognised by its columns rather than its name.
+    # They ride on the returned profile, so the normaliser reads that tab.
+    renamed: list[SheetSpec] = []
 
     for sheet in book.sheets:
         spec = profile.sheet_for(sheet.name)
+        origin = None
+        if spec is None:
+            found = _by_fingerprint(profile, sheet)
+            if found is not None:
+                origin = found.sheet
+                spec = _renamed(found, sheet.name)
+                renamed.append(spec)
         if spec is None:
             if normalise_header(sheet.name) not in children:
                 unmatched.append(sheet.name)
             continue
-        matches.append(_match_sheet(spec, sheet))
+        match = _match_sheet(spec, sheet)
+        match.origin = origin
+        matches.append(match)
+
+    if renamed:
+        profile = profile.with_sheets((*profile.sheets, *renamed))
 
     if not matches:
         return Detection(profile=profile, confidence=0, unmatched_sheets=unmatched)
 
-    present = {normalise_header(s.name) for s in book.sheets}
+    present = {normalise_header(s.name) for s in book.sheets} | {
+        normalise_header(m.origin) for m in matches if m.origin
+    }
     signature = [normalise_header(s) for s in profile.signature]
 
     # The template marker is a claim the file makes about itself, and only our own
@@ -142,6 +181,15 @@ def score(profile: SourceProfile, book: Workbook) -> Detection:
 
     signature_hits = sum(1 for name in signature if name in present)
     signature_score = (signature_hits / len(signature)) if signature else 0.0
+    if profile.signature_any:
+        # One readable signature sheet is the whole file, not a fraction of it.
+        # "Readable" matters: a tab merely *called* Ledger, missing the columns a
+        # ledger needs, is somebody else's sheet with a common name.
+        signature_score = 1.0 if any(
+            normalise_header(m.origin or m.sheet) in signature and not m.missing
+            for m in matches
+            if m.spec is not None and m.spec.kind != "reference"
+        ) else 0.0
 
     # How much of what the profile expected to find, it found — measured on the
     # sheets that actually matter, not the reference ones.

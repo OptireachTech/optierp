@@ -400,6 +400,17 @@ class ImportContext:
             if obj is not None and sa_inspect(obj).expired:
                 await self.db.refresh(obj)
 
+    async def after_rollback(self, *records: MigrationStagingRecord) -> None:
+        """Reload what a hand-written ``rollback()`` expired, before anything reads it.
+
+        For importers whose rows feed one shared document (the opening entry), so
+        they cannot use :meth:`row`. Marking those rows failed reads
+        ``record.entity_key``. On an expired object that is a lazy load from sync
+        context, which raised MissingGreenlet and failed the whole import over
+        one bad opening entry.
+        """
+        await self._reload_if_expired(*records, self.session, self.company)
+
     async def _fail(
         self, record: MigrationStagingRecord, text: str, field_name: str | None = None
     ) -> None:

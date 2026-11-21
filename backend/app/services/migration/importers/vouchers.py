@@ -445,12 +445,28 @@ def _invoice_taxes(
     return taxes
 
 
-def _party_ledger(record: MigrationStagingRecord, rows: list[LedgerRow]) -> str | None:
+def _party_ledger(
+    record: MigrationStagingRecord, rows: list[LedgerRow], book: Any = None
+) -> str | None:
     explicit = (record.raw or {}).get("party")
     if explicit:
         return str(explicit).strip()
     party_row = next((r for r in rows if r.is_party), None)
-    return party_row.ledger if party_row else None
+    if party_row:
+        return party_row.ledger
+    # A source that names no party still posts to one. Tally's Excel template
+    # has no party column at all, so a plain two-line receipt only says "National
+    # Traders Cr, HDFC Bank Dr". The ledger already mapped to a Customer or
+    # Supplier is the party, but only when exactly one is: a voucher touching
+    # two parties is a contra or journal, and guessing between them is wrong.
+    if book is not None:
+        found = {
+            r.ledger for r in rows
+            if book.customer(r.ledger) is not None or book.supplier(r.ledger) is not None
+        }
+        if len(found) == 1:
+            return found.pop()
+    return None
 
 
 async def import_invoices(
@@ -467,7 +483,7 @@ async def import_invoices(
             rows = _ledger_rows(data)
             inventory = _inventory_rows(data)
 
-            party_name = _party_ledger(record, rows)
+            party_name = _party_ledger(record, rows, context.book)
             if not party_name:
                 raise ValidationError("The voucher names no party ledger")
 
@@ -706,7 +722,7 @@ async def import_payments(context: ImportContext, records: list[MigrationStaging
                 await _import_contra(context, record, rows, posting_date, remarks)
                 continue
 
-            party_name = _party_ledger(record, rows)
+            party_name = _party_ledger(record, rows, context.book)
             party_row = next(
                 (r for r in rows if r.ledger == party_name), None
             ) or next((r for r in rows if r.is_party), None)
@@ -873,7 +889,7 @@ async def import_stock_notes(
             if not inventory:
                 raise ValidationError("The note has no stock lines")
 
-            party_name = _party_ledger(record, _ledger_rows(data))
+            party_name = _party_ledger(record, _ledger_rows(data), context.book)
             posting_date = _posting_date(context, record)
             default_warehouse = context.option("default_warehouse_id")
 
@@ -986,7 +1002,7 @@ async def import_orders(
                     "has no item lines, and its lines are what it is. Map the "
                     "sheet holding them, or leave that sheet unimported."
                 )
-            party_name = _party_ledger(record, _ledger_rows(data))
+            party_name = _party_ledger(record, _ledger_rows(data), context.book)
             posting_date = _posting_date(context, record)
             due = posting_date + timedelta(days=int(context.option("order_lead_days", 7)))
 

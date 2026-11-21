@@ -35,14 +35,16 @@ Export from Tally
 | Masters | Gateway of Tally → **Export** → *All Masters* → Format: **XML** | Do this first — vouchers reference these names. |
 | Vouchers | Display → **Day Book** → *Alt+E* (Export) → Format: **XML** | Set the period. Split very large ranges by quarter. |
 | Fallback | Day Book → Export → Format: **CSV/Excel** | Works, but carries no GUIDs, bill references or godown detail. |
+| Excel template | Data prepared in **TallyPrime's own Excel import template** (one sheet per master or voucher type) | Recognised on sight; see the table below. |
 
 ### If you are on anything else
 
-Export whatever your system gives you as **`.xlsx`** and upload that. Three
+Export whatever your system gives you as **`.xlsx`** and upload that. Four
 shapes are recognised on sight, with no setup:
 
 | Shape | Recognised by | Notes |
 |---|---|---|
+| **TallyPrime Excel template** | any one of `Ledger`, `Accounting Voucher`, `Inventory Voucher`, `Order Voucher`, `Stock Item`, `Unit`, `Godown`, `Cost Centre`, `Stock Group` with Tally's headers. A renamed tab is recognised by its columns. | The format TallyPrime 4.0+ imports, one type per file. A voucher's date, type and number sit on its first row and each further ledger, item or bill line on a row of its own; the rows are folded back into one voucher. Items post to the sales ledger they are nested under. The template has no party column: the party is the line carrying the bill reference, or else the one ledger that maps to a customer or supplier. Foreign amounts (`35.40$=3540`) import at their base value. Tested against Tally's published samples: see [migration/TEST_DATA_SOURCES.md](migration/TEST_DATA_SOURCES.md). |
 | **Tally workbook dump** | `Voucher_Headers` + `Accounting_Lines` | The double entry is already in the file, so amounts are carried across verbatim. |
 | **Tally flat sheet** | one `Transactions` sheet with `Debit_Ledger` / `Credit_Ledger` | Rows sharing a voucher number fold into one document. |
 | **Zoho Books backup** | `Chart_of_Accounts` + `Invoices` + `Invoice_Line_Items` | Zoho ships documents, not journals, so the double entry is rebuilt — see §5. |
@@ -513,12 +515,20 @@ file to find out why something was skipped.
   OptiERP budgets ledgers only. A budget line on a group is skipped and the row
   says to set the amount on the ledgers under it.
 - **Batch numbers** — kept only for items that are batch-tracked here (see §4).
+- **TallyPrime Excel template**:
+  - **User-defined voucher types** (`POS`, `GST Sales`) are counted and skipped, because the template carries no parent type and spreadsheets have no voucher-type mapping step yet. Tally XML is unaffected: it names the parent.
+  - **A ledger split across several cost centres** keeps only the first centre, at the line's full amount.
+  - **Compound units** (`Box of 10 Pcs`) are not imported.
+  - **BOMs and price lists** on the Stock Item sheet are not imported.
+  - **Payroll, employee and attendance sheets** are read and counted, but not imported, because there is no HR module.
 
 ### Needs something from you
 
 - **Opening balances need a cut-off date.** Set *Opening date* on the import, or
   every opening is skipped with that reason on its row. It defaults to the
-  export's period start when Tally wrote one.
+  export's period start when Tally wrote one. A masters-only file (such as
+  Tally's `Ledger` template) has no period at all, so set it there. If no fiscal
+  year covers the date yet, one is opened, as it is for old vouchers.
 - **Opening stock with no godown** goes to `Main Location` (see §4). Move it with
   a stock transfer afterwards if it belongs somewhere else.
 - **Negative stock** — tick *Let stock go below zero* on upload if the source

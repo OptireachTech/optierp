@@ -1208,12 +1208,16 @@ async def ensure_fiscal_years(
     "no fiscal year covers this date". Rather than fail thousands of rows for a
     setup detail, we open the missing years up front and log which ones — they
     are ordinary Fiscal Year records the accountant can rename or close.
+
+    The cut-off date counts too: the opening entry is booked on it. A masters-only
+    file (Tally's template puts ledgers in a file of their own) has no voucher
+    dates at all, so without it the opening balances could never post.
     """
     company = await _require_company(db, session.company_id)
-    start = session.from_date
-    end = session.to_date
-    if start is None or end is None:
+    dates = [d for d in (session.from_date, session.to_date, session.opening_date) if d]
+    if not dates:
         return []
+    start, end = min(dates), max(dates)
 
     existing = list(
         (

@@ -28,6 +28,17 @@ from typing import Any, Iterable
 from app.core.exceptions import ValidationError
 from app.services.migration.sources.workbook import Sheet, normalise_header
 
+#: Columns the normaliser adds to a sheet with continuation rows. A profile maps
+#: them like any other header. Prefixed so no real export can collide with them.
+#: ``ROW_GROUP`` joins every row of one record (a voucher and its lines), and
+#: ``ROW_LEDGER`` is the ledger an item row sits under: Tally nests an invoice's
+#: items beneath its sales ledger, one item per row.
+ROW_GROUP = "optierp row group"
+ROW_LEDGER = "optierp row ledger"
+#: Key on a record's first row holding the rows that continue it.
+CONTINUED = "__continued__"
+
+
 # --------------------------------------------------------------------------------------
 # Field vocabulary
 # --------------------------------------------------------------------------------------
@@ -98,6 +109,10 @@ _ITEM_LINE_FIELDS: tuple[FieldSpec, ...] = (
     _f("godown", "Warehouse / godown"),
     _f("batch", "Batch"),
     _f("expiry", "Expiry", kind="date"),
+    # Stock journals only: which side of the transfer the line is on. Tally
+    # writes "Consumption" (stock going out) or "Production" (stock coming in).
+    # Without it every line of a godown transfer reads as an issue.
+    _f("direction", "Consumption / Production (stock journals)", kind="choice"),
 )
 
 _LEDGER_LINE_FIELDS: tuple[FieldSpec, ...] = (
@@ -109,6 +124,10 @@ _LEDGER_LINE_FIELDS: tuple[FieldSpec, ...] = (
     _f("credit", "Credit", kind="amount"),
     _f("cost_centre", "Cost centre"),
     _f("bill_ref", "Bill reference"),
+    # New Ref raises a bill, Agst Ref settles one. Defaulting everything to New
+    # Ref turns every receipt into an unallocated advance.
+    _f("bill_type", "Bill type (New Ref / Agst Ref)", kind="choice"),
+    _f("bill_amount", "Bill amount", kind="amount"),
     _f("due_date", "Due date", kind="date"),
     _f("narration", "Narration"),
 )
@@ -278,7 +297,14 @@ KINDS: dict[str, KindSpec] = {
     "voucher_relational": KindSpec(
         key="voucher_relational",
         label="Vouchers with separate line sheets",
-        fields=_DOC_FIELDS + (_f("voucher_type", "Voucher type", required=True),),
+        # Party and total are optional here, unlike on a document: the lines
+        # carry the double entry, so the total is their sum and the party is
+        # whichever line says so (none, on a journal or contra). Tally's Excel
+        # template has neither column, and requiring them rejected every voucher.
+        fields=tuple(
+            replace(f, required=False) if f.name in ("party", "total") else f
+            for f in _DOC_FIELDS
+        ) + (_f("voucher_type", "Voucher type", required=True),),
         child_roles=("ledger_lines", "item_lines", "bill_allocations", "bank_allocations"),
         notes="The faithful shape: the source already holds the double entry, so "
               "amounts are carried across rather than rebuilt.",
@@ -592,6 +618,17 @@ class SheetSpec:
     constants: dict[str, str] = field(default_factory=dict)
     #: Why this sheet is not imported, when ``kind == "reference"``.
     reason: str = ""
+    #: Fields that start a new record. A row where *all* of them are blank
+    #: continues the record above it. Tally's Excel template writes a voucher's
+    #: date, type and number on its first row only, then one row per further
+    #: ledger, item or bill line, and a ledger's extra address lines the same
+    #: way. Without this every continuation row reads as a voucher with no
+    #: number, or a master with no name, and is dropped.
+    continuation: tuple[str, ...] = ()
+    #: Folded headers that identify this sheet when its tab has another name.
+    #: Tally reads the columns, not the tab name, so users rename tabs freely
+    #: ("Multicurrency", "Sheet1"). Every header listed must be present.
+    fingerprint: tuple[str, ...] = ()
 
     def spec(self) -> KindSpec:
         try:
@@ -636,6 +673,11 @@ class SourceProfile:
     party_types: dict[str, str] = field(default_factory=dict)
     #: Sheets whose presence identifies this shape.
     signature: tuple[str, ...] = ()
+    #: True when *any one* signature sheet (with its required columns) is proof,
+    #: rather than the fraction of them present. Tally's Excel template is one
+    #: master or voucher type per file, so a ledgers-only upload is the normal
+    #: case, not a partial one.
+    signature_any: bool = False
     #: Ledger names used when synthesising a posting the source left implicit.
     defaults: dict[str, str] = field(default_factory=dict)
     notes: str = ""
@@ -665,6 +707,7 @@ class SourceProfile:
             "party_types": dict(self.party_types),
             "defaults": dict(self.defaults),
             "signature": list(self.signature),
+            "signature_any": self.signature_any,
             "sheets": [
                 {
                     "sheet": s.sheet,
@@ -674,6 +717,8 @@ class SourceProfile:
                     "reason": s.reason,
                     "columns": {k: list(v) for k, v in s.columns.items()},
                     "constants": dict(s.constants),
+                    "continuation": list(s.continuation),
+                    "fingerprint": list(s.fingerprint),
                     "children": [
                         {
                             "sheet": c.sheet,
@@ -739,6 +784,10 @@ class SourceProfile:
                     children=tuple(children),
                     constants={k: str(v) for k, v in (raw.get("constants") or {}).items()},
                     reason=str(raw.get("reason") or ""),
+                    continuation=_continuation(raw.get("continuation"), kind, raw.get("sheet")),
+                    fingerprint=tuple(
+                        normalise_header(h) for h in (raw.get("fingerprint") or ()) if h
+                    ),
                 )
             )
 
@@ -751,6 +800,7 @@ class SourceProfile:
             account_parents={k: str(v) for k, v in (payload.get("account_parents") or {}).items()},
             party_types={k: str(v) for k, v in (payload.get("party_types") or {}).items()},
             signature=tuple(payload.get("signature") or ()),
+            signature_any=bool(payload.get("signature_any")),
             defaults={k: str(v) for k, v in (payload.get("defaults") or {}).items()},
             notes=str(payload.get("notes") or ""),
             saved=saved,
@@ -758,6 +808,25 @@ class SourceProfile:
 
     def with_sheets(self, sheets: Iterable[SheetSpec]) -> "SourceProfile":
         return replace(self, sheets=tuple(sheets))
+
+
+def _continuation(raw: Any, kind: str, sheet: Any) -> tuple[str, ...]:
+    """Validate a saved ``continuation``: it may only name fields of the sheet's shape.
+
+    A field the shape does not have would never be read, so every row would look
+    blank on it and the whole sheet would fold into one record. That has to fail
+    here rather than import one enormous voucher.
+    """
+    names = tuple(str(n) for n in (raw or ()) if n)
+    known = {f.name for f in KINDS[kind].fields}
+    unknown = [n for n in names if n not in known]
+    if unknown:
+        raise ValidationError(
+            f"Sheet '{sheet}' says a new record starts at {', '.join(unknown)}, "
+            f"which a '{kind}' sheet does not have.",
+            field="definition",
+        )
+    return names
 
 
 def _columns(raw: Any) -> dict[str, tuple[str, ...]]:

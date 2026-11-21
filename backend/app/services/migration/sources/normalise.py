@@ -20,6 +20,7 @@ explained, so the import report is the honest answer to "what came across".
 from __future__ import annotations
 
 from collections import defaultdict
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 from typing import Any, Callable
@@ -38,6 +39,9 @@ from app.services.migration.sources.ir import (
     parse_date,
 )
 from app.services.migration.sources.profiles import (
+    CONTINUED,
+    ROW_GROUP,
+    ROW_LEDGER,
     ChildSpec,
     SheetSpec,
     SourceProfile,
@@ -156,6 +160,12 @@ class Normaliser:
         self._opening_ledgers: dict[str, tuple[int, dict[str, Any]]] = {}
         self._opening_stock: dict[tuple[str, str], tuple[int, dict[str, Any]]] = {}
         self._dates: list[date] = []
+        #: Sheets with continuation rows, folded once and keyed by folded tab
+        #: name: ``_heads`` holds one row per record (what the shaper iterates),
+        #: ``_lines`` every row tagged with its record (what a line sheet on the
+        #: same tab reads).
+        self._heads: dict[str, Sheet] = {}
+        self._lines: dict[str, Sheet] = {}
 
     def _stage_opening_ledger(self, priority: int, record: dict[str, Any]) -> None:
         key = normalise_header(record.get("name") or "")
@@ -218,6 +228,8 @@ class Normaliser:
                 )
             return
 
+        if spec.continuation:
+            sheet = self._grouped(spec, sheet)
         trimmed = resolve(spec, sheet)
         gaps = missing_required(trimmed, sheet)
         if gaps:
@@ -240,6 +252,115 @@ class Normaliser:
             )
             return
         handler(trimmed, sheet)
+
+    # -- continuation rows ------------------------------------------------------------
+
+    #: Header fields copied down onto continuation rows when the shaper reads
+    #: every row (``voucher_flat`` folds rows by document number, so each row
+    #: needs its document's identity).
+    _FILL_DOWN = (
+        "key", "number", "date", "voucher_type", "party", "party_gstin",
+        "reference", "due_date", "place_of_supply", "narration",
+    )
+
+    def _grouped(self, spec: SheetSpec, sheet: Sheet) -> Sheet:
+        """Fold continuation rows onto the record they continue.
+
+        A row starts a record when any of ``spec.continuation`` has a value, and
+        continues the record above it when none does. Two views come out of one
+        pass. The *heads* (one row per record, carrying its continuation rows
+        under ``CONTINUED``) are what the shaper iterates. The *lines* (every row,
+        tagged with its record) are what a line sheet on the same tab reads.
+
+        Rows above the first record start belong to nothing. They are counted
+        and reported, not guessed into a record.
+        """
+        folded = normalise_header(sheet.name)
+        if folded in self._heads:
+            return self._lines[folded] if spec.kind == "voucher_flat" else self._heads[folded]
+
+        trimmed = resolve(spec, sheet)
+        same_tab = [c for c in spec.children if normalise_header(c.sheet) == folded]
+        ledger_aliases = tuple(
+            a for c in same_tab if c.role == "ledger_lines" for a in c.columns.get("ledger", ())
+        )
+        item_aliases = tuple(
+            a for c in same_tab if c.role == "item_lines" for a in c.columns.get("item", ())
+        )
+        fill = [f for f in self._FILL_DOWN if f in trimmed.columns]
+
+        heads: list[dict[str, Any]] = []
+        lines: list[dict[str, Any]] = []
+        seen: dict[str, int] = {}
+        head: dict[str, Any] | None = None
+        ledgers_in_group = 0
+        under: str | None = None
+        orphans = 0
+        for row in sheet.rows:
+            starts = any(value(row, trimmed, f) not in (None, "") for f in spec.continuation)
+            if starts:
+                head = dict(row)
+                head[CONTINUED] = []
+                head[ROW_GROUP] = self._group_key(trimmed, row, seen)
+                heads.append(head)
+                ledgers_in_group, under = 0, None
+                line = dict(row)
+            elif head is None:
+                orphans += 1
+                continue
+            else:
+                head[CONTINUED].append(row)
+                line = dict(row)
+                for name in fill:
+                    for alias in trimmed.columns[name]:
+                        if line.get(alias) in (None, ""):
+                            line[alias] = head.get(alias)
+            line[ROW_GROUP] = head[ROW_GROUP]
+
+            # The ledger an item row sits under. Tally nests an invoice's items
+            # beneath its sales ledger: the first item shares the ledger's row,
+            # the rest follow on rows of their own. The voucher's first ledger is
+            # the party's, which never carries items in an invoice; in an order
+            # it does, and there the item names its account explicitly instead.
+            ledger = next((row[a] for a in ledger_aliases if row.get(a) not in (None, "")), None)
+            if ledger is not None:
+                ledgers_in_group += 1
+                under = str(ledger) if ledgers_in_group > 1 else None
+            if under and any(row.get(a) not in (None, "") for a in item_aliases):
+                line[ROW_LEDGER] = under
+            lines.append(line)
+
+        if orphans:
+            self.result.warnings.append(
+                f"Sheet '{sheet.name}': {orphans} row(s) above the first record were "
+                "not imported. A record starts on a row with "
+                f"{' / '.join(spec.continuation)} filled in, and those rows had none."
+            )
+
+        headers = [*sheet.headers, ROW_GROUP, ROW_LEDGER]
+        raw_headers = [*sheet.raw_headers, ROW_GROUP, ROW_LEDGER]
+        self._heads[folded] = replace(sheet, rows=heads, headers=headers, raw_headers=raw_headers)
+        self._lines[folded] = replace(sheet, rows=lines, headers=headers, raw_headers=raw_headers)
+        return self._lines[folded] if spec.kind == "voucher_flat" else self._heads[folded]
+
+    @staticmethod
+    def _group_key(spec: SheetSpec, row: dict[str, Any], seen: dict[str, int]) -> str:
+        """A record's join key, stable across re-uploads of the same file.
+
+        Built from the record's own identity (type, number, date) rather than its
+        position, because the key feeds the staging GUID: a positional key would
+        shift when one voucher is added above, and a re-import would then
+        duplicate everything below it instead of recognising it.
+        """
+        parts = [
+            str(value(row, spec, f) or "").strip()
+            for f in ("voucher_type", "number", "date", "name")
+            if f in spec.columns
+        ]
+        key = "|".join(parts) or "record"
+        count = seen.get(key, 0) + 1
+        seen[key] = count
+        return key if count == 1 else f"{key}#{count}"
 
     # -- masters ----------------------------------------------------------------------
 
@@ -297,6 +418,12 @@ class Normaliser:
             self._remember_id("party", _text(row, spec, "key"), name)
             address = [
                 line for line in (_text(row, spec, "address"), _text(row, spec, "city"))
+                if line
+            ]
+            # Tally's template writes each further address line on a row of its
+            # own beneath the ledger.
+            address[1:1] = [
+                line for line in (_text(extra, spec, "address") for extra in row.get(CONTINUED) or ())
                 if line
             ]
             if address:
@@ -518,6 +645,13 @@ class Normaliser:
             _put(data, "BASICBASEPARTYNAME", party)
             if banks:
                 data["BANKALLOCATIONS.LIST"] = banks
+            # A stock journal says which lines leave stock and which arrive; that
+            # is what makes a godown transfer a transfer rather than an issue.
+            if any(_SIDE in line for line in item_rows):
+                for line in item_rows:
+                    side = line.pop(_SIDE, None) or "SOURCE"
+                    data.setdefault(f"{side}ALLINVENTORYENTRIES.LIST", []).append(line)
+                item_rows = []
 
             posting_date = _day(row, spec, "date")
             self._note_date(posting_date)
@@ -1356,11 +1490,21 @@ class Normaliser:
         """Index every line sheet of this spec by its join key, once per sheet."""
         out: dict[str, Any] = {}
         for child in spec.children:
-            sheet = self.book.by_name(child.sheet)
+            # Lines on the header's own tab are read from its grouped view, where
+            # every row carries the record it belongs to.
+            sheet = self._lines.get(normalise_header(child.sheet)) or self.book.by_name(child.sheet)
             if sheet is None:
                 continue
             trimmed = resolve(child, sheet)
             gaps = missing_required(trimmed, sheet)
+            # A voucher tab with no item columns at all simply has no item lines
+            # (a receipt, a journal). That is not a sheet we "ignored".
+            real = {
+                name for name, aliases in trimmed.columns.items()
+                if name != "key" and any(a not in (ROW_GROUP, ROW_LEDGER) for a in aliases)
+            }
+            if gaps and not real and normalise_header(child.sheet) == normalise_header(spec.sheet):
+                continue
             if gaps:
                 self.result.warnings.append(
                     f"Line sheet '{sheet.name}' was ignored: no column for "
@@ -1389,7 +1533,18 @@ class Normaliser:
         out: list[dict[str, Any]] = []
         for row in rows:
             ledger = _text(row, spec, "ledger")
+            bill_ref = _text(row, spec, "bill_ref")
             if not ledger:
+                # A bill row with no ledger is a further bill on the ledger above.
+                # Tally writes a receipt settling three invoices as one party row
+                # followed by two rows carrying only bill columns.
+                if bill_ref and out:
+                    previous = out[-1]
+                    bill = self._bill(row, spec, bill_ref, ZERO)
+                    previous["BILLALLOCATIONS.LIST"] = [
+                        *(previous.get("BILLALLOCATIONS.LIST") or []), bill
+                    ]
+                    previous["ISPARTYLEDGER"] = "Yes"
                 continue
             debit, credit = _num(row, spec, "debit"), _num(row, spec, "credit")
             if not debit and not credit:
@@ -1400,27 +1555,30 @@ class Normaliser:
                     debit, credit = abs(amount), ZERO
                 else:
                     debit, credit = ZERO, abs(amount)
-            bill_ref = _text(row, spec, "bill_ref")
             out.append(
                 b.ledger_entry(
                     ledger,
                     debit=debit,
                     credit=credit,
+                    # Bill-wise references live on party ledgers. When the source
+                    # names no party, the line carrying the bill is the party, and
+                    # saying so is what lets a receipt settle the invoice.
+                    is_party=bool(bill_ref),
                     cost_centre=_text(row, spec, "cost_centre"),
-                    bills=(
-                        [
-                            b.bill_allocation(
-                                bill_ref,
-                                debit or credit,
-                                credit_period=_credit_period(None, _day(row, spec, "due_date")),
-                            )
-                        ]
-                        if bill_ref
-                        else ()
-                    ),
+                    bills=[self._bill(row, spec, bill_ref, debit or credit)] if bill_ref else (),
                 )
             )
         return out
+
+    @staticmethod
+    def _bill(row: dict[str, Any], spec: ChildSpec, ref: str, fallback: Decimal) -> dict[str, Any]:
+        """One bill reference off a line row, in the source's own New/Agst vocabulary."""
+        return b.bill_allocation(
+            ref,
+            abs(_num(row, spec, "bill_amount")) or fallback,
+            bill_type=_text(row, spec, "bill_type") or "New Ref",
+            credit_period=_credit_period(None, _day(row, spec, "due_date")),
+        )
 
     def _item_lines(self, entry: Any, key: str | None) -> list[dict[str, Any]]:
         spec, rows = self._rows_for(entry, key)
@@ -1434,19 +1592,21 @@ class Normaliser:
                 continue
             uom = normalise_unit(_text(row, spec, "uom") or "") or None
             taxable = _num(row, spec, "taxable")
-            out.append(
-                b.inventory_entry(
-                    item,
-                    qty=qty,
-                    uom=uom,
-                    rate=_num(row, spec, "rate"),
-                    amount=taxable or _num(row, spec, "amount"),
-                    godown=self._by_id("godown", _text(row, spec, "godown")),
-                    batch=_text(row, spec, "batch"),
-                    ledger=_text(row, spec, "account"),
-                    expiry=_day(row, spec, "expiry"),
-                )
+            entry = b.inventory_entry(
+                item,
+                qty=qty,
+                uom=uom,
+                rate=_num(row, spec, "rate"),
+                amount=taxable or _num(row, spec, "amount"),
+                godown=self._by_id("godown", _text(row, spec, "godown")),
+                batch=_text(row, spec, "batch"),
+                ledger=_text(row, spec, "account"),
+                expiry=_day(row, spec, "expiry"),
             )
+            direction = _stock_side(_text(row, spec, "direction"))
+            if direction:
+                entry[_SIDE] = direction
+            out.append(entry)
         return out
 
     def _line_totals(self, entry: Any, key: str | None) -> dict[str, Decimal]:
@@ -1674,6 +1834,23 @@ _INVENTED_GROUPS = {
 
 #: Voucher types where the party is a debtor and the tax is output tax.
 _INCOME_TYPES = {"sales", "credit note", "sales order", "delivery note", "rejections in"}
+
+
+#: Key an item line carries between ``_item_lines`` and its voucher shaper, when
+#: the source says which side of a stock journal the line is on.
+_SIDE = "__stock_side__"
+_SOURCE_WORDS = {"consumption", "source", "out", "outward", "issue", "consumed"}
+_DESTINATION_WORDS = {"production", "destination", "in", "inward", "receipt", "produced"}
+
+
+def _stock_side(marker: str | None) -> str | None:
+    """``"SOURCE"`` / ``"DESTINATION"`` for a stock-journal line, or None when unstated."""
+    word = normalise_header(marker or "")
+    if word in _SOURCE_WORDS:
+        return "SOURCE"
+    if word in _DESTINATION_WORDS:
+        return "DESTINATION"
+    return None
 
 
 def _is_income(voucher_type: str) -> bool:

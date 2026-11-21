@@ -101,6 +101,14 @@ def parse_amount(value: Any) -> Decimal:
     text = str(value).strip()
     if not text:
         return ZERO
+    # A foreign-currency amount is written "foreign = base": "35.40$=3540" in
+    # Tally's Excel template, "-$35.40 @ ₹100/$ = -₹3540.00" in its XML. The
+    # books are kept in base currency, so the base side is the amount. Reading
+    # the whole string instead ran the digits together (35.40$=3540 -> 35.403540).
+    if "=" in text:
+        text = text.rsplit("=", 1)[1].strip()
+        if not text:
+            return ZERO
     # "₹ -1,234.56" / "(-)1234.56" / "1,234.56 Dr" / "(1,234.56)"
     negative = (
         text.startswith("-")

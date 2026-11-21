@@ -40,3 +40,7 @@ backups/
 frontend/tsconfig.tsbuildinfo
 testsprite_tests/tmp/
 testsprite_tests/tmp/config.json
+
+# Vendor sample data for migration testing (Tally/Busy downloads + exports made
+# from them). Re-downloadable; see docs/migration/TEST_DATA_SOURCES.md.
+docs/migration/test-data/
