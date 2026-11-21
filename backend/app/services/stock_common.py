@@ -1,6 +1,7 @@
 """Shared helpers for Modules 03-05 document services."""
 
 import uuid
+from contextvars import ContextVar
 from datetime import date
 from decimal import Decimal
 
@@ -29,6 +30,10 @@ STOCK_NAMING_SERIES = {
 }
 
 ALLOW_NEGATIVE_STOCK_KEY = "allow_negative_stock"
+#: Set by the data-migration runner for one import, when the person importing chose
+#: to let stock go below zero the way Tally does. A ContextVar, so it holds only
+#: inside that run's own task and never for anyone else's request.
+NEGATIVE_STOCK_OVERRIDE: ContextVar[bool] = ContextVar("negative_stock_override", default=False)
 
 
 async def get_item(
@@ -86,6 +91,8 @@ async def get_warehouse(db: AsyncSession, warehouse_id: uuid.UUID, company_id: u
 
 
 async def allow_negative_stock(db: AsyncSession, company_id: uuid.UUID) -> bool:
+    if NEGATIVE_STOCK_OVERRIDE.get():
+        return True
     setting = await db.scalar(
         select(SystemSetting).where(
             SystemSetting.key == ALLOW_NEGATIVE_STOCK_KEY, SystemSetting.company_id == company_id

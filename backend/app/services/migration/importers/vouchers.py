@@ -892,8 +892,8 @@ async def import_stock_notes(
                             qty=row.qty or Decimal("1"),
                             rate=row.rate,
                             uom=row.uom,
-                            warehouse_id=context.book.warehouse(row.godown),
-                            batch_no=row.batch,
+                            warehouse_id=await context.stock_warehouse(row.godown),
+                            batch_no=await context.batch_for(item_id, row.batch, row.item),
                         )
                     )
                 if is_return:
@@ -934,8 +934,8 @@ async def import_stock_notes(
                             qty=row.qty or Decimal("1"),
                             rate=row.rate,
                             uom=row.uom,
-                            warehouse_id=context.book.warehouse(row.godown),
-                            batch_no=row.batch,
+                            warehouse_id=await context.stock_warehouse(row.godown),
+                            batch_no=await context.batch_for(item_id, row.batch, row.item),
                         )
                     )
                 payload = PurchaseReceiptCreate(
@@ -997,7 +997,7 @@ async def import_orders(
                     qty=row.qty or Decimal("1"),
                     rate=row.rate,
                     uom=row.uom,
-                    warehouse_id=context.book.warehouse(row.godown),
+                    warehouse_id=await context.stock_warehouse(row.godown) if row.godown else None,
                     delivery_date=due if kind in ("Sales", "Quotation") else None,
                     schedule_date=due if kind == "Purchase" else None,
                 )
@@ -1020,7 +1020,9 @@ async def import_orders(
                     context.user,
                 )
                 if context.option("submit_vouchers", True):
-                    quote = await quotation_service.submit_quotation(
+                    # (document, warnings) — the warnings are about stock and credit
+                    # for a live order; an imported one only needs to exist.
+                    quote, _ = await quotation_service.submit_quotation(
                         context.db, quote.id, context.user
                     )
                 context.created(record, "Quotation", quote.id, quote.name)
@@ -1040,7 +1042,7 @@ async def import_orders(
                     context.user,
                 )
                 if context.option("submit_vouchers", True):
-                    order = await sales_order_service.submit_sales_order(
+                    order, _ = await sales_order_service.submit_sales_order(
                         context.db, order.id, context.user
                     )
                 context.created(record, "Sales Order", order.id, order.name)
@@ -1109,8 +1111,8 @@ async def import_stock_journals(context: ImportContext, records: list[MigrationS
                         qty=row.qty or Decimal("1"),
                         basic_rate=row.rate,
                         uom=row.uom,
-                        batch_no=row.batch,
-                        source_warehouse_id=context.book.warehouse(row.godown),
+                        batch_no=await context.batch_for(item_id, row.batch, row.item),
+                        source_warehouse_id=await context.stock_warehouse(row.godown),
                         is_finished_item=False,
                     )
                 )
@@ -1124,8 +1126,8 @@ async def import_stock_journals(context: ImportContext, records: list[MigrationS
                         qty=row.qty or Decimal("1"),
                         basic_rate=row.rate,
                         uom=row.uom,
-                        batch_no=row.batch,
-                        target_warehouse_id=context.book.warehouse(row.godown),
+                        batch_no=await context.batch_for(item_id, row.batch, row.item),
+                        target_warehouse_id=await context.stock_warehouse(row.godown),
                         is_finished_item=purpose == "Repack",
                     )
                 )
@@ -1166,7 +1168,7 @@ async def import_physical_stock(context: ImportContext, records: list[MigrationS
                 items.append(
                     StockReconciliationItemIn(
                         item_id=item_id,
-                        warehouse_id=context.book.warehouse(row.godown),
+                        warehouse_id=await context.stock_warehouse(row.godown),
                         qty=row.qty,
                         valuation_rate=row.rate if row.rate > ZERO else None,
                         uom=row.uom,

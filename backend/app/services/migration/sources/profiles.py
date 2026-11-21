@@ -197,6 +197,10 @@ KINDS: dict[str, KindSpec] = {
             _f("territory", "Territory"),
             _f("bank_account_no", "Bank account number"),
             _f("ifsc", "IFSC / branch code"),
+            # Suppliers only: Micro and Small suppliers must be paid within 45 days
+            # (MSMED Act; s.43B(h) disallows the expense otherwise).
+            _f("msme_category", "MSME category (Micro / Small / Medium)"),
+            _f("udyam_number", "Udyam registration number"),
             _f("notes", "Notes"),
         ),
         notes="Becomes a Chart of Accounts leaf, plus a Customer or Supplier when "
@@ -239,6 +243,9 @@ KINDS: dict[str, KindSpec] = {
         label="Simple master (unit, godown, cost centre, item group)",
         fields=(
             _f("name", "Name", required=True),
+            # The source's own id, for files whose other sheets point at a
+            # warehouse (or unit, ...) by id rather than by name.
+            _f("key", "Source id (when other sheets refer to it by id)"),
             _f("parent", "Parent"),
             _f("code", "Code / symbol"),
             _f("description", "Description"),

@@ -90,47 +90,23 @@ def _fail(context: ImportContext, record: MigrationStagingRecord, message: str) 
     context.counter(record.entity_key).failed += 1
 
 
-async def _fallback_warehouse(context: ImportContext) -> uuid.UUID | None:
-    """Where opening stock goes when Tally names no godown.
-
-    Tally companies that never enabled godowns still hold stock; it just has no
-    location. Prefer whatever the import was configured with, else the only
-    warehouse the company has — guessing between several would be worse than
-    reporting it.
-    """
-    from sqlalchemy import select
-
-    from app.models.stock import Warehouse
-
-    configured = context.option("default_warehouse_id")
-    if configured:
-        return uuid.UUID(str(configured))
-
-    rows = (
-        await context.db.execute(
-            select(Warehouse.id).where(
-                Warehouse.company_id == context.company_id,
-                Warehouse.is_group.is_(False),
-            ).limit(2)
-        )
-    ).scalars().all()
-    return rows[0] if len(rows) == 1 else None
-
-
-def _opening_stock_rows(
-    context: ImportContext, raw: dict[str, Any], fallback: uuid.UUID | None
-) -> list[tuple[uuid.UUID | None, Decimal, Decimal, str | None]]:
+async def _opening_stock_rows(
+    context: ImportContext, raw: dict[str, Any]
+) -> list[tuple[uuid.UUID | None, Decimal, Decimal, str | None, str | None]]:
     """(warehouse_id, qty, value, uom) per godown for one stock item.
 
     Tally splits an item's opening stock across godowns in
     ``BATCHALLOCATIONS.LIST``, each with its own quantity and value. Collapsing
     them to a single figure would put all the stock in one place and misstate
     every per-warehouse report, so each godown becomes its own row.
+
+    The last element is the godown name, kept so an unmapped one can be named in
+    the error. A line with no godown goes where ``stock_warehouse`` puts it.
     """
     from app.services.migration.sources.tally_xml import as_list, text_of
 
     data = raw.get("data") if isinstance(raw.get("data"), dict) else {}
-    rows: list[tuple[uuid.UUID | None, Decimal, Decimal, str | None]] = []
+    rows: list[tuple[uuid.UUID | None, Decimal, Decimal, str | None, str | None]] = []
 
     for node in as_list(data.get("BATCHALLOCATIONS.LIST")):
         if not isinstance(node, dict):
@@ -139,13 +115,13 @@ def _opening_stock_rows(
         if qty == ZERO:
             continue
         godown = text_of(node, "GODOWNNAME")
-        warehouse_id = context.book.warehouse(godown) if godown else fallback
         rows.append(
             (
-                warehouse_id or fallback,
+                await context.stock_warehouse(godown),
                 abs(qty),
                 abs(parse_amount(text_of(node, "OPENINGVALUE"))),
                 uom,
+                godown,
             )
         )
     if rows:
@@ -155,7 +131,9 @@ def _opening_stock_rows(
     qty, uom = _split_opening_qty(raw.get("opening_balance"))
     if qty == ZERO:
         return []
-    return [(fallback, abs(qty), abs(parse_amount(raw.get("opening_value"))), uom)]
+    return [
+        (await context.stock_warehouse(None), abs(qty), abs(parse_amount(raw.get("opening_value"))), uom, None)
+    ]
 
 
 async def import_opening_ledgers(
@@ -302,7 +280,6 @@ async def import_opening_stock(
             )
         return
 
-    fallback_warehouse = await _fallback_warehouse(context)
     items: list[Any] = []
     contributing: list[MigrationStagingRecord] = []
 
@@ -318,21 +295,28 @@ async def import_opening_stock(
             )
             continue
 
-        rows = _opening_stock_rows(context, raw, fallback_warehouse)
+        # Not inside context.row() (every row feeds one document), so point the
+        # context at this row by hand: that is where a warehouse note belongs.
+        context.current = record
+        try:
+            rows = await _opening_stock_rows(context, raw)
+        finally:
+            context.current = None
         if not rows:
             context.skip(record, "No opening stock on this item.")
             continue
 
-        unplaced = [r for r in rows if r[0] is None]
+        unplaced = sorted({r[4] or "" for r in rows if r[0] is None})
         if unplaced:
             _fail(
                 context, record,
-                f"'{name}' has opening stock but no warehouse to put it in. Import "
-                "the godowns from Tally, or set a default warehouse on this import.",
+                f"'{name}' has opening stock in {', '.join(repr(g) for g in unplaced)}, which is "
+                "not mapped to a warehouse. Import the godowns too, or map it on the "
+                "Mappings tab.",
             )
             continue
 
-        for warehouse_id, quantity, value, uom in rows:
+        for warehouse_id, quantity, value, uom, _godown in rows:
             items.append(
                 StockReconciliationItemIn(
                     item_id=item_id,

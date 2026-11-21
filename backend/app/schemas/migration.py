@@ -44,6 +44,9 @@ class MigrationImportOptions(BaseModel):
     submit_vouchers: bool = True  # False leaves everything as drafts
     default_warehouse_id: uuid.UUID | None = None
     order_lead_days: int = Field(default=7, ge=0, le=365)
+    #: Tally lets stock go below zero (with a warning); OptiERP refuses unless the
+    #: company allows it. True lets this one import post as the source had it.
+    allow_negative_stock: bool = False
 
 
 class MigrationImportCreate(BaseModel):

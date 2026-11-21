@@ -291,6 +291,8 @@ class Normaliser:
             _put(data, "TERRITORYNAME", _text(row, spec, "territory"))
             _put(data, "BANKACCOUNTNO", _text(row, spec, "bank_account_no"))
             _put(data, "IFSCODE", _text(row, spec, "ifsc"))
+            _put(data, "MSMEENTERPRISETYPE", _text(row, spec, "msme_category"))
+            _put(data, "MSMEUDYAMREGNUMBER", _text(row, spec, "udyam_number"))
             _put(data, "DESCRIPTION", _text(row, spec, "notes"))
             self._remember_id("party", _text(row, spec, "key"), name)
             address = [
@@ -428,6 +430,7 @@ class Normaliser:
                 continue
             if entity == "unit":
                 name = normalise_unit(name) or name
+            self._remember_id(entity, _text(row, spec, "key"), name)
             data: dict[str, Any] = {"NAME": name}
             _put(data, "DESCRIPTION", _text(row, spec, "description"))
             _put(data, "DECIMALPLACES", _text(row, spec, "decimals"))
@@ -476,12 +479,12 @@ class Normaliser:
                     qty=qty,
                     value=_num(row, spec, "value"),
                     uom=normalise_unit(_text(row, spec, "uom") or "") or None,
-                    godown=_text(row, spec, "godown"),
+                    godown=self._by_id("godown", _text(row, spec, "godown")),
                     guid=b.synth_guid(
-                        self.profile.key, "opening_stock", name, _text(row, spec, "godown")
+                        self.profile.key, "opening_stock", name, self._by_id("godown", _text(row, spec, "godown"))
                     ),
                 ),
-                _text(row, spec, "godown"),
+                self._by_id("godown", _text(row, spec, "godown")),
             )
 
     # -- vouchers: the source already holds the double entry --------------------------
@@ -943,7 +946,7 @@ class Normaliser:
                 qty=abs(qty),
                 uom=uom,
                 amount=abs(_num(row, spec, "value")),
-                godown=_text(row, spec, "godown"),
+                godown=self._by_id("godown", _text(row, spec, "godown")),
             )
             key = (
                 "DESTINATIONALLINVENTORYENTRIES.LIST"
@@ -1438,7 +1441,7 @@ class Normaliser:
                     uom=uom,
                     rate=_num(row, spec, "rate"),
                     amount=taxable or _num(row, spec, "amount"),
-                    godown=_text(row, spec, "godown"),
+                    godown=self._by_id("godown", _text(row, spec, "godown")),
                     batch=_text(row, spec, "batch"),
                     ledger=_text(row, spec, "account"),
                     expiry=_day(row, spec, "expiry"),

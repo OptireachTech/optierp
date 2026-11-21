@@ -20,6 +20,7 @@ sees a short list of what appeared rather than discovering it months later.
 
 from __future__ import annotations
 
+import re
 import uuid
 from datetime import date
 from decimal import Decimal
@@ -524,6 +525,22 @@ def _is_purchase(value: str | None) -> bool:
     return (value or "").strip().casefold() in {"purchase", "buying", "input", "buy"}
 
 
+async def _group_named(context: ImportContext, name: str) -> bool:
+    """Is ``name`` a group — this file's (mapped to a chart group, often under another
+    name, e.g. Tally's "Sales Accounts") or one already in the chart?"""
+    if context.book.get("group", name) is not None:
+        return True
+    return bool(
+        await context.db.scalar(
+            select(Account.id).where(
+                Account.company_id == context.company_id,
+                Account.account_name == name,
+                Account.is_group.is_(True),
+            ).limit(1)
+        )
+    )
+
+
 async def _account_named(context: ImportContext, name: str) -> uuid.UUID | None:
     row = (
         await context.db.execute(
@@ -784,17 +801,26 @@ async def import_budgets(context: ImportContext, records: list[MigrationStagingR
             await context.db.flush()
 
             written = 0
+            reasons: list[str] = []
             for line in lines:
                 ledger = text_of(line, "LEDGERNAME")
                 account_id = context.book.resolve("ledger", ledger or "") or await _account_named(
                     context, (ledger or "").strip()
                 )
                 if account_id is None:
-                    context.warn(
-                        f"Budget line skipped: no account called '{ledger}' is in "
-                        "this import.",
-                        "account",
-                    )
+                    # Tally budgets a whole group as readily as a ledger; OptiERP
+                    # budgets ledgers only. Saying "no such account" about a group
+                    # that is plainly in the chart sent testers looking for the
+                    # wrong problem.
+                    if await _group_named(context, (ledger or "").strip()):
+                        reason = (
+                            f"'{ledger}' is a group, and budgets here are set per ledger. "
+                            "Set this amount on the ledgers under it instead."
+                        )
+                    else:
+                        reason = f"no account called '{ledger}' is in this import."
+                    reasons.append(reason)
+                    context.warn(f"Budget line skipped: {reason}", "account")
                     continue
                 context.db.add(
                     BudgetAccount(
@@ -809,7 +835,9 @@ async def import_budgets(context: ImportContext, records: list[MigrationStagingR
                 written += 1
             if not written:
                 raise ValidationError(
-                    f"None of the accounts named in budget '{name}' exist here"
+                    f"Nothing in budget '{name}' could be placed: " + " ".join(dict.fromkeys(reasons))
+                    if reasons
+                    else f"Budget '{name}' has no lines"
                 )
             context.created(record, "Budget", budget.id, name)
 
@@ -1068,6 +1096,66 @@ async def apply_party_attributes(
         )
     if (text_of(data, "ISDELETED") or "").strip().casefold() in {"yes", "true", "1"}:
         kwargs["disabled"] = True
+
+    if party_type == "Supplier":
+        _apply_msme(context, data, kwargs)
+
+
+_UDYAM = re.compile(r"^UDYAM-[A-Z]{2}-\d{2}-\d{7}$")
+
+
+def _msme_details(data: dict[str, Any]) -> tuple[str | None, str | None]:
+    """(enterprise type, Udyam number) from a ledger, wherever the source put them.
+
+    A spreadsheet row arrives flat (``MSMEENTERPRISETYPE``). TallyPrime keeps them
+    in a dated ``MSMEREGISTRATIONDETAILS.LIST`` on the ledger; the latest entry is
+    the one in force. Tag names are matched loosely (any key mentioning the
+    enterprise type or Udyam), because they have moved between Tally releases.
+    """
+    kind = text_of(data, "MSMEENTERPRISETYPE")
+    udyam = text_of(data, "MSMEUDYAMREGNUMBER")
+    if kind or udyam:
+        return kind, udyam
+    for key, value in data.items():
+        if "MSME" not in str(key).upper():
+            continue
+        for node in reversed(as_list(value)):
+            if not isinstance(node, dict):
+                continue
+            for k in node:
+                upper = str(k).upper()
+                if kind is None and ("ENTERPRISETYPE" in upper or upper.endswith("MSMETYPE")):
+                    kind = text_of(node, k)
+                if udyam is None and "UDYAM" in upper:
+                    udyam = text_of(node, k)
+            if kind or udyam:
+                return kind, udyam
+    return kind, udyam
+
+
+def _apply_msme(context: ImportContext, data: dict[str, Any], kwargs: dict[str, Any]) -> None:
+    """MSME status on a supplier: what puts its bills on the 45-day clock."""
+    kind, udyam = _msme_details(data)
+    if kind:
+        folded = kind.strip().casefold()
+        category = next((c for c in ("Micro", "Small", "Medium") if c.casefold() in folded), None)
+        if category:
+            kwargs["msme_category"] = category
+        else:
+            context.warn(
+                f"MSME category '{kind.strip()}' is not Micro, Small or Medium, so it was left off.",
+                "msme_category",
+            )
+    if udyam:
+        number = re.sub(r"\s+", "", udyam).upper()
+        if _UDYAM.match(number):
+            kwargs["udyam_number"] = number
+        else:
+            context.warn(
+                f"Udyam number '{udyam.strip()}' is not in the UDYAM-XX-00-0000000 form, so it "
+                "was left off.",
+                "udyam_number",
+            )
 
 
 #: Another system's registration vocabulary -> a tax category name that means

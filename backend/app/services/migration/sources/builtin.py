@@ -104,6 +104,8 @@ TALLY_WORKBOOK = SourceProfile(
                 state="state", state_code="state code", pan="pan",
                 credit_days="credit days", bank_account_no="bank account no",
                 ifsc="ifsc",
+                msme_category=("msme category", "msme type", "type of enterprise", "msme enterprise type"),
+                udyam_number=("udyam number", "udyam registration number", "udyam reg no", "udyam no"),
             ),
         ),
         SheetSpec(
@@ -307,6 +309,8 @@ TALLY_FLAT = SourceProfile(
             columns=_c(
                 name="ledger name", parent="ledger group", gstin="gstin",
                 state="state", opening="opening balance", dr_cr="balance type",
+                msme_category=("msme category", "msme type", "type of enterprise", "msme enterprise type"),
+                udyam_number=("udyam number", "udyam registration number", "udyam reg no", "udyam no"),
             ),
         ),
         SheetSpec(
@@ -400,6 +404,8 @@ ZOHO_BOOKS = SourceProfile(
                 tax_category="gst treatment", payment_terms="payment terms",
                 opening="opening balance", dr_cr="opening balance type",
                 currency="currency code", is_active="is active",
+                msme_category=("msme type", "msme category", "udyam type"),
+                udyam_number=("udyam reg no", "udyam registration number", "msme registration number"),
             ),
         ),
         SheetSpec(
@@ -463,7 +469,8 @@ ZOHO_BOOKS = SourceProfile(
         ),
         SheetSpec(
             sheet="Warehouses", kind="simple_master", entity="godown",
-            columns=_c(name="warehouse name", description="address"),
+            # Inventory adjustments name their warehouse by id (WH002), not name.
+            columns=_c(name="warehouse name", key="warehouse id", description="address"),
         ),
         SheetSpec(
             sheet="Opening_Balances", kind="opening_ledger", entity="opening_ledger",
@@ -724,7 +731,7 @@ OPTIERP_TEMPLATE = SourceProfile(
                 payment_terms="payment terms", tax_category="tax category",
                 party_group="party group", territory="territory",
                 bank_account_no="bank account no", ifsc="ifsc", notes="notes",
-                is_active="active",
+                is_active="active", msme_category="msme category", udyam_number="udyam number",
             ),
         ),
         SheetSpec(

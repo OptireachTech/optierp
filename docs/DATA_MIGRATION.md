@@ -351,6 +351,44 @@ reported failures it had not had. The unwind now claims each target document
 once, and the rows behind it are marked rolled back with it. (Found by the
 spreadsheet path, but it was never Tally-specific.)
 
+**Rollback survives a document it cannot cancel.** Each document is cancelled in a
+short session of its own, and the unwind goes round in passes. Before (found
+2026-11-21 by importing the shipped sample files under RLS), one invoice with a
+payment still against it rolled back the shared session, every later cancel died
+with MissingGreenlet, and 480 of 501 documents stayed live. A file lists documents
+in its own order, not the order they depend on each other, so an invoice can come
+up while a payment against it is still live; that payment is cancelled later in
+the same pass and the invoice goes on the next. Whatever still cannot be cancelled
+when a pass gets nowhere is reported with its reason.
+
+**Stock always has a leaf warehouse to go to.** OptiERP holds stock only in a
+warehouse with nothing beneath it; Tally does not insist on that.
+
+- A godown that has sub-godowns *and* stock of its own ("Main Warehouse" above
+  "Mumbai Store") becomes a group with a `Main Warehouse (own stock)` leaf inside
+  it, so group totals still match Tally's.
+- A stock line that names no godown goes to `Main Location` — where Tally keeps
+  stock when godowns are off — unless the import names a default warehouse or the
+  company has exactly one. The row says where it went.
+- A batch number on an item that is not batch-tracked here is left out (the
+  quantity still posts) and the row says so. Exports often write one on every line.
+
+**Negative stock is the source's choice, per import.** Tally lets stock go below
+zero with a warning; OptiERP refuses unless the company allows it. Ticking *Let
+stock go below zero (as Tally allows)* on upload lets that one import (and its
+rollback) post as the source had it, without changing the company setting. The
+override is a `ContextVar` set for the run's own task, so no one else's request
+sees it. Without it, each short voucher fails with that hint on its row; the
+**Negative Stock & Valuation Anomalies** report lists the negative balances afterwards.
+
+**A supplier's MSME status comes across.** `msme_category` / `udyam_number`
+(migration 0117) are read from TallyPrime's `MSMEREGISTRATIONDETAILS.LIST` (the
+latest entry) and from *MSME category* / *Udyam number* columns in the OptiERP
+template, the Tally workbooks and Zoho contacts. Without them every migrated
+supplier was "not MSME" and the 45-day rule for Micro and Small suppliers never
+applied. A Udyam number not in the `UDYAM-XX-00-0000000` form is left off with a
+warning; a customer's MSME status is not carried.
+
 **Rollback cancels, it does not delete.** Cancellation writes the reversing GL
 and stock entries, so the audit trail shows what the import did *and* undid.
 Master records are deliberately left in place: deleting them would orphan
@@ -471,15 +509,20 @@ file to find out why something was skipped.
   importing from a source that exports tax this way.
 - **Reversing Journals** — imported as ordinary journals; Tally's auto-reversal
   on the applicable date is not reproduced.
+- **Budgets on a group** — Tally budgets a whole group as readily as a ledger;
+  OptiERP budgets ledgers only. A budget line on a group is skipped and the row
+  says to set the amount on the ledgers under it.
+- **Batch numbers** — kept only for items that are batch-tracked here (see §4).
 
 ### Needs something from you
 
 - **Opening balances need a cut-off date.** Set *Opening date* on the import, or
   every opening is skipped with that reason on its row. It defaults to the
   export's period start when Tally wrote one.
-- **Opening stock needs a warehouse.** Tally splits opening stock per godown; if
-  the export names none and the company has more than one warehouse, set a
-  default warehouse on the import rather than have the importer guess.
+- **Opening stock with no godown** goes to `Main Location` (see §4). Move it with
+  a stock transfer afterwards if it belongs somewhere else.
+- **Negative stock** — tick *Let stock go below zero* on upload if the source
+  books went below zero; otherwise those vouchers fail and say so.
 
 ---
 
