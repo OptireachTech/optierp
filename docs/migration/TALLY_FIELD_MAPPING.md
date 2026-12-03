@@ -209,8 +209,8 @@ Three more, found by the run itself:
   applies to purchases, so a discount ledger on a sales order now becomes the order's own
   discount.
 
-The first two runs were discarded because of the matching bugs. Their companies are
-renamed *Saptarang (Tally run 1 - discard)* and *(run 2 - discard)*.
+The first two runs were discarded because of the matching bugs, and their companies
+were deleted from the dev database on 2026-12-03.
 
 **Found, not fixed (needs a migration):** `migration_staging_records` and
 `migration_import_entities` have no row-level security, unlike the other migration
