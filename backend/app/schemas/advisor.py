@@ -102,8 +102,9 @@ class ConsentDetailsOut(BaseModel):
     expires_at: datetime
 
 
-class ConsentDecisionIn(BaseModel):
-    token: str = Field(min_length=10, max_length=200)
+class ConsentAnswer(BaseModel):
+    """The owner's answer, however it arrives: through the emailed link or in the app."""
+
     decision: Literal["authorise", "decline"]
     company_id: uuid.UUID | None = None
     services: list[Service] = Field(default_factory=list)
@@ -111,6 +112,22 @@ class ConsentDecisionIn(BaseModel):
     declared_authority: bool = False
     agreed_terms: bool = False
     reason: str | None = Field(default=None, max_length=500)
+
+
+class ConsentDecisionIn(ConsentAnswer):
+    token: str = Field(min_length=10, max_length=200)
+
+
+class InAppDecisionIn(ConsentAnswer):
+    """Answered in the app, without the link (plan D2). Authorising needs the 6-digit code
+    emailed to the owner a moment before; declining does not."""
+
+    code: str | None = Field(default=None, max_length=12)
+
+
+class CodeSentOut(BaseModel):
+    sent_to: str = pii_field()  # masked
+    expires_at: datetime
 
 
 class ConsentResultOut(BaseModel):
@@ -129,6 +146,11 @@ class PendingRequestOut(BaseModel):
     services: list[str]
     sent_at: datetime
     expires_at: datetime
+    # practice_request (a practice asked) or business_request / email_invite (your business asked;
+    # an owner's consent is awaited). Phase 4: both can be answered in the app.
+    flow: str = "practice_request"
+    business_name: str | None = None
+    requested_by: str | None = None
 
 
 # --- Phase 2: the business chooses (docs/CA_CS_ADVISOR_CONSENT_PLAN.md §6.1-6.6) -------
@@ -180,6 +202,9 @@ class PracticeProfileOut(BaseModel):
     can_be_listed: bool
     verified: bool
     verified_at: datetime | None = None
+    # Paused by the platform admin after abuse reports (Phase 4).
+    suspended: bool = False
+    suspended_reason: str | None = None
 
 
 class DirectoryEntryOut(BaseModel):
@@ -283,6 +308,38 @@ class PracticeInviteResultOut(BaseModel):
 
 class AdminPracticeOut(PracticeProfileOut):
     partners: list[str] = Field(default_factory=list)
+    open_reports: int = 0
+
+
+class SuspendIn(BaseModel):
+    suspended: bool = True
+    reason: str | None = Field(default=None, max_length=500)
+
+
+# --- Phase 4: "I was not expecting this" -----------------------------------------------
+
+
+class AbuseReportIn(BaseModel):
+    token: str = Field(min_length=10, max_length=200)
+    reason: str | None = Field(default=None, max_length=1000)
+
+
+class AbuseReportOut(BaseModel):
+    id: uuid.UUID
+    created: datetime
+    firm_company_id: uuid.UUID
+    firm_name: str
+    reporter: str = pii_field()  # masked
+    reason: str | None = None
+    request_reference: str | None = None
+    resolution: str | None = None
+    resolution_note: str | None = None
+    resolved_at: datetime | None = None
+
+
+class AbuseResolveIn(BaseModel):
+    action: Literal["dismiss", "suspend"]
+    note: str | None = Field(default=None, max_length=500)
 
 
 class VerifyIn(BaseModel):

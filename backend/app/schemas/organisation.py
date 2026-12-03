@@ -81,14 +81,19 @@ class TeamMemberOut(BaseModel):
     is_active: bool
     is_me: bool
     assigned_clients: int = 0
+    # Added by an emailed invitation and not accepted yet: "pending", or "expired" (Phase 4).
+    invite_status: str | None = None
+    # On add: whether the invitation email went out (None when a password was set instead).
+    invite_sent: bool | None = None
 
 
 class TeamMemberIn(BaseModel):
     first_name: str = Field(min_length=1, max_length=140)
     last_name: str | None = Field(default=None, max_length=140)
     email: EmailStr = pii_field()
-    # A temporary password the admin passes on; the member changes it after signing in.
-    password: str = Field(min_length=8, max_length=128)
+    # Leave out to email an invitation: the member chooses their own password from the link.
+    # Or a temporary password the admin passes on; the member changes it after signing in.
+    password: str | None = Field(default=None, min_length=8, max_length=128)
     profile: str
 
 

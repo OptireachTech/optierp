@@ -49,6 +49,9 @@ export interface TeamMember {
   is_active: boolean;
   is_me: boolean;
   assigned_clients: number;
+  // Added by an emailed invitation and not accepted yet (Phase 4).
+  invite_status?: "pending" | "expired" | null;
+  invite_sent?: boolean | null;
 }
 
 export interface Advisor {
@@ -143,6 +146,11 @@ export interface PendingAdvisorRequest {
   services: string[];
   sent_at: string;
   expires_at: string;
+  // practice_request: a practice asked. business_request / email_invite: your business asked, and
+  // an owner's consent is awaited. Both can be answered in the app (Phase 4).
+  flow: string;
+  business_name: string | null;
+  requested_by: string | null;
 }
 
 export interface ClientTeamMember {
@@ -181,10 +189,33 @@ export interface PracticeProfile {
   can_be_listed: boolean;
   verified: boolean;
   verified_at: string | null;
+  suspended?: boolean;
+  suspended_reason?: string | null;
 }
 
 export interface AdminPractice extends PracticeProfile {
   partners: string[];
+  open_reports: number;
+}
+
+// --- Phase 4: hardening ---
+
+export interface CodeSent {
+  sent_to: string;
+  expires_at: string;
+}
+
+export interface AbuseReport {
+  id: string;
+  created: string;
+  firm_company_id: string;
+  firm_name: string;
+  reporter: string;
+  reason: string | null;
+  request_reference: string | null;
+  resolution: "dismissed" | "suspended" | null;
+  resolution_note: string | null;
+  resolved_at: string | null;
 }
 
 export interface DirectoryEntry {

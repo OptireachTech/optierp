@@ -72,6 +72,7 @@ export interface User extends DocumentMeta {
   time_zone: string | null;
   default_company_id: string | null;
   role_names: string[];
+  email_verified_at?: string | null;
 }
 
 export interface UserListItem {

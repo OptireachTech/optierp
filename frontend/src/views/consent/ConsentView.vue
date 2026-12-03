@@ -5,13 +5,18 @@
 // sent to, it shows exactly what the firm would be able to do, the terms, and two
 // declarations. The owner may remove services (never add them), then authorise or decline.
 // The link alone grants nothing: the server checks the signed-in account on every step.
+//
+// Phase 4: the same page opens from Advisors without the link (/consent/request/:id). There,
+// "I authorise" emails a 6-digit code first, so consent still proves the owner's mailbox.
+// And anyone holding a practice's letter can report it ("I was not expecting this"), signed
+// in or not: the link from the email's "report it" opens straight on that form.
 import { computed, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { api } from "@/api/client";
 import { brand } from "@/brand";
 import { useAuthStore } from "@/stores/auth";
 import type { ErrorEnvelope } from "@/types/core";
-import type { ConsentDetails, ConsentPreview, ConsentResult, ConsentState } from "@/types/organisation";
+import type { CodeSent, ConsentDetails, ConsentPreview, ConsentResult, ConsentState } from "@/types/organisation";
 import {
   clearConsentInvite,
   readConsentInvite,
@@ -40,6 +45,17 @@ const declining = ref(false);
 const reason = ref("");
 const busy = ref(false);
 
+// In the app, without the link (plan D2).
+const inApp = computed(() => route.name === "consent-in-app");
+const requestId = computed(() => String(route.params.id ?? ""));
+const codeSent = ref<CodeSent | null>(null);
+const code = ref("");
+
+// "I was not expecting this request" (Phase 4).
+const reporting = ref(false);
+const reportReason = ref("");
+const reported = ref(false);
+
 const CLOSED: Record<Exclude<ConsentState, "open">, { title: string; body: string }> = {
   authorised: { title: "Already authorised", body: "This request has already been authorised. You can see the practice, and end its access, under Advisors." },
   awaiting_firm: { title: "Consent already given", body: "An owner has already given consent. The request is now with the practice to accept; you can follow it under Advisors." },
@@ -63,9 +79,11 @@ function errorOf(e: unknown, fallback: string): string {
 }
 
 async function loadDetails(): Promise<void> {
-  if (!token.value) return;
+  if (!token.value && !inApp.value) return;
   try {
-    const d = (await api.post<ConsentDetails>("/consent/details", { token: token.value })).data;
+    const d = inApp.value
+      ? (await api.get<ConsentDetails>(`/consent/app/${requestId.value}`)).data
+      : (await api.post<ConsentDetails>("/consent/details", { token: token.value })).data;
     details.value = d;
     chosen.value = d.services.map((s) => s.key);
     banking.value = d.include_banking;
@@ -86,26 +104,64 @@ function toggle(key: string): void {
   chosen.value = chosen.value.includes(key) ? chosen.value.filter((s) => s !== key) : [...chosen.value, key];
 }
 
-async function decide(decision: "authorise" | "decline"): Promise<void> {
-  if (!token.value) return;
-  busy.value = true;
-  error.value = "";
-  try {
-    result.value = (
-      await api.post<ConsentResult>("/consent/decide", {
-        token: token.value,
-        decision,
+function answer(decision: "authorise" | "decline") {
+  return {
+    decision,
         company_id: companyId.value || null,
         services: chosen.value,
         include_banking: banking.value && booksChosen.value,
         declared_authority: declaredAuthority.value,
         agreed_terms: agreedTerms.value,
-        reason: decision === "decline" ? reason.value.trim() || null : null,
-      })
-    ).data;
+    reason: decision === "decline" ? reason.value.trim() || null : null,
+  };
+}
+
+async function decide(decision: "authorise" | "decline"): Promise<void> {
+  if (!token.value && !inApp.value) return;
+  // In the app, authorising needs the emailed code: send it first, then ask for it.
+  if (inApp.value && decision === "authorise" && !codeSent.value) {
+    await sendCode();
+    return;
+  }
+  busy.value = true;
+  error.value = "";
+  try {
+    result.value = inApp.value
+      ? (await api.post<ConsentResult>(`/consent/app/${requestId.value}/decide`, {
+          ...answer(decision), code: decision === "authorise" ? code.value.trim() : null,
+        })).data
+      : (await api.post<ConsentResult>("/consent/decide", { token: token.value, ...answer(decision) })).data;
     clearConsentInvite();
   } catch (e) {
     error.value = errorOf(e, "Could not record your answer");
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function sendCode(): Promise<void> {
+  busy.value = true;
+  error.value = "";
+  try {
+    codeSent.value = (await api.post<CodeSent>(`/consent/app/${requestId.value}/code`)).data;
+    code.value = "";
+  } catch (e) {
+    error.value = errorOf(e, "Could not email the code");
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function report(): Promise<void> {
+  if (!token.value) return;
+  busy.value = true;
+  error.value = "";
+  try {
+    await api.post("/consent/report", { token: token.value, reason: reportReason.value.trim() || null });
+    reported.value = true;
+    clearConsentInvite();
+  } catch (e) {
+    error.value = errorOf(e, "Could not send the report");
   } finally {
     busy.value = false;
   }
@@ -122,6 +178,26 @@ async function init(): Promise<void> {
   agreedTerms.value = false;
   declining.value = false;
   reason.value = "";
+  codeSent.value = null;
+  code.value = "";
+  reported.value = false;
+  reportReason.value = "";
+  if (inApp.value) {
+    token.value = null;
+    await loadDetails();
+    // Read through a cast: TS narrowed details to null at the reset above and cannot see loadDetails set it.
+    const d = details.value as ConsentDetails | null;
+    if (d) {
+      preview.value = { state: "open", firm_name: d.firm_name, firm_kind: d.firm_kind,
+                        recipient: d.recipient, flow: d.flow, business_name: null };
+    } else {
+      preview.value = { state: "open", firm_name: "", firm_kind: "", recipient: "", flow: "practice_request",
+                        business_name: null };
+    }
+    loading.value = false;
+    return;
+  }
+  reporting.value = /(?:^#|&)r=1(?:&|$)/.test(window.location.hash);
   const fromHash = takeTokenFromHash();
   const saved = readConsentInvite();
   token.value = fromHash ?? saved?.token ?? null;
@@ -143,6 +219,7 @@ async function init(): Promise<void> {
 }
 
 onMounted(init);
+watch(() => route.params.id, () => { if (inApp.value) void init(); });
 // A second link opened in the same tab changes only the fragment, which does not remount
 // the page: start again whenever a new token arrives.
 watch(
@@ -164,7 +241,7 @@ watch(
       <p v-if="loading" class="text-sm text-gray-500">Opening the request…</p>
 
       <!-- No link at all -->
-      <div v-else-if="!token" class="rounded-xl border border-gray-200 bg-white p-6 text-sm text-gray-700">
+      <div v-else-if="!token && !inApp" class="rounded-xl border border-gray-200 bg-white p-6 text-sm text-gray-700">
         This page opens from the link in an email from {{ brand.product_name }} asking for your consent. If you are
         looking for a request, sign in and open <b>Advisors</b>.
       </div>
@@ -204,6 +281,32 @@ watch(
         <h1 class="text-lg font-semibold text-gray-900">This link is not valid</h1>
         <p class="mt-2">{{ error || "Check that you opened the whole link from the email." }}</p>
       </div>
+      <!-- "I was not expecting this request" -->
+      <div v-else-if="reporting && preview.flow === 'practice_request'"
+           class="rounded-xl border border-gray-200 bg-white p-6 text-sm text-gray-700" data-testid="consent-report">
+        <template v-if="reported">
+          <h1 class="text-lg font-semibold text-gray-900">Thank you. We have recorded your report.</h1>
+          <p class="mt-2">
+            No access was given. If the request was still open it has been declined; {{ preview.firm_name }} is told only
+            that it was declined, not that you reported it. Our team reviews every report.
+          </p>
+        </template>
+        <template v-else>
+          <h1 class="text-lg font-semibold text-gray-900">Report a request you were not expecting</h1>
+          <p class="mt-2">
+            <b>{{ preview.firm_name }}</b> sent a request for access to <b>{{ preview.recipient }}</b>. If you do not know
+            them, or did not expect this, tell us. The request will be declined and nothing will be shared.
+          </p>
+          <label class="mt-4 block"><span class="font-medium text-gray-700">What happened? (optional)</span>
+            <textarea v-model="reportReason" rows="3" maxlength="1000" class="form-input mt-1" data-testid="consent-report-reason" /></label>
+          <p v-if="error" class="mt-3 rounded-md bg-red-50 p-3 text-red-700">{{ error }}</p>
+          <div class="mt-4 flex flex-wrap gap-3">
+            <button class="rounded-md bg-red-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50" :disabled="busy"
+                    data-testid="consent-report-send" @click="report">Report and decline</button>
+            <button class="text-sm text-gray-600 hover:underline" @click="reporting = false">Back</button>
+          </div>
+        </template>
+      </div>
       <div v-else-if="preview.state !== 'open'" class="rounded-xl border border-gray-200 bg-white p-6 text-sm text-gray-700"
            data-testid="consent-closed">
         <h1 class="text-lg font-semibold text-gray-900">{{ CLOSED[preview.state].title }}</h1>
@@ -241,6 +344,8 @@ watch(
         </div>
         <p class="mt-5 text-xs text-gray-500">
           {{ brand.product_name }} never asks for your password by email. Sign in only on this site.
+          <button v-if="preview.flow === 'practice_request'" class="ml-1 underline" data-testid="consent-report-link"
+                  @click="reporting = true">Not expecting this? Report it.</button>
         </p>
       </div>
 
@@ -249,6 +354,7 @@ watch(
         <h1 class="text-lg font-semibold text-gray-900">{{ wrongAccount ? "Signed in as someone else" : "Could not open the request" }}</h1>
         <p class="mt-2" data-testid="consent-error">{{ error }}</p>
         <button v-if="wrongAccount" class="btn-primary mt-4" @click="signInAgain">Sign out and sign in as that account</button>
+        <RouterLink v-if="inApp" to="/advisors" class="mt-4 inline-block text-sm font-medium text-primary">Back to Advisors →</RouterLink>
       </div>
 
       <!-- The consent page -->
@@ -337,12 +443,31 @@ watch(
 
           <p v-if="error" class="rounded-md bg-red-50 p-3 text-red-700">{{ error }}</p>
 
-          <div v-if="!declining" class="flex flex-wrap items-center gap-3 pt-2">
+          <div v-if="codeSent && !declining" class="rounded-md border border-blue-200 bg-blue-50 p-4" data-testid="consent-code-panel">
+            <p class="text-blue-900">
+              We emailed a 6-digit code to <b>{{ codeSent.sent_to }}</b>. Enter it to confirm your consent. It is valid
+              for 10 minutes.
+            </p>
+            <div class="mt-3 flex flex-wrap items-center gap-3">
+              <input v-model="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="123456"
+                     class="form-input w-32 font-mono tracking-widest" data-testid="consent-code" />
+              <button class="btn-primary" :disabled="!canAuthorise || code.trim().length < 6" data-testid="consent-code-confirm"
+                      @click="decide('authorise')">{{ busy ? "Recording…" : "Confirm and authorise" }}</button>
+              <button class="text-sm text-gray-600 hover:underline" :disabled="busy" data-testid="consent-code-resend"
+                      @click="sendCode">Send a new code</button>
+            </div>
+          </div>
+          <div v-else-if="!declining" class="flex flex-wrap items-center gap-3 pt-2">
             <button class="btn-primary" :disabled="!canAuthorise" data-testid="consent-authorise" @click="decide('authorise')">
-              {{ busy ? "Recording…" : "I authorise" }}
+              {{ busy ? (inApp ? "Sending the code…" : "Recording…") : "I authorise" }}
             </button>
             <button class="text-sm text-gray-600 hover:underline" data-testid="consent-decline" @click="declining = true">Decline</button>
             <span class="text-xs text-gray-500">Open until {{ new Date(details.expires_at).toLocaleDateString("en-IN") }}</span>
+            <span v-if="inApp" class="basis-full text-xs text-gray-500">
+              To confirm it is you, we will email a 6-digit code to your address before your consent is recorded.
+            </span>
+            <button v-if="!inApp && details.flow === 'practice_request'" class="basis-full text-left text-xs text-gray-500 underline"
+                    data-testid="consent-report-link-page" @click="reporting = true">Not expecting this request? Report it.</button>
           </div>
           <div v-else class="rounded-md border border-gray-200 p-3">
             <label class="block text-sm"><span class="font-medium text-gray-700">Reason (optional, shared with the firm)</span>

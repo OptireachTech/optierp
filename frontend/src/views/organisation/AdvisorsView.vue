@@ -181,8 +181,8 @@ onMounted(async () => {
     <section class="mt-6" data-testid="pending-advisors">
       <h2 class="mb-2 text-sm font-semibold uppercase tracking-wide text-gray-500">Waiting for your answer</h2>
       <p v-if="pending.length === 0" class="rounded-xl border border-dashed border-gray-300 bg-white p-5 text-sm text-gray-500">
-        No practice is asking for access. When your CA or CS asks, we email you a formal request with a link to review
-        it and give or refuse consent.
+        Nothing is waiting for you. When your CA or CS asks for access, or your team sets up an advisor, we email you a
+        formal request. You can answer it from the email, or here.
       </p>
       <div v-for="p in pending" :key="p.id" class="mb-3 rounded-xl border border-amber-200 bg-amber-50 p-5"
            :data-testid="`pending-${p.firm_name}`">
@@ -191,15 +191,21 @@ onMounted(async () => {
             <div class="font-semibold text-gray-900">{{ p.firm_name }}</div>
             <div class="text-xs text-gray-600">{{ p.firm_kind }} · {{ p.services.join(", ") }}</div>
             <div class="mt-1 text-xs text-gray-500">
+              <template v-if="p.flow !== 'practice_request'">Set up by {{ p.requested_by || "your team" }} · </template>
               Sent {{ shortDate(p.sent_at) }} · open until {{ shortDate(p.expires_at) }} · {{ p.reference }}
             </div>
           </div>
-          <button class="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm hover:bg-gray-50"
-                  :data-testid="`resend-${p.firm_name}`" @click="resend(p)">Email me the link again</button>
+          <div class="flex flex-wrap gap-2">
+            <RouterLink :to="{ name: 'consent-in-app', params: { id: p.id } }" class="btn-primary text-sm"
+                        :data-testid="`review-${p.firm_name}`">Review and answer</RouterLink>
+            <button v-if="p.flow === 'practice_request'"
+                    class="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm hover:bg-gray-50"
+                    :data-testid="`resend-${p.firm_name}`" @click="resend(p)">Email me the link again</button>
+          </div>
         </div>
         <p class="mt-3 text-sm text-gray-700">
-          Open the email from OptiERP to review exactly what they would be able to do, and give or refuse consent.
-          Nothing is shared until you consent.
+          Review exactly what they would be able to do, then give or refuse consent: here, or from the email we sent you.
+          Here, we email you a 6-digit code to confirm it is you. Nothing is shared until you consent.
         </p>
       </div>
     </section>

@@ -543,8 +543,9 @@ things they should not. What changed, and why:
 
 ### 13.4 Still open
 
-* **Email:** no invitations or password-reset emails. The owner or partner hands over passwords;
-  an owner who forgets theirs needs us.
+* ~~**Email:** no invitations or password-reset emails.~~ Closed 2026-12-03 by
+  CA_CS_ADVISOR_CONSENT_PLAN.md §17: team members are invited by email and choose their own password;
+  "Forgot password?" emails a reset link.
 * **No MFA**, and no backup/export for a tester leaving.
 * **Connected business:** its constitution defaults to company until edited.
 * **Tie-out matches by ledger name.** Party ledgers match because they come in as named

@@ -34,3 +34,40 @@ class ChangePasswordRequest(BaseModel):
 
 class SwitchCompanyRequest(BaseModel):
     company_id: uuid.UUID
+
+
+# --- emailed account links (Phase 4) ----------------------------------------------------
+
+
+class LinkTokenIn(BaseModel):
+    token: str = Field(min_length=10, max_length=200)
+
+
+class LinkEmailOut(BaseModel):
+    email: str = pii_field()  # masked unless the person has just proved it
+
+
+class ForgotPasswordIn(BaseModel):
+    email: EmailStr = pii_field()
+
+
+class ResetPasswordIn(BaseModel):
+    token: str = Field(min_length=10, max_length=200)
+    new_password: str = Field(min_length=8, max_length=128)
+
+
+class TeamInvitePreviewOut(BaseModel):
+    state: str  # open | accepted | expired
+    email: str | None = pii_field(default=None)
+    first_name: str | None = None
+    org_name: str | None = None
+    inviter: str | None = None
+
+
+class AcceptInviteIn(BaseModel):
+    token: str = Field(min_length=10, max_length=200)
+    password: str = Field(min_length=8, max_length=128)
+
+
+class SentOut(BaseModel):
+    sent: bool

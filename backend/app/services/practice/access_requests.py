@@ -44,10 +44,13 @@ from app.schemas.advisor import (
     AccessRequestIn,
     AccessRequestOut,
     BusinessOptionOut,
+    CodeSentOut,
+    ConsentAnswer,
     ConsentDecisionIn,
     ConsentDetailsOut,
     ConsentPreviewOut,
     ConsentResultOut,
+    InAppDecisionIn,
     PendingRequestOut,
     ServiceAccessOut,
 )
@@ -61,6 +64,7 @@ from app.services.practice import advisor_text as words
 logger = get_logger(__name__)
 
 PURPOSE = "advisor_consent"
+CODE_PURPOSE = "advisor_consent_otp"
 _DOCTYPE = "Engagement Invitation"
 REQUEST_TTL_DAYS = 14
 LINK_TTL_DAYS = 7
@@ -198,7 +202,12 @@ async def _require_partner(db: AsyncSession, user: CurrentUser) -> uuid.UUID:
 async def request_access(db: AsyncSession, payload: AccessRequestIn, user: CurrentUser) -> AccessRequestOut:
     from app.services.organisation import org_type  # noqa: PLC0415
 
+    from app.services import account_links  # noqa: PLC0415
+    from app.services.practice import abuse  # noqa: PLC0415
+
     firm_id = await _require_partner(db, user)
+    await account_links.require_verified(db, user.id, "send requests to businesses")
+    await abuse.require_can_send(db, firm_id)
     sent_today = await db.scalar(
         select(func.count(EngagementInvitation.id)).where(
             EngagementInvitation.issued_by_company_id == firm_id,
@@ -263,9 +272,12 @@ def _require_open(inv: EngagementInvitation) -> None:
 
 
 async def resend(db: AsyncSession, invitation_id: uuid.UUID, user: CurrentUser) -> AccessRequestOut:
+    from app.services.practice import abuse  # noqa: PLC0415
+
     firm_id = await _require_partner(db, user)
     inv = await _own_request(db, firm_id, invitation_id)
     _require_open(inv)
+    await abuse.require_can_send(db, firm_id)
     await _cooldown(db, inv.id)
     await email_tokens.close_subject(db, inv.id, PURPOSE, used=False)
     sent = await send_letter(db, inv, created_by=user.id)
@@ -398,12 +410,22 @@ async def details(db: AsyncSession, raw: str, user: CurrentUser, request: Reques
     if state != "open":
         raise ValidationError(_CLOSED_MESSAGES[state], code="ERR_CONSENT_CLOSED")
     _check_recipient(token, user)
+    return await _details(db, token, inv, user, request, expires_at=min(token.expires_at, inv.expires_at))
+
+
+async def _businesses_for(db: AsyncSession, inv: EngagementInvitation, user: CurrentUser) -> list[BusinessOptionOut]:
     if _business(inv):
         from app.services.practice import appointments  # noqa: PLC0415 — avoids a cycle
 
-        businesses = await appointments.consent_context(db, inv, user)
-    else:
-        businesses = await _owned_businesses(db, user.id, exclude=inv.issued_by_company_id)
+        return await appointments.consent_context(db, inv, user)
+    return await _owned_businesses(db, user.id, exclude=inv.issued_by_company_id)
+
+
+async def _details(
+    db: AsyncSession, token: EmailActionToken | None, inv: EngagementInvitation, user: CurrentUser,
+    request: Request | None, *, expires_at: datetime,
+) -> ConsentDetailsOut:
+    businesses = await _businesses_for(db, inv, user)
     await email_tokens.record(db, token, "viewed", request=request, user_id=user.id)
     await db.commit()
     legal = advisor_terms()
@@ -415,7 +437,7 @@ async def details(db: AsyncSession, raw: str, user: CurrentUser, request: Reques
         firm_kind=words.firm_kind_label(_firm_kind(inv)),
         requested_by=inv.requested_by_name if _business(inv) else None,
         firm_invited=_business(inv) and inv.addressed_to_company_id is None,
-        recipient=words.mask_email(token.recipient_email),
+        recipient=words.mask_email(token.recipient_email if token else user.email or ""),
         message=inv.message,
         services=[ServiceAccessOut(key=s, label=words.SERVICE_LABELS[s], access=words.SERVICE_ACCESS[s])
                   for s in services],
@@ -427,7 +449,7 @@ async def details(db: AsyncSession, raw: str, user: CurrentUser, request: Reques
         terms_version=legal.version,
         terms_text=legal.text,
         businesses=businesses,
-        expires_at=min(token.expires_at, inv.expires_at),
+        expires_at=expires_at,
     )
 
 
@@ -453,17 +475,27 @@ def _reference() -> str:
 async def decide(
     db: AsyncSession, payload: ConsentDecisionIn, user: CurrentUser, request: Request | None = None
 ) -> ConsentResultOut:
-    from app.services.secretarial import invitations as invitation_service  # noqa: PLC0415
-
     token, inv = await _load(db, payload.token, lock=True)
     state = _state(token, inv)
     if state != "open":
         raise ValidationError(_CLOSED_MESSAGES[state], code="ERR_CONSENT_CLOSED")
     _check_recipient(token, user)
+    return await _decide(db, token, inv, payload, user, request, method="email_link")
+
+
+async def _decide(
+    db: AsyncSession, token: EmailActionToken | None, inv: EngagementInvitation, payload: ConsentAnswer,
+    user: CurrentUser, request: Request | None, *, method: str,
+) -> ConsentResultOut:
+    """The answer, however it arrived. ``token`` is the link or code it came with, for the
+    event trail; ``method`` goes on the consent record. ``db`` is unscoped and holds the
+    invitation row locked."""
+    from app.services.secretarial import invitations as invitation_service  # noqa: PLC0415
+
     if _business(inv):
         from app.services.practice import appointments  # noqa: PLC0415 — avoids a cycle
 
-        return await appointments.decide(db, token, inv, payload, user, request)
+        return await appointments.decide(db, token, inv, payload, user, request, method=method)
     now = _now()
     firm_name = inv.issued_by_name or "The practice"
 
@@ -473,7 +505,7 @@ async def decide(
         inv.decided_at = now
         inv.decided_reason = (payload.reason or "").strip() or None
         inv.modified_by = user.id
-        await email_tokens.close_subject(db, inv.id, PURPOSE, used=True)
+        await close_consent_tokens(db, inv.id)
         await email_tokens.record(db, token, "refused", request=request, user_id=user.id,
                                   payload={"reason": inv.decided_reason})
         await log_audit(db, doctype=_DOCTYPE, document_id=inv.id, action="CANCEL", user_id=user.id,
@@ -508,7 +540,7 @@ async def decide(
     entity_id = await _prepare_client(payload.company_id, terms["scope"], acting)
 
     # Spend the links while the session is still unscoped; the redeem switches it to the client.
-    await email_tokens.close_subject(db, inv.id, PURPOSE, used=True)
+    await close_consent_tokens(db, inv.id)
     await email_tokens.record(db, token, "authorised", request=request, user_id=user.id,
                               payload={"company_id": str(payload.company_id), "services": chosen,
                                        "include_banking": terms["include_banking"]})
@@ -538,7 +570,7 @@ async def decide(
         terms_sha256=legal.sha256,
         rendered_text=rendered,
         rendered_sha256=words.sha256(rendered),
-        method="email_link",
+        method=method,
         consented_at=now,
         ip_address=(request.client.host if request and request.client else None),
         user_agent=(request.headers.get("user-agent", "")[:300] if request else None),
@@ -565,38 +597,169 @@ async def decide(
                             client_name=company.company_name, engagement_id=engagement.id)
 
 
+async def close_consent_tokens(db: AsyncSession, invitation_id: uuid.UUID) -> None:
+    """Spend every open link and code for a request once it is decided."""
+    await email_tokens.close_subject(db, invitation_id, PURPOSE, used=True)
+    await email_tokens.close_subject(db, invitation_id, CODE_PURPOSE, used=False)
+
+
+# --- in the app, without the link (Phase 4, plan D2) ----------------------------------
+#
+# An owner who rightly does not click links in email opens the same consent page from
+# Advisors. Authorising then needs a 6-digit code emailed to them a moment before, so this
+# route proves control of the mailbox at the moment of consent, as the link does.
+
+
+def _request_state(inv: EngagementInvitation) -> str:
+    if inv.status == "redeemed":
+        return "authorised"
+    if inv.status in ("refused", "withdrawn", "declined"):
+        return inv.status
+    if inv.status == "expired" or inv.expires_at <= _now():
+        return "expired"
+    if inv.stage == "awaiting_firm":
+        return "awaiting_firm"
+    return "open"
+
+
+async def _latest_link(db: AsyncSession, inv_id: uuid.UUID, email: str) -> EmailActionToken | None:
+    return await db.scalar(
+        select(EmailActionToken)
+        .where(EmailActionToken.subject_id == inv_id, EmailActionToken.purpose == PURPOSE,
+               EmailActionToken.recipient_email == email)
+        .order_by(EmailActionToken.creation.desc())
+        .limit(1)
+    )
+
+
+async def _load_in_app(
+    db: AsyncSession, request_id: uuid.UUID, user: CurrentUser, *, lock: bool = False
+) -> tuple[EmailActionToken | None, EngagementInvitation]:
+    """A request this user may answer: a practice's request emailed to their own address,
+    or a request their business started that waits for an owner (owners are checked by
+    ``consent_context``). Anything else reads as not found. ``db`` is unscoped."""
+    stmt = select(EngagementInvitation).where(EngagementInvitation.id == request_id)
+    if lock:
+        stmt = stmt.with_for_update()
+    inv = await db.scalar(stmt)
+    email = (user.email or "").strip().lower()
+    if inv is None or inv.flow not in ("practice_request", *BUSINESS_FLOWS):
+        raise NotFoundError("Request not found")
+    if inv.flow == "practice_request" and (inv.recipient_email or "") != email:
+        raise NotFoundError("Request not found")
+    state = _request_state(inv)
+    if state != "open":
+        raise ValidationError(_CLOSED_MESSAGES[state], code="ERR_CONSENT_CLOSED")
+    return await _latest_link(db, inv.id, email), inv
+
+
+async def details_in_app(
+    db: AsyncSession, request_id: uuid.UUID, user: CurrentUser, request: Request | None = None
+) -> ConsentDetailsOut:
+    token, inv = await _load_in_app(db, request_id, user)
+    return await _details(db, token, inv, user, request, expires_at=inv.expires_at)
+
+
+async def send_code(db: AsyncSession, request_id: uuid.UUID, user: CurrentUser) -> CodeSentOut:
+    """Email the 6-digit code that confirms consent given in the app."""
+    from app.services.account_emails import consent_code  # noqa: PLC0415
+
+    _token, inv = await _load_in_app(db, request_id, user)
+    businesses = await _businesses_for(db, inv, user)  # an owner only
+    if not businesses:
+        raise PermissionDeniedError("Only the owner of a business can give this consent")
+    me = await db.get(User, user.id)
+    assert me is not None
+    code_token, code = await email_tokens.issue_code(
+        db, purpose=CODE_PURPOSE, subject_id=inv.id, recipient_email=me.email,
+        company_id=inv.issued_by_company_id, created_by=user.id,
+    )
+    business_name = businesses[0].name if len(businesses) == 1 else "your business"
+    subject, html, text = consent_code(first_name=me.first_name, code=code, firm_name=_firm_name(inv),
+                                       business_name=business_name)
+    log = await _send_as(db, businesses[0].company_id, to=[me.email], subject=subject, body=html, html=True,
+                         text_body=text, reference_doctype=_DOCTYPE, reference_id=inv.id, user_id=user.id)
+    await email_tokens.record(db, code_token, "sent" if log.status == "Sent" else "send_failed", user_id=user.id)
+    await db.commit()
+    if log.status != "Sent":
+        raise ValidationError("We could not email the code just now. Try again in a minute, or use the link in "
+                              "the email you received.")
+    return CodeSentOut(sent_to=words.mask_email(me.email), expires_at=code_token.expires_at)
+
+
+async def decide_in_app(
+    db: AsyncSession, request_id: uuid.UUID, payload: InAppDecisionIn, user: CurrentUser,
+    request: Request | None = None,
+) -> ConsentResultOut:
+    """Answer in the app. Declining needs nothing more; removing access never needs proof
+    (plan principle 5). Authorising spends the emailed code first."""
+    token, inv = await _load_in_app(db, request_id, user, lock=True)
+    if payload.decision == "decline":
+        return await _decide(db, token, inv, payload, user, request, method="email_otp")
+    if not (payload.declared_authority and payload.agreed_terms):
+        raise ValidationError("Tick both declarations to give your consent", field="declarations")
+    if not payload.services:
+        raise ValidationError("Keep at least one service, or decline the request", field="services")
+    await _businesses_for(db, inv, user)  # an owner only, before a code is spent
+    code_token = await email_tokens.check_code(db, purpose=CODE_PURPOSE, subject_id=inv.id,
+                                               recipient_email=user.email or "", code=payload.code or "")
+    return await _decide(db, code_token, inv, payload, user, request, method="email_otp")
+
+
 # --- business side ------------------------------------------------------------------
 
 
 async def pending_for(db: AsyncSession, user: CurrentUser) -> list[PendingRequestOut]:
-    """Open requests emailed to this user. ``db`` is unscoped: the requests are found by
-    the recipient's own address, which is all the user is entitled to."""
-    rows = (
-        await db.scalars(
-            select(EngagementInvitation)
-            .where(
-                func.lower(EngagementInvitation.recipient_email) == (user.email or "").strip().lower(),
-                EngagementInvitation.flow == "practice_request",
-                EngagementInvitation.status == "pending",
-                EngagementInvitation.expires_at > _now(),
+    """Requests waiting for this user's answer. ``db`` is unscoped:
+
+    * a practice's requests emailed to the user's own address;
+    * requests the user's own business started that wait for an owner's consent, when the
+      user is an owner of that business.
+    """
+    email = (user.email or "").strip().lower()
+    owned = set(
+        (
+            await db.scalars(
+                select(UserRole.company_id).where(UserRole.user_id == user.id, UserRole.role == "System Manager",
+                                                  UserRole.company_id.is_not(None))
             )
-            .order_by(EngagementInvitation.creation.desc())
+        ).all()
+    )
+    open_ = (EngagementInvitation.status == "pending", EngagementInvitation.expires_at > _now())
+    practice_rows = (
+        await db.scalars(
+            select(EngagementInvitation).where(
+                func.lower(EngagementInvitation.recipient_email) == email,
+                EngagementInvitation.flow == "practice_request", *open_,
+            )
         )
     ).all()
+    business_rows = (
+        await db.scalars(
+            select(EngagementInvitation).where(
+                EngagementInvitation.issued_by_company_id.in_(owned),
+                EngagementInvitation.flow.in_(BUSINESS_FLOWS),
+                EngagementInvitation.stage == "awaiting_consent", *open_,
+            )
+        )
+    ).all() if owned else []
+    rows = sorted([*practice_rows, *business_rows], key=lambda r: r.creation, reverse=True)
     return [
         PendingRequestOut(
-            id=r.id, reference=words.request_reference(r.id), firm_name=r.issued_by_name or "A practice",
-            firm_kind=words.firm_kind_label(r.issued_by_kind),
+            id=r.id, reference=words.request_reference(r.id), firm_name=_firm_name(r),
+            firm_kind=words.firm_kind_label(_firm_kind(r)),
             services=[words.SERVICE_LABELS[s] for s in words.ordered(r.services or [])],
-            sent_at=r.creation, expires_at=r.expires_at,
+            sent_at=r.creation, expires_at=r.expires_at, flow=r.flow,
+            business_name=r.issued_by_name if _business(r) else None,
+            requested_by=r.requested_by_name if _business(r) else None,
         )
         for r in rows
     ]
 
 
 async def resend_to_me(db: AsyncSession, invitation_id: uuid.UUID, user: CurrentUser) -> bool:
-    """Email this user a fresh link for a request addressed to them. In-app consent with a
-    one-time code is Phase 4 (plan D2); until then the emailed link stays the proof."""
+    """Email this user a fresh link for a practice's request addressed to them. The request can
+    also be answered in the app, with a code (``decide_in_app``)."""
     inv = await db.get(EngagementInvitation, invitation_id)
     if (
         inv is None

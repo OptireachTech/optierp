@@ -41,12 +41,26 @@ def _h(resp) -> dict:
     return {"Authorization": f"Bearer {resp.json()['access_token']}"}
 
 
-async def _signup(client, org_type, name, email, **extra):
+async def _signup(client, org_type, name, email, *, verified=True, **extra):
     resp = await client.post(f"{API}/auth/signup", json={
         "org_type": org_type, "org_name": name, "first_name": name.split()[0], "email": email,
         "password": PW, **extra})
     assert resp.status_code == 201, resp.text
+    if verified:
+        # Sign-up emails a confirmation link (Phase 4); a practice must have used it before it
+        # can email businesses. Suites that are not about that start confirmed.
+        await _mark_verified(email)
     return _h(resp), resp.json()
+
+
+async def _mark_verified(email):
+    from sqlalchemy import text as sql
+
+    from app.core.database import async_session_factory
+
+    async with async_session_factory() as db:
+        await db.execute(sql("UPDATE users SET email_verified_at = now() WHERE lower(email) = lower(:e)"), {"e": email})
+        await db.commit()
 
 
 async def _login(client, email, password=PW):

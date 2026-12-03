@@ -381,6 +381,9 @@ async def list_team(db: AsyncSession, user: CurrentUser) -> list[TeamMemberOut]:
             )
         ).all()
     )
+    from app.services import account_links  # noqa: PLC0415
+
+    invites = await account_links.invite_states(db, company_id)
     out = []
     for u, roles in by_user.values():
         if not roles - DELEGATED_ROLES:
@@ -390,6 +393,7 @@ async def list_team(db: AsyncSession, user: CurrentUser) -> list[TeamMemberOut]:
             TeamMemberOut(
                 user_id=u.id, full_name=u.full_name, email=u.email, profile=profile.key if profile else None,
                 is_active=u.is_active, is_me=u.id == user.id, assigned_clients=counts.get(u.id, 0),
+                invite_status=invites.get(u.id),
             )
         )
     return sorted(out, key=lambda m: (not m.is_me, m.full_name.lower()))
@@ -403,29 +407,93 @@ def _profile(kind: str, key: str) -> Profile:
 
 
 async def add_member(db: AsyncSession, payload: TeamMemberIn, user: CurrentUser) -> TeamMemberOut:
+    """Add someone to the team. Without a password they are emailed an invitation and choose
+    their own (Phase 4); with one, the admin passes it on and the member must replace it."""
+    from app.services import account_links  # noqa: PLC0415
+
     company_id = await _require_admin(db, user)
     kind = await org_type(db, company_id)
     profile = _profile(kind, payload.profile)
     if await db.scalar(select(User.id).where(func.lower(User.email) == payload.email.lower())):
         raise DuplicateError("Someone already has an account with this email", field="email")
+    invite = payload.password is None
     created = await user_service.create_user(
         db,
         UserCreate(
             email=payload.email, first_name=payload.first_name, last_name=payload.last_name,
-            password=payload.password, default_company_id=company_id, roles=list(profile.roles),
+            password=account_links.unusable_password() if invite else payload.password,
+            default_company_id=company_id, roles=list(profile.roles),
         ),
         user,
         scope=company_id,
     )
     await set_company_context(db, company_id)
     member = await db.get(User, created.id)
-    if member is not None:  # the admin chose this password, so the member must replace it
+    assert member is not None
+    sent: bool | None = None
+    if invite:
+        sent = await account_links.send_team_invite(db, member, company_id, user, profile=profile.label,
+                                                    note=profile.description)
+    else:  # the admin chose this password, so the member must replace it
         member.must_change_password = True
-        await db.commit()
+    await db.commit()
     return TeamMemberOut(
         user_id=created.id, full_name=created.full_name, email=created.email, profile=profile.key,
-        is_active=created.is_active, is_me=False,
+        is_active=created.is_active, is_me=False, invite_status="pending" if invite else None, invite_sent=sent,
     )
+
+
+async def _own_member(db: AsyncSession, member_id: uuid.UUID, company_id: uuid.UUID) -> User:
+    """A member whose account belongs to this organisation (their home company is this one).
+    Anything that can take over the account (a reset, an invitation) is only for those:
+    otherwise one organisation's admin could take over an account another relies on."""
+    roles = await _roles_here(db, member_id, company_id)
+    member = await db.get(User, member_id) if roles - DELEGATED_ROLES else None
+    if member is None:
+        raise ValidationError("This person is not on your team")
+    if member.default_company_id != company_id:
+        raise PermissionDeniedError("This account belongs to another organisation. Ask them to reset it there.")
+    return member
+
+
+async def resend_invite(db: AsyncSession, member_id: uuid.UUID, user: CurrentUser) -> TeamMemberOut:
+    from app.services import account_links  # noqa: PLC0415
+
+    company_id = await _require_admin(db, user)
+    member = await _own_member(db, member_id, company_id)
+    state = (await account_links.invite_states(db, company_id)).get(member.id)
+    if state is None:
+        raise ValidationError("This person has already joined. Send a password reset link instead.")
+    kind = await org_type(db, company_id)
+    profile = profile_of(kind, await _roles_here(db, member.id, company_id))
+    sent = await account_links.send_team_invite(
+        db, member, company_id, user, profile=profile.label if profile else "a team member",
+        note=profile.description if profile else "",
+    )
+    await db.commit()
+    return TeamMemberOut(user_id=member.id, full_name=member.full_name, email=member.email,
+                         profile=profile.key if profile else None, is_active=member.is_active, is_me=False,
+                         invite_status="pending", invite_sent=sent)
+
+
+async def send_member_reset_link(
+    db: AsyncSession, isolated: AsyncSession, member_id: uuid.UUID, user: CurrentUser
+) -> bool:
+    """Email a team member a link to choose a new password (instead of a temporary one).
+    Nothing changes until they use it."""
+    from app.services import account_links  # noqa: PLC0415
+
+    company_id = await _require_admin(db, user)
+    if member_id == user.id:
+        raise ValidationError("Use Forgot password on the sign-in page for your own account")
+    member = await _own_member(db, member_id, company_id)
+    if not member.is_active:
+        raise ValidationError("This person's account is switched off")
+    sent = await account_links.request_reset(isolated, member.email, requested_by=user.id)
+    await log_audit(db, doctype="Team Member", document_id=member_id, action="UPDATE", user_id=user.id,
+                    company_id=company_id, data_after={"reset_link_sent": True})
+    await db.commit()
+    return sent
 
 
 def temporary_password() -> str:
@@ -448,16 +516,7 @@ async def reset_member_password(db: AsyncSession, member_id: uuid.UUID, user: Cu
     company_id = await _require_admin(db, user)
     if member_id == user.id:
         raise ValidationError("Use Change password for your own account")
-    roles = await _roles_here(db, member_id, company_id)
-    if not roles - DELEGATED_ROLES:
-        raise ValidationError("This person is not on your team")
-    member = await db.get(User, member_id)
-    if member is None:
-        raise ValidationError("This person is not on your team")
-    if member.default_company_id != company_id:
-        raise PermissionDeniedError(
-            "This account belongs to another organisation. Ask them to reset it there."
-        )
+    member = await _own_member(db, member_id, company_id)
     password = temporary_password()
     member.hashed_password = hash_password(password)
     member.must_change_password = True

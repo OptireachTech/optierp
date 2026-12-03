@@ -11,6 +11,7 @@ from app.core.permissions import get_user_roles
 from app.core.rate_limit import (
     check_account_lockout,
     clear_login_failures,
+    rate_limit_email_link,
     rate_limit_login,
     rate_limit_refresh,
     record_login_failure,
@@ -23,13 +24,25 @@ from app.core.security import (
     hash_password,
     verify_password,
 )
-from app.core.database import get_db, set_company_context
+from app.core.database import async_session_factory, get_db, get_isolated_db, set_company_context
 from app.models.core import User
-from app.schemas.auth import ChangePasswordRequest, LoginRequest, SwitchCompanyRequest, TokenResponse
+from app.schemas.auth import (
+    AcceptInviteIn,
+    ChangePasswordRequest,
+    ForgotPasswordIn,
+    LinkEmailOut,
+    LinkTokenIn,
+    LoginRequest,
+    ResetPasswordIn,
+    SentOut,
+    SwitchCompanyRequest,
+    TeamInvitePreviewOut,
+    TokenResponse,
+)
 from app.schemas.common import MessageResponse
 from app.schemas.organisation import SignupIn, SignupOptions
 from app.schemas.core import UserResponse
-from app.services import auth_sessions, user as user_service
+from app.services import account_links, auth_sessions, user as user_service
 from app.services import organisation as organisation_service
 from app.services.secretarial import engagement as engagement_service
 
@@ -114,6 +127,14 @@ async def signup(
         try:
             await organisation_service.claim_practice_invite(payload.practice_invite_token, user, company.id)
         except AppError:
+            pass
+    if user.email_verified_at is None:
+        # Its own unscoped session: the token belongs to no company. A failed send never
+        # undoes the sign-up; the banner in the app offers the link again.
+        try:
+            async with async_session_factory() as session:
+                await account_links.send_verification(session, user.id, force=True)
+        except Exception:  # noqa: BLE001
             pass
     token = await auth_sessions.issue_refresh_token(db, user.id)
     _set_refresh_cookie(response, token)
@@ -261,3 +282,74 @@ async def switch_company(
     new_token = await auth_sessions.issue_refresh_token(db, user.id)
     _set_refresh_cookie(response, new_token)
     return await _token_response(db, user, payload.company_id, acting_company_id)
+
+
+# --- emailed account links (docs/CA_CS_ADVISOR_CONSENT_PLAN.md, Phase 4) -------------------
+#
+# The token travels in the request body, never in a URL. The public routes never say
+# whether an address has an account.
+
+Isolated = Annotated[AsyncSession, Depends(get_isolated_db)]
+
+
+@router.post("/verify-email", response_model=LinkEmailOut, summary="Confirm your email address",
+             description="Public. The link from the confirmation email. Opening it again after it worked "
+             "still says the address is confirmed.")
+async def verify_email(payload: LinkTokenIn, request: Request, db: Isolated) -> LinkEmailOut:
+    await rate_limit_email_link(request, payload.token)
+    return LinkEmailOut(email=await account_links.verify(db, payload.token, request))
+
+
+@router.post("/verify-email/resend", response_model=SentOut, summary="Email me the confirmation link again",
+             description="Signed in. Earlier links stop working. Nothing is sent if the address is confirmed.")
+async def resend_verification(
+    current_user: Annotated[CurrentUser, Depends(get_current_user)], db: Isolated
+) -> SentOut:
+    return SentOut(sent=await account_links.send_verification(db, current_user.id))
+
+
+@router.post("/forgot-password", response_model=MessageResponse, summary="Email me a password reset link",
+             description="Public. Always answers the same, whether or not the address has an account. The link "
+             "works once, for one hour.", dependencies=[Depends(rate_limit_login)])
+async def forgot_password(payload: ForgotPasswordIn, db: Isolated) -> MessageResponse:
+    await account_links.request_reset(db, str(payload.email))
+    return MessageResponse(message="If an account uses this address, we have emailed it a link to reset the password.")
+
+
+@router.post("/reset-password/resolve", response_model=LinkEmailOut, summary="Which account a reset link is for",
+             description="Public. The address, masked, if the link is still usable.")
+async def reset_password_resolve(payload: LinkTokenIn, request: Request, db: Isolated) -> LinkEmailOut:
+    await rate_limit_email_link(request, payload.token)
+    return LinkEmailOut(email=await account_links.reset_preview(db, payload.token))
+
+
+@router.post("/reset-password", response_model=LinkEmailOut, summary="Choose a new password from the link",
+             description="Public, with the emailed link. Signs the account out everywhere; sign in with the new "
+             "password.")
+async def reset_password(payload: ResetPasswordIn, request: Request, db: Isolated) -> LinkEmailOut:
+    await rate_limit_email_link(request, payload.token)
+    email = await account_links.reset(db, payload.token, payload.new_password, request)
+    await clear_login_failures(email)
+    return LinkEmailOut(email=email)
+
+
+@router.post("/invite/resolve", response_model=TeamInvitePreviewOut, summary="What a team invitation is for",
+             description="Public. The organisation, who invited you, and the address it was sent to.")
+async def invite_resolve(payload: LinkTokenIn, request: Request, db: Isolated) -> TeamInvitePreviewOut:
+    await rate_limit_email_link(request, payload.token)
+    return TeamInvitePreviewOut(**await account_links.invite_preview(db, payload.token, request))
+
+
+@router.post("/invite/accept", response_model=TokenResponse, summary="Accept a team invitation",
+             description="Public, with the emailed link. Sets your password and signs you in, exactly like "
+             "`/login`.")
+async def invite_accept(
+    payload: AcceptInviteIn, request: Request, response: Response, db: Isolated
+) -> TokenResponse:
+    await rate_limit_email_link(request, payload.token)
+    user = await account_links.accept_invite(db, payload.token, payload.password, request)
+    user = await user_service.get_user(db, user.id)
+    company_id = await _company_for_session(db, user, None)
+    token = await auth_sessions.issue_refresh_token(db, user.id)
+    _set_refresh_cookie(response, token)
+    return await _token_response(db, user, company_id)

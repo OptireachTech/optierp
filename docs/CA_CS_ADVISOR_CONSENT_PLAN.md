@@ -3,9 +3,10 @@
 > **Status:** built 2026-12-03:
 > * Phase 1, consent by emailed link (§14);
 > * Phase 2, the business chooses (§15);
-> * Phase 3, services that mean something (§16).
+> * Phase 3, services that mean something (§16);
+> * Phase 4, hardening (§17).
 >
-> Phase 4 is design only. Every recommendation in §12 was taken
+> Every recommendation in §12 was taken
 > (2026-12-03). Test and demo steps with every login:
 > [ADVISOR_CONSENT_DEMO_GUIDE.md](ADVISOR_CONSENT_DEMO_GUIDE.md). It builds on
 > [CA_CS_CLIENT_ONBOARDING_PLAN.md](CA_CS_CLIENT_ONBOARDING_PLAN.md) §12.2 (connected clients) and the
@@ -610,7 +611,7 @@ firms, because until then "GST only" is wording, not access.
 | # | Decision | Options | Recommendation |
 |---|---|---|---|
 | D1 | How a business finds a practice | (a) CA list (opt-in, verified, no ranking) + exact lookup for CS + invite by email · (b) exact lookup for both + link to ICAI CA Connect · (c) one list of all CA and CS firms | **(a)**. (c) conflicts with the ICSI bar on listing CS firms; (b) is the most cautious fallback if legal review is unsure about (a) |
-| D2 | Can the owner consent in the app without the link? | Link only · link or in-app with an email OTP | **Both**, OTP in Phase 4. Careful owners should not have to click a link |
+| D2 | Can the owner consent in the app without the link? | Link only · link or in-app with an email OTP | **Both**, OTP in Phase 4 (built, §17). Careful owners should not have to click a link |
 | D3 | Who may start a business-side request | Owner only · owner or accountant (owners consent) | **Owner or accountant**. The email to owners is the authority check |
 | D4 | Keep practice-started requests? | Keep (by email, owner may narrow) · remove | **Keep**. It is how firms bring their existing clients, and the owner still decides |
 | D5 | Default access period, and staff-assignment notices | Until ended + 30-day notice if a date is set · fixed 12 months · notify the owner on every new firm user? | **Until ended**, optional end date; **notify** on new firm users (transparency costs nothing) |
@@ -816,9 +817,100 @@ consented with. **Change access** can lower it and never raises it.
 ### 16.3 Still open
 
 * A practice proposing more services to a business it already serves. Today the owner adds them.
-* Phase 4: in-app consent with a one-time code, email verification at sign-up, password reset and
-  team invites by link.
+* Phase 4: built, see §17.
 * D8 legal review, D9 production email, WeasyPrint outside Docker.
+
+## 17. Phase 4: built (2026-12-03)
+
+Hardening (§11): the owner can consent in the app without the link (D2); email confirmation at
+sign-up; password reset and team invitations by link, which closes CA_CS_CLIENT_ONBOARDING_PLAN.md
+§13.4; reporting an unexpected request, and pausing a practice; and a production check on email.
+Migration `0125_account_links`.
+
+### 17.1 What was built
+
+| Piece | Where |
+|---|---|
+| Emailed one-time codes on the token table: 6 digits, 10 minutes, five tries, at most five an hour; a new code replaces the old. Stored as HMAC-SHA-256 keyed with `SECRET_KEY` and the row id: six digits alone would be undone from a database copy in a moment. Never in a subject line, so never in `email_logs` | `email_tokens.issue_code` / `check_code`, `email_action_tokens.attempts` |
+| **Consent in the app (D2).** **Advisors → Waiting for your answer** lists a practice's requests to your address and, for owners, requests your business started. **Review and answer** opens the same consent page at `/consent/request/:id`. *I authorise* emails a code; the consent is recorded with `method = email_otp`. Declining needs no code (removing access never needs proof). Only the addressee, or an owner for a business-started request, can open, code or decide | `access_requests.details_in_app` / `send_code` / `decide_in_app`; `GET /consent/app/{id}`, `POST …/code`, `POST …/decide`; `ConsentView.vue` (in-app mode) |
+| One decision path for the link and the app: `_decide(…, method)` writes the same consent record; `close_consent_tokens` spends links and codes together | `access_requests._decide`, `appointments.decide(method=…)` |
+| **Email confirmation.** Sign-up emails a link (`/verify-email`, 3 days); a banner offers it again (two-minute cool-down). Any link or code the person uses also confirms the address. A practice cannot send requests to businesses until confirmed (`ERR_EMAIL_NOT_VERIFIED`) | `account_links.send_verification` / `verify` / `require_verified`; `POST /auth/verify-email`, `…/resend`; `VerifyEmailBanner.vue`, `VerifyEmailView.vue` |
+| **Password reset.** "Forgot password?" on sign-in; the same answer whether or not the address has an account; one link per two minutes; valid one hour, once; signs the account out everywhere and confirms the address. An owner or partner can email the link to a member whose account belongs to their organisation (**Email reset link**); the temporary password stays for someone without email | `account_links.request_reset` / `reset`; `POST /auth/forgot-password`, `/auth/reset-password/resolve`, `/auth/reset-password`; `POST /organisation/team/{id}/send-reset-link`; `ForgotPasswordView.vue`, `ResetPasswordView.vue` |
+| **Team invitations.** **Add member** emails an invitation by default; the account has a random password nobody knows until the member chooses one from `/join` (7 days) and is signed in. Team shows *Invited, not joined yet* or *Invitation expired*, with **Resend invitation**. A temporary password is still an option | `organisation.add_member` (password optional), `resend_invite`; `account_links.send_team_invite` / `accept_invite`; `POST /auth/invite/resolve`, `/auth/invite/accept`; `TeamView.vue`, `JoinView.vue` |
+| **Reporting a request.** Every practice letter ends with "…or report it" (`/consent#t=…&r=1`), and the consent page has the same link; no sign-in needed. A report declines an open request, and the practice is told only that it was declined. Reports live in `advisor_abuse_reports`, which only an unscoped session can read (RLS) | `practice/abuse.report`; `POST /consent/report`; `ConsentView.vue` (report mode) |
+| **Pausing a practice.** The platform admin sees reports, dismisses them or pauses the practice (`practice_profiles.suspended_*`). A paused practice is not listed, not found by lookup, cannot be appointed, and cannot send or resend requests. Its live access is unchanged. Three reports in 30 days (not dismissed) pause sending by themselves | `abuse.resolve` / `require_can_send`, `profiles.admin_suspend`; `GET /platform/practices/reports`, `POST …/reports/{id}/resolve`, `POST /platform/practices/{id}/suspend`; `PlatformPracticesView.vue` |
+| **Production email check (D9).** With `ENVIRONMENT=production` or `staging` the backend refuses to start when `SMTP_HOST` is local or a mail catcher, `SMTP_FROM` is an `example.*` address, or `PUBLIC_BASE_URL` is not https | `core/production_guard.email_problems` |
+
+### 17.2 Verified
+
+* `tests/rls/test_rls_advisor_hardening.py`, 7 tests under real RLS:
+  * in-app consent:
+    * the code is needed, and a new code replaces the old;
+    * a wrong code counts down, and five end it;
+    * the code is in no subject and no `email_logs` row;
+    * the consent record says `email_otp`;
+    * another owner, the practice and the accountant are refused;
+    * decline needs no code;
+    * a business-started request is answered by the owner;
+  * a practice cannot send until it confirms its address, and the link confirms it once;
+  * forgot password:
+    * the same answer for unknown addresses, and one link per two minutes;
+    * the old password stops working and the link works once;
+    * an owner emails a member a link, but cannot for another organisation;
+  * an invited member: nobody can sign in before they accept; resend replaces the link; accepting
+    signs them in with the right profile and a confirmed address;
+  * a report:
+    * declines quietly, and no tenant can read reports;
+    * the admin pauses the practice, which is then not listed, found, appointed or able to send;
+    * lifting the pause restores it;
+    * three reports pause sending, and dismissing them lifts it.
+* Migration 0125 upgrades, downgrades and upgrades again on `erp_rls`. The dev database `erp` is at
+  0125, and the demo seed was run again (it now confirms every demo login).
+* Every related RLS suite passes together, 79 tests: advisor ×4, organisations, onboarding,
+  delegation, practice, practice onboarding, login lockout. Unit tests: 763, with new production-guard
+  cases for the mail host, the sender and https. `vue-tsc` is clean.
+* Browser, on a scratch copy of the Phase 1–3 data with the mail catcher:
+  * the owner answers from **Advisors → Review and answer**; a wrong code reads "4 tries left"; the
+    right one gives access;
+  * an owner invites a team member, whose row reads *Invited, not joined yet*; the member joins from the
+    email and lands signed in;
+  * a stranger opens the letter's "report it" link without an account and reports; the admin sees the
+    report and pauses the practice;
+  * a new CA practice sees the confirmation bar and is refused until it confirms; the link clears the
+    bar;
+  * "Forgot password?" → the link → a new password → sign-in; the link then reads as used.
+* Fixed after the browser check:
+  * the bar told a seeded account "we sent you a link when you signed up": it now offers a link;
+  * the demo seed confirms the platform admin too.
+
+### 17.3 Notes
+
+* Test helpers: `_signup` confirms the address by default (`verified=False` to test confirmation),
+  and the shared `outbox` fixture leaves out sign-up confirmation emails, so the earlier suites read
+  the same mail as before.
+* A request can be reported only from a practice's letter: a business-started request comes from
+  the business's own team, and its owner declines it instead.
+* The verification banner reads `/auth/me` (`email_verified_at`).
+
+### 17.4 Production email checklist (D9)
+
+The code side is done; these are deployment steps, for whoever owns the sending domain:
+
+1. Choose the provider (D9: whichever sends from our own domain with DKIM). Set `SMTP_HOST`,
+   `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_TLS=true`, and `SMTP_FROM` on that domain.
+2. DNS for the sending domain: an SPF record that includes the provider; the provider's DKIM key;
+   a DMARC record, starting at `p=none` with reports, then `quarantine` once reports are clean.
+3. `PUBLIC_BASE_URL` set to the https address of the app. The links in every email are built from it.
+4. Send one of each email to a Gmail and an Outlook address and check that they land in the inbox,
+   that the headers show SPF, DKIM and DMARC passing, and that the links open.
+5. Keep `PRODUCT_NAME` equal to `frontend/public/brand/config.json`.
+
+### 17.5 Still open
+
+* D8 legal review of terms v1.0 and the email wording, before real firms use this.
+* D9: the provider and DNS above.
+* WeasyPrint outside Docker (certificate PDFs).
+* A practice proposing more services to a business it already serves.
 
 ## Sources
 

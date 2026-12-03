@@ -187,6 +187,50 @@ class PracticeProfile(Base, DocumentMixin, CompanyScopedMixin):
     verified_by: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
     )
+    # Paused by a platform admin after abuse reports (migration 0125): not listed, not found,
+    # and no new requests until lifted.
+    suspended_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
+    suspended_reason: Mapped[str | None] = mapped_column(Text)
+    suspended_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+
+
+class AdvisorAbuseReport(Base):
+    """"I was not expecting this request", sent from a consent link (migration 0125).
+
+    Global and read only on an unscoped session: by the public report route and by the
+    platform admin. The reported practice never learns who reported it.
+    """
+
+    __tablename__ = "advisor_abuse_reports"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, server_default=text("gen_random_uuid()")
+    )
+    creation: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=False, server_default=text("now()")
+    )
+    invitation_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("engagement_invitations.id", ondelete="SET NULL")
+    )
+    token_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("email_action_tokens.id", ondelete="SET NULL")
+    )
+    firm_company_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("companies.id", ondelete="CASCADE"), nullable=False
+    )
+    firm_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    reporter_email: Mapped[str] = mapped_column(String(255), nullable=False)
+    reason: Mapped[str | None] = mapped_column(Text)
+    ip_address: Mapped[str | None] = mapped_column(String(64))
+    user_agent: Mapped[str | None] = mapped_column(Text)
+    resolved_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
+    resolved_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+    resolution: Mapped[str | None] = mapped_column(String(20))
+    resolution_note: Mapped[str | None] = mapped_column(Text)
 
 
 class PracticeTieOut(Base, DocumentMixin, CompanyScopedMixin):

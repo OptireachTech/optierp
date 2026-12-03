@@ -25,6 +25,8 @@ GOOD = dict(
     allowed_origins="https://erp.example.in",
     public_base_url="https://erp.example.in",
     trusted_proxy_ips="10.0.0.5",
+    smtp_host="smtp.mailprovider.in",
+    smtp_from="no-reply@erp.example.in",
 )
 
 
@@ -54,6 +56,10 @@ def test_a_properly_configured_production_passes():
         ({"trusted_proxy_ips": "*"}, "TRUSTED_PROXY_IPS"),
         ({"public_base_url": "http://localhost:8080"}, "PUBLIC_BASE_URL"),
         ({"allowed_origins": "https://erp.example.in,http://localhost:5173"}, "ALLOWED_ORIGINS"),
+        ({"public_base_url": "http://erp.example.in"}, "PUBLIC_BASE_URL"),
+        ({"smtp_host": "mailhog"}, "SMTP_HOST"),
+        ({"smtp_host": "127.0.0.1"}, "SMTP_HOST"),
+        ({"smtp_from": "noreply@example.com"}, "SMTP_FROM"),
     ],
 )
 def test_each_known_default_is_reported(override, fragment):

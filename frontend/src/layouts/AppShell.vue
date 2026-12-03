@@ -6,6 +6,7 @@ import ApprovalToast from "@/components/secretarial/ApprovalToast.vue";
 import DelegatedBanner from "@/components/secretarial/DelegatedBanner.vue";
 import EntitySwitcher from "@/components/secretarial/EntitySwitcher.vue";
 import PracticeBanner from "@/components/practice/PracticeBanner.vue";
+import VerifyEmailBanner from "@/components/auth/VerifyEmailBanner.vue";
 import { useOrganisationStore } from "@/stores/organisation";
 import { usePracticeStore } from "@/stores/practice";
 import { WORKSPACES, type WsNavGroup } from "@/config/workspaces";
@@ -313,6 +314,7 @@ async function logout(): Promise<void> {
            tenant's data until something happens to refetch it — which, on a page whose
            whole job is "whose company am I looking at", is the one stale state that is
            genuinely unsafe. -->
+      <VerifyEmailBanner />
       <PracticeBanner />
       <p v-if="secretarial.switchingTenant || practice.switching" class="p-6 text-sm text-gray-500">Switching company…</p>
       <RouterView v-else :key="`${auth.companyId ?? 'none'}:${route.path}`" />

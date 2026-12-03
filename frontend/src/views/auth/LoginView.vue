@@ -10,7 +10,9 @@ const router = useRouter();
 const route = useRoute();
 const auth = useAuthStore();
 
-const email = ref("");
+// Back from "choose a new password": say so, and fill in the address.
+const email = ref(typeof route.query.email === "string" ? route.query.email : "");
+const resetDone = route.query.reset === "1";
 const password = ref("");
 const loading = ref(false);
 const error = ref<string | null>(null);
@@ -43,13 +45,21 @@ async function submit(): Promise<void> {
         <h1 class="mt-4 text-xl font-semibold text-gray-900">{{ brand.product_name }}</h1>
         <p class="text-sm text-gray-500">{{ brand.tagline }}</p>
       </div>
+      <p v-if="resetDone" class="mb-4 rounded-md bg-green-50 p-3 text-sm text-green-800" data-testid="login-reset-done">
+        Your password was changed. Sign in with the new one.
+      </p>
       <form class="space-y-4 rounded-lg border border-gray-200 bg-white p-6 shadow-sm" @submit.prevent="submit">
         <div>
           <label for="email" class="form-label">Email</label>
           <input id="email" v-model="email" type="email" required autocomplete="email" class="form-input" />
         </div>
         <div>
-          <label for="password" class="form-label">Password</label>
+          <div class="flex items-baseline justify-between">
+            <label for="password" class="form-label">Password</label>
+            <RouterLink to="/forgot-password" class="text-xs font-medium text-primary" data-testid="forgot-link">
+              Forgot password?
+            </RouterLink>
+          </div>
           <input
             id="password"
             v-model="password"

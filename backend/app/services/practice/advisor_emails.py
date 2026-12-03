@@ -28,6 +28,11 @@ def consent_link(raw_token: str) -> str:
     return f"{get_settings().public_base_url.rstrip('/')}/consent#t={raw_token}"
 
 
+def report_link(consent_url: str) -> str:
+    """The same consent link, opening straight on "I was not expecting this" (Phase 4)."""
+    return f"{consent_url}&r=1"
+
+
 def _date(at: datetime) -> str:
     return at.strftime("%d %B %Y").lstrip("0")
 
@@ -101,7 +106,8 @@ def consent_letter(
         + _button(link, "Review and respond")
         + f'<p style="font-size:12px;color:#6b7280">This link is valid until {_date(link_expires)}. '
         "No access is given unless you consent. If you were not expecting this request, you can "
-        f"ignore this email. {escape(_footer_text())}</p>"
+        f'ignore this email, or <a href="{escape(report_link(link))}" style="color:#6b7280">report it</a>. '
+        f"{escape(_footer_text())}</p>"
         f'<p style="font-size:12px;color:#6b7280">Reference {escape(reference)}</p>'
     )
     text = "\n".join(
@@ -127,7 +133,8 @@ def consent_letter(
             f"(valid until {_date(link_expires)})",
             "",
             "No access is given unless you consent. If you were not expecting this request, you can ignore "
-            f"this email. {_footer_text()}",
+            f"this email, or report it: {report_link(link)}",
+            _footer_text(),
             "",
             f"Reference {reference}",
         ]

@@ -22,13 +22,17 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from sqlalchemy import ForeignKey, Index, String, Text, text
+from sqlalchemy import ForeignKey, Index, Integer, String, Text, text
 from sqlalchemy.dialects.postgresql import JSONB, TIMESTAMP, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
 
-TOKEN_PURPOSES = ("advisor_consent", "practice_invite")
+TOKEN_PURPOSES = (
+    "advisor_consent", "practice_invite",
+    # Phase 4 (migration 0125)
+    "advisor_consent_otp", "verify_email", "reset_password", "team_invite",
+)
 
 
 class EmailActionToken(Base):
@@ -60,6 +64,8 @@ class EmailActionToken(Base):
     created_by: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
     )
+    # Wrong tries of a one-time code (migration 0125). A link has no use for it.
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
 
 
 class EmailActionEvent(Base):

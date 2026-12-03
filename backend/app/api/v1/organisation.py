@@ -78,9 +78,9 @@ async def list_team(user: Me, db: Db) -> list[TeamMemberOut]:
 
 @router.post("/team", response_model=TeamMemberOut, status_code=status.HTTP_201_CREATED,
              summary="Add a team member",
-             description="Creates their login with a temporary password you pass on, and gives them "
-             "an access profile (owner / accountant / data entry / company secretary for a business; "
-             "partner / staff for a practice).")
+             description="Gives them an access profile (owner / accountant / data entry / company secretary "
+             "for a business; partner / staff for a practice). Without a password they are emailed an "
+             "invitation and choose their own; with one, you pass it on and they replace it at first sign-in.")
 async def add_member(payload: TeamMemberIn, user: Me, db: Db) -> TeamMemberOut:
     return await service.add_member(db, payload, user)
 
@@ -97,6 +97,22 @@ async def change_member(member_id: uuid.UUID, payload: TeamMemberUpdate, user: M
 async def reset_member_password(member_id: uuid.UUID, user: Me, db: Db) -> PasswordResetOut:
     email, password = await service.reset_member_password(db, member_id, user)
     return PasswordResetOut(email=email, temporary_password=password)
+
+
+@router.post("/team/{member_id}/resend-invite", response_model=TeamMemberOut,
+             summary="Email a team member their invitation again",
+             description="For someone who has not accepted yet. Earlier invitation links stop working.")
+async def resend_invite(member_id: uuid.UUID, user: Me, db: Db) -> TeamMemberOut:
+    return await service.resend_invite(db, member_id, user)
+
+
+@router.post("/team/{member_id}/send-reset-link", summary="Email a team member a password reset link",
+             description="They choose a new password from the link (valid one hour). Nothing changes until they "
+             "use it. Only for accounts whose home is this organisation.")
+async def send_reset_link(
+    member_id: uuid.UUID, user: Me, db: Db, isolated: Annotated[AsyncSession, Depends(get_isolated_db)]
+) -> dict:
+    return {"sent": await service.send_member_reset_link(db, isolated, member_id, user)}
 
 
 @router.delete("/team/{member_id}", status_code=status.HTTP_204_NO_CONTENT, summary="Remove a team member",

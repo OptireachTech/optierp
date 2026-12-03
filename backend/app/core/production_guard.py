@@ -56,6 +56,9 @@ KNOWN_DEFAULT_SECRETS = frozenset(
 _PLACEHOLDER_HINTS = ("change", "local-dev", "example", "placeholder", "secret-key")
 _LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "0.0.0.0"})  # noqa: S104 — a deny-list
 _MIN_ADMIN_PASSWORD = 12
+# Development mail sinks: in production, consent letters and reset links would never arrive.
+_MAIL_CATCHERS = frozenset({"mailhog", "mailpit", "maildev", "smtp4dev"})
+_PLACEHOLDER_DOMAINS = frozenset({"example.com", "example.org", "example.net"})
 
 
 class InsecureConfigurationError(RuntimeError):
@@ -140,8 +143,27 @@ def production_problems(settings: Settings) -> list[str]:
         problems.append("TRUSTED_PROXY_IPS is '*'; any client could choose its own IP (audit H2)")
     if _local(settings.public_base_url):
         problems.append("PUBLIC_BASE_URL points at localhost; links emailed to directors would not open")
+    elif urlsplit(settings.public_base_url).scheme != "https":
+        problems.append("PUBLIC_BASE_URL is not https; consent and password links must open over TLS")
     if any(_local(origin) for origin in settings.cors_origins):
         problems.append("ALLOWED_ORIGINS includes a localhost origin")
+    problems.extend(email_problems(settings))
+    return problems
+
+
+def email_problems(settings: Settings) -> list[str]:
+    """Consent letters, password resets and invitations are the product's front door
+    (docs/CA_CS_ADVISOR_CONSENT_PLAN.md D9). Mail that never arrives, or arrives from a domain
+    that fails SPF / DKIM / DMARC, breaks them. DNS cannot be checked from here; the sender
+    and host can."""
+    problems: list[str] = []
+    host = (settings.smtp_host or "").strip().lower()
+    if not host or host in _LOCAL_HOSTS or host in _MAIL_CATCHERS:
+        problems.append("SMTP_HOST is a local mail catcher; consent letters and password links would never arrive")
+    sender = (settings.smtp_from or "").strip().lower()
+    domain = sender.rsplit("@", 1)[-1] if "@" in sender else ""
+    if not domain or domain in _PLACEHOLDER_DOMAINS:
+        problems.append("SMTP_FROM is a placeholder; send from your own domain, with SPF, DKIM and DMARC set up")
     return problems
 
 

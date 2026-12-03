@@ -42,7 +42,7 @@ from app.schemas.advisor import (
     AppointmentIn,
     AppointmentOut,
     BusinessOptionOut,
-    ConsentDecisionIn,
+    ConsentAnswer,
     ConsentResultOut,
     IncomingRequestOut,
     PracticeInvitePreviewOut,
@@ -314,11 +314,11 @@ async def consent_context(db: AsyncSession, inv: EngagementInvitation, user: Cur
 
 
 async def decide(
-    db: AsyncSession, token: EmailActionToken, inv: EngagementInvitation, payload: ConsentDecisionIn,
-    user: CurrentUser, request: Request | None,
+    db: AsyncSession, token: EmailActionToken | None, inv: EngagementInvitation, payload: ConsentAnswer,
+    user: CurrentUser, request: Request | None, *, method: str = "email_link",
 ) -> ConsentResultOut:
-    """An owner answers a business-started request. ``db`` is unscoped and holds the
-    invitation row locked."""
+    """An owner answers a business-started request, through the link or in the app with a
+    code (``method``). ``db`` is unscoped and holds the invitation row locked."""
     await consent_context(db, inv, user)
     now = _now()
     firm_name = _firm_name(inv)
@@ -330,7 +330,7 @@ async def decide(
         inv.decided_at = now
         inv.decided_reason = (payload.reason or "").strip() or None
         inv.modified_by = user.id
-        await email_tokens.close_subject(db, inv.id, CONSENT, used=True)
+        await shared.close_consent_tokens(db, inv.id)
         await email_tokens.record(db, token, "refused", request=request, user_id=user.id,
                                   payload={"reason": inv.decided_reason})
         await log_audit(db, doctype=_DOCTYPE, document_id=inv.id, action="CANCEL", user_id=user.id,
@@ -374,7 +374,7 @@ async def decide(
         client_name=inv.issued_by_name or "", firm_name=firm_name, consented_by=user.id,
         consented_by_name=_name(me), consented_by_email=me.email, declared_authority=True, agreed_terms=True,
         services=chosen, starts_on=None, ends_on=None, terms_version=legal.version, terms_sha256=legal.sha256,
-        rendered_text=rendered, rendered_sha256=words.sha256(rendered), method="email_link", consented_at=now,
+        rendered_text=rendered, rendered_sha256=words.sha256(rendered), method=method, consented_at=now,
         ip_address=(request.client.host if request and request.client else None),
         user_agent=(request.headers.get("user-agent", "")[:300] if request else None),
         invitation_id=inv.id, owner=user.id, modified_by=user.id, **terms,
@@ -393,7 +393,7 @@ async def decide(
     inv.modified_by = user.id
     if me.email_verified_at is None:
         me.email_verified_at = now
-    await email_tokens.close_subject(db, inv.id, CONSENT, used=True)
+    await shared.close_consent_tokens(db, inv.id)
     await email_tokens.record(db, token, "authorised", request=request, user_id=user.id,
                               payload={"services": chosen, "include_banking": terms["include_banking"]})
     await log_audit(db, doctype=_DOCTYPE, document_id=inv.id, action="UPDATE", user_id=user.id,

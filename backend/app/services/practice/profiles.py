@@ -59,6 +59,7 @@ def _profile_out(p: PracticeProfile) -> PracticeProfileOut:
         icsi_cop_no=p.icsi_cop_no, services_offered=words.ordered(p.services_offered or []),
         accepting_clients=p.accepting_clients, listed=p.listed, can_be_listed=can_be_listed(p.kind),
         verified=p.verified_at is not None, verified_at=p.verified_at,
+        suspended=p.suspended_at is not None, suspended_reason=p.suspended_reason,
     )
 
 
@@ -147,6 +148,7 @@ async def directory(
         PracticeProfile.verified_at.is_not(None),
         PracticeProfile.accepting_clients.is_(True),
         PracticeProfile.kind.in_(("ca", "ca_cs")),
+        PracticeProfile.suspended_at.is_(None),
     )
     if wanted:
         stmt = stmt.where(PracticeProfile.services_offered.contains(wanted))
@@ -180,11 +182,13 @@ async def lookup(db: AsyncSession, identifier: str) -> DirectoryEntryOut | None:
         ).all()
         for cid in company_ids:
             if await org_type(db, cid) in PRACTICE_TYPES:
-                return entry_out(await ensure_profile(db, cid, None))
+                profile = await ensure_profile(db, cid, None)
+                return entry_out(profile) if profile.suspended_at is None else None
         return None
     key = "".join(raw.split()).upper()
     profile = await db.scalar(
-        select(PracticeProfile).where(or_(*(getattr(PracticeProfile, f) == key for f in _IDENTIFIERS))).limit(1)
+        select(PracticeProfile).where(or_(*(getattr(PracticeProfile, f) == key for f in _IDENTIFIERS)),
+                                      PracticeProfile.suspended_at.is_(None)).limit(1)
     )
     return entry_out(profile) if profile else None
 
@@ -198,6 +202,8 @@ async def get_for_business(db: AsyncSession, company_id: uuid.UUID) -> PracticeP
         if await org_type(db, company_id) not in PRACTICE_TYPES:
             raise NotFoundError("Practice not found")
         profile = await ensure_profile(db, company_id, None)
+    if profile.suspended_at is not None:  # paused after abuse reports: not to be found or chosen
+        raise NotFoundError("Practice not found")
     return profile
 
 
@@ -233,6 +239,29 @@ async def admin_verify(db: AsyncSession, company_id: uuid.UUID, verified: bool, 
     before = serialize_document(profile)
     profile.verified_at = datetime.now(UTC) if verified else None
     profile.verified_by = user.id if verified else None
+    profile.modified_by = user.id
+    await db.flush()
+    await log_audit(db, doctype="Practice Profile", document_id=profile.id, action="UPDATE", user_id=user.id,
+                    company_id=company_id, data_before=before, data_after=serialize_document(profile))
+    await db.commit()
+    return next(p for p in await admin_list(db, user) if p.company_id == company_id)
+
+
+async def admin_suspend(
+    db: AsyncSession, company_id: uuid.UUID, suspend: bool, reason: str | None, user: CurrentUser
+) -> AdminPracticeOut:
+    """Pause a practice (not listed, not found, no new requests) or lift the pause. What it
+    already has is unchanged: each business ends its own access."""
+    await _require_platform_admin(db, user)
+    profile = await db.scalar(select(PracticeProfile).where(PracticeProfile.company_id == company_id))
+    if profile is None:
+        profile = await ensure_profile(db, company_id, user.id)
+    if suspend and not (reason or "").strip():
+        raise ValidationError("Give the reason for pausing this practice", field="reason")
+    before = serialize_document(profile)
+    profile.suspended_at = datetime.now(UTC) if suspend else None
+    profile.suspended_reason = reason.strip() if suspend and reason else None
+    profile.suspended_by = user.id if suspend else None
     profile.modified_by = user.id
     await db.flush()
     await log_audit(db, doctype="Practice Profile", document_id=profile.id, action="UPDATE", user_id=user.id,

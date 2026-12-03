@@ -3,10 +3,12 @@
 > **For:** whoever tests or demonstrates how a business gives a CA / CS practice access. It covers:
 > * Phase 1: a practice asks by email, and the owner consents through a link;
 > * Phase 2: the business picks the services and the practice;
-> * Phase 3: each service gives only its own access; access can be changed, ended or resigned.
+> * Phase 3: each service gives only its own access; access can be changed, ended or resigned;
+> * Phase 4: consent in the app with an emailed code, email confirmation, password reset and team
+>   invitations by link, and reporting an unexpected request.
 >
 > Design: [CA_CS_ADVISOR_CONSENT_PLAN.md](CA_CS_ADVISOR_CONSENT_PLAN.md). Kept up to date as the
-> feature changes. Last updated 2026-12-03 (Phase 3).
+> feature changes. Last updated 2026-12-03 (Phase 4).
 
 ---
 
@@ -29,6 +31,11 @@
 | M | The owner adds a service; the practice accepts | Business, then practice | 3 |
 | N | The practice resigns | Practice | 3 |
 | O | The business is told when the practice adds people | Practice | 3 |
+| P | The owner consents in the app, with a 6-digit code instead of the link | Practice, then business | 4 |
+| Q | A new practice confirms its email address before it can send requests | Practice | 4 |
+| R | "Forgot password?", and an owner emailing a reset link to a team member | Anyone | 4 |
+| S | Inviting a team member by email: they choose their own password | Business or practice | 4 |
+| T | Reporting a request you were not expecting; the admin pauses the practice | Recipient, then admin | 4 |
 
 ## 2. One-time setup
 
@@ -51,7 +58,7 @@ PUBLIC_BASE_URL=http://127.0.0.1:5173
 
 ```bash
 cd backend && unset DATABASE_URL TEST_DATABASE_URL RLS_APP_URL RLS_OWNER_URL
-python -m alembic upgrade head          # must reach 0123_advisor_appointments
+python -m alembic upgrade head          # must reach 0125_account_links
 python -m scripts.seed_advisor_demo     # creates the demo logins below; safe to run again
 ```
 
@@ -100,6 +107,11 @@ when you create them, so this table stays true):
 |---|---|---|
 | E | `ca@kapoor.example.com` | Kapoor & Associates, a CA practice |
 | G | `founder@newshop.example.com` | New Shop Pvt Ltd, a business |
+| Q | `partner@verma.example.com` | Verma & Co, a CA practice that has not confirmed its email yet |
+| S | `asha@bharatretail.example.com` | Asha Rao, Bharat Retail's second accountant, invited by email (she chooses `Demo@12345`) |
+
+Every seeded login above has its email address already confirmed (Phase 4), so the seeded
+practices can send requests straight away. Only the sign-up addresses start unconfirmed.
 
 All addresses are under `example.com`, which never delivers real mail. Every email lands in the mail
 catcher.
@@ -341,6 +353,85 @@ Needs: a connected client of Mehta & Co (C).
 2. The owner gets **"Mehta & Co added people to your records…"** naming Arjun, who now appears
    under Advisors.
 
+### P. The owner consents in the app, with a code instead of the link
+
+Needs: Mehta & Co does not serve Coastal Stores yet (true after seeding; K uses Shah Partners).
+
+1. As `partner@mehta.example.com` → **Request access from a business** → `owner@coastalstores.example.com`,
+   **Bookkeeping** → **Send request**.
+2. Do **not** open the email link. Sign in as `owner@coastalstores.example.com` yourself → **Advisors**.
+   **Waiting for your answer** lists Mehta & Co → **Review and answer**.
+3. The same consent page opens, inside the app. Tick both declarations → **I authorise**.
+   The page asks for a code: the mailbox has **"Your code to authorise Mehta & Co"** with a 6-digit
+   code. Enter it → **Confirm and authorise**.
+   *Point out:*
+   * this is the route for a careful owner who does not click links in email: like the GST portal's
+     OTP, it still proves the owner holds the mailbox at the moment of consent;
+   * the code is valid 10 minutes, five tries; a new code replaces the old one;
+   * the code is not in the email's subject, and is never stored in clear;
+   * the certificate (I) says *"In the app, confirmed with a code emailed to the owner"*.
+4. Try a wrong code first if you like: *"That code is not right. 4 tries left."*
+5. The same works for a request the business started: when the accountant appoints an advisor (C),
+   the owner sees it under **Waiting for your answer** too, marked *Set up by …*.
+
+### Q. A new practice confirms its email address
+
+1. Sign out. **Create an account** → a **CA practice**, *Verma & Co*, `partner@verma.example.com` /
+   `Demo@12345`.
+2. A yellow bar across the top: *Confirm your email address*. The mailbox already has **"Confirm your
+   email address for OptiReach ERP"**, sent at sign-up.
+3. Before confirming: **Practice** → **Request access from a business** → any address → **Send**. It
+   is refused: *Confirm your email address before you send requests to businesses.*
+   *Point out:* a throwaway sign-up cannot be used to email businesses.
+4. Open the email's link → *Email address confirmed*. Back in the app the bar is gone and the
+   request goes through.
+5. **Email me a link** on the bar replaces the earlier link (not twice within two minutes).
+
+### R. Forgot password, and a reset link for a team member
+
+1. Sign out → **Forgot password?** → `accounts@bharatretail.example.com` → **Email me a link**.
+   *Point out:* an address with no account gets the same answer, so the page cannot be used to find
+   out who has an account.
+2. The mailbox has **"Reset your OptiReach ERP password"**. Open it → choose a new password (use
+   `Demo@12345` again, so the login table stays true) → you land on sign-in with *Your password was
+   changed*.
+3. The link works once and for one hour, and resetting signs the account out on every device.
+4. As `owner@bharatretail.example.com` → **Team** → the accountant's row → **Email reset link**. The
+   accountant gets the same email; nothing changes until they use it. **Temporary password** is still
+   there for someone without email access.
+
+### S. Inviting a team member by email
+
+1. As `owner@bharatretail.example.com` → **Team** → **+ Add member** → *Asha Rao*,
+   `asha@bharatretail.example.com`, **Accountant**. *How they get in:* **Email them an invitation**
+   (the default) → **Add and send invitation**.
+2. Her row reads *Invited, not joined yet*, with **Resend invitation**. Nobody can sign in as her yet:
+   there is no password anyone knows.
+3. Sign out. The mailbox has **"… invited you to join Bharat Retail Pvt Ltd …"** → **Accept and choose a
+   password** → `Demo@12345` twice → **Join and sign in**. She lands in Bharat Retail as an accountant,
+   with her email already confirmed.
+4. Back as the owner, her row no longer says *Invited*.
+   *Point out:* before Phase 4 the owner had to choose a password and hand it over; now nobody but
+   Asha ever knows it.
+
+### T. Reporting a request you were not expecting
+
+1. As `partner@iyer.example.com` → **Request access from a business** → `stranger@nowhere.example.com`,
+   **Secretarial** → **Send request**.
+2. In the mailbox, the letter's small print ends *"…or report it"*. Open that link (no sign-in) →
+   **Report a request you were not expecting** → a reason → **Report and decline**.
+3. The practice's **Access requests** shows *Declined*, and its email says only that the request was
+   declined: it is never told who reported it, or that it was reported.
+4. Sign in as `admin@example.com` → **Setup → Practice verification**. **Reports from businesses**
+   lists it, and Iyer Associates shows *1 open report*.
+   * **Dismiss**, or
+   * **Pause the practice** (give a reason). Iyer Associates is then marked *Paused*: it no longer
+     appears in the list or in lookups, cannot be appointed, and its **Send request** is refused. What it
+     already has is unchanged; each business ends its own access.
+5. **Lift the pause** on its row restores it.
+   *Point out:* three reports in 30 days pause a practice's sending by themselves until the admin
+   looks.
+
 ## 5. Repeating a scenario
 
 The seed script does not undo a demo. To run one again:
@@ -352,6 +443,9 @@ The seed script does not undo a demo. To run one again:
 * **E and G (sign-up from a link):** the address now has an account. Use a new address, e.g.
   `ca2@kapoor.example.com` or `founder2@newshop.example.com`.
 * **B:** as the admin, click **Remove check**, then **Mark checked** again.
+* **P:** send another request to a business the practice does not serve yet, or end access first.
+* **Q and S:** use a new address, e.g. `partner2@verma.example.com` or `ravi@bharatretail.example.com`.
+* **T:** after **Pause**, use **Lift the pause** so the practice can be used in other scenarios.
 * **Clear the mailbox** with **Clear all** at 127.0.0.1:8025.
 
 ## 6. Known limits to mention in a demo
@@ -361,11 +455,11 @@ The seed script does not undo a demo. To run one again:
 * A practice cannot yet *propose* more services to a business it already serves; the owner adds
   them (M).
 * Terms v1.0 and the email wording await legal review before real firms use them.
-* Production email is not configured. Locally every email goes to the mail catcher.
+* Production email is not configured. Locally every email goes to the mail catcher. A production
+  deployment now refuses to start with a local mail host or an `example.com` sender (plan §17.4).
 * The certificate PDF needs WeasyPrint (Docker image only).
-* Consent inside the app with a one-time code (instead of the emailed link) is Phase 4. Until then
-  the owner uses the link, or **Email me the link again** / **Email the owners again** under
-  Advisors.
+* A report can be made only from a practice's own request letter. A business-started request is
+  answered by its owner (decline), not reported.
 
 ## 7. If something does not work
 
@@ -376,6 +470,8 @@ The seed script does not undo a demo. To run one again:
 | Thrown back to the sign-in page at random | The sign-in rate limit; start the backend with `AUTH_RATE_LIMIT_ENABLED=false` |
 | "This link has expired / a newer link was sent" | Use the newest email, or **Email me the link again** under Advisors |
 | "Signed in as someone else" | The link belongs to another login; use **Sign out and sign in as that account** |
-| Errors mentioning a missing column | The database is behind: `cd backend && python -m alembic upgrade head` (Phase 3 needs `0124_service_shaped_access`) |
+| Errors mentioning a missing column | The database is behind: `cd backend && python -m alembic upgrade head` (Phase 4 needs `0125_account_links`) |
+| A seeded practice's **Send request** says to confirm the email | The demo seed ran before Phase 4: run `python -m scripts.seed_advisor_demo` again (it confirms every demo login) |
+| No code arrives in P | The mail catcher is not running; the page then says it could not email the code |
 | A GST-only practice cannot open GST Returns | The database is behind 0124, or the practice was given access before Phase 3 by code; appoint it again |
 | `seed_advisor_demo` says a name is taken | Another organisation already uses that name; rename it in `backend/scripts/seed_advisor_demo.py` |

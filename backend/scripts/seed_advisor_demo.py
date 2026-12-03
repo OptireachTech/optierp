@@ -120,14 +120,18 @@ async def _team(client: AsyncClient, admin_headers: dict, member: dict) -> str:
 
 
 async def _clear_forced_change(emails: list[str]) -> None:
-    """Demo logins should open straight into the app, not the change-password screen."""
-    from sqlalchemy import update
+    """Demo logins should open straight into the app: not the change-password screen, and
+    with the address confirmed (Phase 4), so the demo practices can send requests. The sign-up
+    demo (scenario P) uses fresh addresses to show confirmation itself."""
+    from sqlalchemy import func, update
 
     from app.core.database import async_session_factory
     from app.models.core import User
 
     async with async_session_factory() as db:
         await db.execute(update(User).where(User.email.in_(emails)).values(must_change_password=False))
+        await db.execute(update(User).where(User.email.in_(emails), User.email_verified_at.is_(None))
+                         .values(email_verified_at=func.now()))
         await db.commit()
 
 
@@ -199,7 +203,10 @@ async def main() -> None:
                 report.append((b["org_name"], m["profile"].capitalize(), m["email"], await _team(client, headers, m)))
                 team_emails.append(m["email"])
 
-    await _clear_forced_change(team_emails)
+    confirmed = team_emails + [email for _org, _role, email, _state in report]
+    if admin is not None:  # the platform admin is a demo login too
+        confirmed.append(args.admin_email)
+    await _clear_forced_change(confirmed)
     print(f"\nDemo accounts (password for all: {PASSWORD})\n")
     print(f"{'Organisation':<22} {'Role':<11} {'Email':<38} State")
     for org, role, email, state in report:

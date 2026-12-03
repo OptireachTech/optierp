@@ -31,17 +31,24 @@ pytestmark = pytest.mark.asyncio
 LINK = re.compile(r"/consent#t=([A-Za-z0-9_\-]+)")
 
 
-@pytest_asyncio.fixture()
-async def outbox(monkeypatch):
+def capture_mail(monkeypatch, *, skip_verification: bool) -> list[dict]:
     sent: list[dict] = []
 
     async def fake_send(to, subject, body, *, html=False, attachments=None, text_body=None):
+        if skip_verification and subject.startswith("Confirm your email address"):
+            return None  # sign-up's confirmation email (Phase 4): not what these suites read
         sent.append({"to": list(to), "subject": subject, "body": body, "text": text_body or body,
                      "attachments": attachments or []})
         return None
 
     monkeypatch.setattr("app.services.email.send_email", fake_send)
+    monkeypatch.setattr("app.services.account_links.send_email", fake_send)
     return sent
+
+
+@pytest_asyncio.fixture()
+async def outbox(monkeypatch):
+    return capture_mail(monkeypatch, skip_verification=True)
 
 
 def _link(outbox, to: str) -> str:

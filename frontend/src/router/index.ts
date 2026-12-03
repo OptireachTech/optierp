@@ -75,6 +75,39 @@ const routes: RouteRecordRaw[] = [
     component: () => import("@/views/consent/ConsentView.vue"),
     meta: { public: true },
   },
+  // The same consent page opened from Advisors, without the emailed link (Phase 4, plan D2).
+  // Signed in; authorising asks for a code emailed to the owner a moment before.
+  {
+    path: "/consent/request/:id",
+    name: "consent-in-app",
+    component: () => import("@/views/consent/ConsentView.vue"),
+  },
+  // Emailed account links (Phase 4). Public: the person may not be signed in, or may have
+  // no password yet. The token rides in the fragment, as on /consent.
+  {
+    path: "/forgot-password",
+    name: "forgot-password",
+    component: () => import("@/views/auth/ForgotPasswordView.vue"),
+    meta: { public: true },
+  },
+  {
+    path: "/reset-password",
+    name: "reset-password",
+    component: () => import("@/views/auth/ResetPasswordView.vue"),
+    meta: { public: true },
+  },
+  {
+    path: "/verify-email",
+    name: "verify-email",
+    component: () => import("@/views/auth/VerifyEmailView.vue"),
+    meta: { public: true },
+  },
+  {
+    path: "/join",
+    name: "join",
+    component: () => import("@/views/auth/JoinView.vue"),
+    meta: { public: true },
+  },
   // A business's emailed invitation to a practice not yet on the platform (plan §6.6). Public,
   // like /consent: it says who is asking before sign-in; claiming needs the invited account.
   {
