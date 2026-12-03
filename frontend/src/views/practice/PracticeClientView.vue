@@ -4,6 +4,7 @@
 // the client's books (switching company) or the client's secretarial record.
 import { computed, onMounted, reactive, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
+import { api } from "@/api/client";
 import { useOrganisationStore } from "@/stores/organisation";
 import { clientTeam, setClientTeam, usePracticeStore } from "@/stores/practice";
 import type { ClientTeamMember } from "@/types/organisation";
@@ -138,6 +139,21 @@ async function setClientStatus(status: string): Promise<void> {
 
 // --- who works on this client (partners assign; section 12.3) -----------------------
 const org = useOrganisationStore();
+
+// --- resigning from a connected business (docs/CA_CS_ADVISOR_CONSENT_PLAN.md §6.7) ------
+const resigning = ref(false);
+const resignReason = ref("");
+const resignError = ref("");
+async function resign(): Promise<void> {
+  resignError.value = "";
+  try {
+    await api.post(`/practice/clients/${clientId}/resign`, { reason: resignReason.value.trim() });
+    resigning.value = false;
+    client.value = await store.getClient(clientId);
+  } catch (e) {
+    resignError.value = (e as ErrorEnvelope).detail ?? "Could not resign";
+  }
+}
 const isSelf = computed(() => client.value?.relationship === "self");
 const team = ref<ClientTeamMember[]>([]);
 const teamSaving = ref(false);
@@ -491,6 +507,27 @@ onMounted(async () => {
           <div><dt class="text-xs text-gray-500">Books</dt><dd>{{ client.books_company_id ? "Created" : "None (no books services)" }}</dd></div>
           <div><dt class="text-xs text-gray-500">Secretarial record</dt><dd>{{ client.secretarial_entity_id ? "Created" : "None" }}</dd></div>
         </dl>
+        <div v-if="!editing && client.relationship === 'connected' && org.isAdmin" class="mt-5 border-t border-gray-100 pt-4"
+             data-testid="resign-section">
+          <template v-if="client.status === 'archived'">
+            <p class="text-sm text-gray-600">Your access to this business has ended.</p>
+          </template>
+          <template v-else-if="!resigning">
+            <button class="text-sm text-red-600 hover:underline" data-testid="resign-open" @click="resigning = true">
+              Resign as this business's advisor</button>
+            <p class="mt-1 text-xs text-gray-500">Ends your practice's access at once. The business is told, with your reason.</p>
+          </template>
+          <template v-else>
+            <label class="block text-sm"><span class="font-medium text-gray-700">Reason (shared with the business) *</span>
+              <textarea v-model="resignReason" rows="2" class="form-input mt-1" data-testid="resign-reason" /></label>
+            <p v-if="resignError" class="mt-2 rounded-md bg-red-50 p-2 text-sm text-red-700">{{ resignError }}</p>
+            <div class="mt-2 flex gap-2">
+              <button class="rounded-md bg-red-600 px-3 py-1.5 text-sm text-white disabled:opacity-50"
+                      :disabled="resignReason.trim().length < 3" data-testid="resign-confirm" @click="resign">Resign</button>
+              <button class="text-sm text-gray-600 hover:underline" @click="resigning = false">Back</button>
+            </div>
+          </template>
+        </div>
         <form v-else class="grid gap-4 sm:grid-cols-2" data-testid="details-form" @submit.prevent="saveDetails">
           <label class="block text-sm">
             <span class="font-medium text-gray-700">Constitution</span>

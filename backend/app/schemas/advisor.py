@@ -6,7 +6,7 @@ docs/CA_CS_ADVISOR_CONSENT_PLAN.md §6.3, §6.5, §8 (Phase 1).
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal
 
 from pydantic import BaseModel, EmailStr, Field, field_validator
@@ -91,10 +91,6 @@ class ConsentDetailsOut(BaseModel):
     recipient: str = pii_field()
     message: str | None
     services: list[ServiceAccessOut]
-    # Shown, and stored in the consent text, when GST / TDS / ITR are chosen without
-    # bookkeeping: in this version they need the same access as bookkeeping (plan §7).
-    shared_access_note: str
-    shared_access_services: list[str]
     include_banking: bool
     banking_included: str
     banking_excluded: str
@@ -220,6 +216,8 @@ class AppointmentIn(BaseModel):
     practice_company_id: uuid.UUID | None = None
     invite: InviteIn | None = None
     message: str | None = Field(default=None, max_length=1000)
+    # Phase 3: add services to this live engagement (its practice accepts, as for a new one).
+    amends_engagement_id: uuid.UUID | None = None
 
     @field_validator("services")
     @classmethod
@@ -233,6 +231,7 @@ class AppointmentOut(BaseModel):
     id: uuid.UUID
     reference: str
     flow: str
+    amends: bool = False
     firm_name: str
     firm_kind: str
     firm_invited: bool
@@ -252,6 +251,8 @@ class IncomingRequestOut(BaseModel):
     id: uuid.UUID
     reference: str
     business_name: str
+    # True when it adds services to a client you already serve.
+    amends: bool = False
     services: list[str]
     include_banking: bool
     access: list[str]
@@ -286,3 +287,20 @@ class AdminPracticeOut(PracticeProfileOut):
 
 class VerifyIn(BaseModel):
     verified: bool = True
+
+
+# --- Phase 3: changing a live engagement (plan §6.7) ------------------------------------
+
+
+class AdvisorChangeIn(BaseModel):
+    """The owner narrows a live engagement: fewer services, bank statements off, or an end
+    date. Adding a service goes through a new request the practice accepts."""
+
+    services: list[Service] = Field(min_length=1)
+    include_banking: bool = False
+    # Only applied when sent; null removes the end date.
+    ends_on: date | None = None
+
+
+class ResignIn(BaseModel):
+    reason: str = Field(min_length=3, max_length=500)

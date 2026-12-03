@@ -142,8 +142,7 @@ const issued = ref<AccessRequest | null>(null);
 const connectError = ref("");
 const requests = ref<AccessRequest[]>([]);
 const requestError = ref("");
-const BOOKS_SERVICES: Service[] = ["books", "gst", "tds", "itr"];
-const needsBanking = computed(() => connectServices.value.some((s) => BOOKS_SERVICES.includes(s)));
+const needsBanking = computed(() => connectServices.value.includes("books"));
 
 const REQUEST_BADGE: Record<string, { label: string; cls: string }> = {
   pending: { label: "Waiting for the owner", cls: "bg-amber-100 text-amber-800" },
@@ -322,7 +321,9 @@ onMounted(async () => {
            :data-testid="`incoming-${r.business_name}`">
         <div class="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <div class="font-semibold text-gray-900">{{ r.business_name }}</div>
+            <div class="font-semibold text-gray-900">{{ r.business_name }}
+              <span v-if="r.amends" class="ml-1 rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-800">Adds services</span>
+            </div>
             <div class="text-xs text-gray-500">
               {{ r.services.map((s) => SERVICE_LABEL[s as Service] ?? s).join(", ") }} · {{ r.reference }}
               <template v-if="r.consented_by"> · consent by {{ r.consented_by }} ({{ r.consent_reference }})</template>

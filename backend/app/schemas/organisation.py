@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal
 
 from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
@@ -138,6 +138,9 @@ class AdvisorOut(BaseModel):
     services: list[str] = Field(default_factory=list)
     services_recorded: bool = False
     consent_reference: str | None = None
+    firm_company_id: uuid.UUID | None = None
+    include_banking: bool = False
+    ends_on: date | None = None
 
 
 class AdvisorEndIn(BaseModel):

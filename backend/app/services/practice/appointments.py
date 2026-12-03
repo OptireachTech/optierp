@@ -55,6 +55,7 @@ from app.services.practice import access_requests as shared
 from app.services.practice import advisor_emails as emails
 from app.services.practice import advisor_text as words
 from app.services.practice import profiles
+from app.services.secretarial import engagement as engagement_service
 
 CONSENT = shared.PURPOSE
 INVITE = "practice_invite"
@@ -117,7 +118,8 @@ def _out(inv: EngagementInvitation) -> AppointmentOut:
     if status == "pending" and inv.expires_at <= _now():
         status = "expired"
     return AppointmentOut(
-        id=inv.id, reference=words.request_reference(inv.id), flow=inv.flow, firm_name=_firm_name(inv),
+        id=inv.id, reference=words.request_reference(inv.id), flow=inv.flow, amends=inv.amends_engagement_id is not None,
+        firm_name=_firm_name(inv),
         firm_kind=words.firm_kind_label(_firm_kind(inv)), firm_invited=inv.addressed_to_company_id is None,
         services=words.ordered(inv.services or []), include_banking=inv.include_banking, status=status,
         stage=inv.stage if status == "pending" else None, requested_by=inv.requested_by_name,
@@ -140,6 +142,22 @@ async def create(db: AsyncSession, isolated: AsyncSession, payload: AppointmentI
         raise ValidationError("Income tax in this version covers companies (ITR-6) only", field="services")
     if "secretarial" in services and constitution not in ("company", "llp"):
         raise ValidationError("Secretarial compliance applies to companies and LLPs only", field="services")
+    amending: Engagement | None = None
+    if payload.amends_engagement_id is not None:
+        # Adding services to a live grant (plan §6.7): same consent and acceptance as a new one.
+        from app.services.practice.engagement_changes import current_services  # noqa: PLC0415
+
+        amending = await db.get(Engagement, payload.amends_engagement_id)
+        if amending is None or amending.client_company_id != company_id or amending.status != "active":
+            raise NotFoundError("Advisor not found")
+        current = current_services(amending)
+        if not set(current) <= set(services):
+            raise ValidationError("Keep the services they already have; to remove one, use Change access",
+                                  field="services")
+        adds_banking = payload.include_banking and not amending.include_banking and "books" in services
+        if set(services) == set(current) and not adds_banking:
+            raise ValidationError("Choose at least one service they do not have yet", field="services")
+        payload = payload.model_copy(update={"practice_company_id": amending.firm_company_id, "invite": None})
     if (payload.practice_company_id is None) == (payload.invite is None):
         raise ValidationError("Choose a practice, or invite one by email", field="practice_company_id")
 
@@ -166,7 +184,7 @@ async def create(db: AsyncSession, isolated: AsyncSession, payload: AppointmentI
         live = await db.scalar(select(Engagement.id).where(
             Engagement.entity_id == entity_id, Engagement.firm_company_id == profile.company_id,
             Engagement.status.in_(LIVE)))
-        if live:
+        if live and amending is None:
             raise ValidationError(f"{profile.display_name} already has access. To change what they can do, end "
                                   "their access under Advisors and appoint them again.")
         open_request = await db.scalar(select(EngagementInvitation.id).where(
@@ -176,7 +194,8 @@ async def create(db: AsyncSession, isolated: AsyncSession, payload: AppointmentI
         if open_request:
             raise ValidationError(f"There is already an open request to {profile.display_name}")
         fields = {"flow": "business_request", "addressed_to_company_id": profile.company_id,
-                  "addressed_to_name": profile.display_name, "addressed_to_kind": profile.kind}
+                  "addressed_to_name": profile.display_name, "addressed_to_kind": profile.kind,
+                  "amends_engagement_id": amending.id if amending else None}
     else:
         assert payload.invite is not None
         email = str(payload.invite.email).strip().lower()
@@ -224,7 +243,7 @@ async def send_owner_letters(
             firm_invited=inv.addressed_to_company_id is None, requested_by=inv.requested_by_name or "Your team",
             services=inv.services or [], include_banking=inv.include_banking, message=inv.message,
             link=emails.consent_link(raw), link_expires=token.expires_at, reference=words.request_reference(inv.id),
-            reminder=reminder,
+            reminder=reminder, amending=inv.amends_engagement_id is not None,
         )
         log = await shared._send_as(db, inv.issued_by_company_id, to=[owner.email], subject=subject, body=html,
                                     html=True, text_body=text, reference_doctype=_DOCTYPE, reference_id=inv.id,
@@ -429,9 +448,7 @@ async def _consent(db: AsyncSession, consent_id: uuid.UUID | None) -> AdvisorCon
 def _access_lines(services: list[str], include_banking: bool) -> list[str]:
     chosen = words.ordered(services)
     lines = [f"{words.SERVICE_LABELS[s]}: {words.SERVICE_ACCESS[s]}" for s in chosen]
-    if words.shows_shared_access_note(chosen):
-        lines.append(words.SHARED_ACCESS_NOTE)
-    if set(chosen) & words.BOOKS_SERVICES:
+    if "books" in chosen:
         lines.append(words.BANKING_INCLUDED if include_banking else words.BANKING_EXCLUDED)
     return lines
 
@@ -448,6 +465,7 @@ async def incoming(db: AsyncSession, user: CurrentUser) -> list[IncomingRequestO
         consent = await _consent(db, inv.consent_id)
         out.append(IncomingRequestOut(
             id=inv.id, reference=words.request_reference(inv.id), business_name=inv.issued_by_name or "",
+            amends=inv.amends_engagement_id is not None,
             services=words.ordered(inv.services or []), include_banking=inv.include_banking,
             access=_access_lines(inv.services or [], inv.include_banking), message=inv.message,
             consented_by=consent.consented_by_name if consent else None,
@@ -478,6 +496,8 @@ async def accept(db: AsyncSession, isolated: AsyncSession, request_id: uuid.UUID
     assert inv is not None
     if inv.addressed_to_company_id != firm_id or inv.status != "pending" or inv.stage != "awaiting_firm":
         raise ValidationError("This request is no longer open")
+    if inv.amends_engagement_id is not None:
+        return await _apply_amendment(isolated, inv, user)
     engagement = await invitation_service.redeem_invitation(
         isolated, inv, entity_id=None, grant_to_user_ids=[user.id], user=user, services=inv.services, commit=False)
     # The session is now scoped to the business, which owns both the grant and the consent.
@@ -493,6 +513,48 @@ async def accept(db: AsyncSession, isolated: AsyncSession, request_id: uuid.UUID
     if consent is not None:
         await _notify_live(isolated, inv, consent, accepted_by=user)
     return engagement.id
+
+
+async def _apply_amendment(db: AsyncSession, inv: EngagementInvitation, user: CurrentUser) -> uuid.UUID:
+    """The practice accepts new services on a grant it already holds: the grant takes exactly
+    the terms the owner consented to, the new consent record replaces the old one, and roles
+    are re-projected at once."""
+    await set_company_context(db, inv.issued_by_company_id)
+    grant = await db.get(Engagement, inv.amends_engagement_id)
+    if grant is None or grant.status != "active" or grant.firm_company_id != user.company_id:
+        raise ValidationError("The access this request adds to has ended. Ask the business to appoint you again.")
+    now = _now()
+    before = serialize_document(grant)
+    previous_consent = grant.consent_id
+    grant.services = list(inv.services or [])
+    grant.scope = inv.scope
+    grant.secretarial_access = inv.secretarial_access
+    grant.financial_access = inv.financial_access
+    grant.include_banking = inv.include_banking
+    grant.consent_id = inv.consent_id
+    grant.modified_by = user.id
+    grant.projected_roles = await engagement_service._project_roles(db, grant)
+    consent = await _consent(db, inv.consent_id)
+    if consent is not None:
+        consent.engagement_id = grant.id
+    old = await _consent(db, previous_consent)
+    if old is not None and old.superseded_by is None and consent is not None:
+        old.superseded_by = consent.id
+    inv.status = "redeemed"
+    inv.redeemed_at = now
+    inv.redeemed_by_company_id = user.company_id
+    inv.engagement_id = grant.id
+    inv.stage = None
+    inv.decided_at = now
+    inv.modified_by = user.id
+    await db.flush()
+    await log_audit(db, doctype="Engagement", document_id=grant.id, action="UPDATE", user_id=user.id,
+                    company_id=inv.issued_by_company_id, data_before=before, data_after=serialize_document(grant))
+    await email_tokens.close_subject(db, inv.id, INVITE, used=True)
+    await db.commit()
+    if consent is not None:
+        await _notify_live(db, inv, consent, accepted_by=user)
+    return grant.id
 
 
 async def decline(db: AsyncSession, request_id: uuid.UUID, reason: str | None, user: CurrentUser) -> None:

@@ -153,6 +153,9 @@ class Engagement(Base, DocumentMixin):
     # grants made before consent records existed, or through a connection code.
     services: Mapped[list[str] | None] = mapped_column(JSONB)
     consent_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    # The 30-day notice before ``ends_on`` goes out once (migration 0124); cleared when the
+    # end date changes.
+    renewal_notified_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
 
     notes: Mapped[str | None] = mapped_column(Text)
 
@@ -272,6 +275,10 @@ class EngagementInvitation(Base, DocumentMixin):
     invited_name: Mapped[str | None] = mapped_column(String(200))
     stage: Mapped[str | None] = mapped_column(String(20))
     requested_by_name: Mapped[str | None] = mapped_column(String(300))
+    # Adds services to this live engagement instead of creating one (migration 0124, plan §6.7).
+    amends_engagement_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("engagements.id", ondelete="SET NULL")
+    )
 
 
 TRANSFER_OFFER_STATUSES = ("pending", "accepted", "withdrawn", "expired")

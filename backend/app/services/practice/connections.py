@@ -127,6 +127,10 @@ async def sync_connected(db: AsyncSession, firm_id: uuid.UUID, user: CurrentUser
         elif row is not None and e.status == "ended" and row.status != "archived":
             row.status = "archived"
             changed = True
+        elif row is not None and e.status in ("active", "suspended") and e.services                 and list(row.services or []) != list(e.services):
+            # The owner narrowed the access, or added a service the practice accepted (§6.7).
+            row.services = list(e.services)
+            changed = True
     if changed:
         await db.commit()
 
@@ -197,6 +201,7 @@ async def list_advisors(db: AsyncSession, user: CurrentUser) -> list[AdvisorOut]
             since=g.accepted_at, services=list(g.services or _SERVICES_FOR_SCOPE.get(g.scope, [])),
             services_recorded=g.services is not None,
             consent_reference=references.get(g.consent_id) if g.consent_id else None,
+            firm_company_id=g.firm_company_id, include_banking=g.include_banking, ends_on=g.ends_on,
         ))
     return out
 

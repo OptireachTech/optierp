@@ -52,10 +52,8 @@ const CLOSED: Record<Exclude<ConsentState, "open">, { title: string; body: strin
 };
 
 const business = computed(() => details.value?.businesses.find((b) => b.company_id === companyId.value) ?? null);
-const booksChosen = computed(() => chosen.value.some((s) => ["books", "gst", "tds", "itr"].includes(s)));
-const showSharedNote = computed(
-  () => chosen.value.some((s) => details.value?.shared_access_services.includes(s)) && !chosen.value.includes("books"),
-);
+// Bank statements come only with bookkeeping, the work that reconciles them (Phase 3).
+const booksChosen = computed(() => chosen.value.includes("books"));
 const canAuthorise = computed(
   () => !!companyId.value && chosen.value.length > 0 && declaredAuthority.value && agreedTerms.value && !busy.value,
 );
@@ -304,9 +302,6 @@ watch(
                    @change="toggle(s.key)" />
             <span><b class="text-gray-900">{{ s.label }}</b><br /><span class="text-gray-700">{{ s.access }}</span></span>
           </label>
-          <p v-if="showSharedNote" class="mt-3 rounded-md bg-amber-50 p-3 text-sm text-amber-900" data-testid="consent-shared-note">
-            {{ details.shared_access_note }}
-          </p>
           <label v-if="booksChosen && details.include_banking" class="mt-3 flex items-start gap-3 text-sm">
             <input v-model="banking" type="checkbox" class="mt-1" data-testid="consent-banking" />
             <span><b class="text-gray-900">Bank statements and payment details</b><br />

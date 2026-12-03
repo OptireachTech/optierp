@@ -31,18 +31,14 @@ SERVICE_LABELS = {
 SERVICE_ACCESS = {
     "books": "Read every transaction in your accounts; record, import, cancel and correct entries; "
              "maintain customers, suppliers, items and fixed assets. Cannot delete records.",
-    "gst": "Prepare GST returns (GSTR-1 and GSTR-3B) and reconcile GSTR-2B from your books.",
-    "tds": "Prepare TDS returns and challans from your books.",
-    "itr": "Compute income tax and prepare the income-tax return.",
+    "gst": "Read your books, and prepare your GST returns (GSTR-1, GSTR-3B and the others that apply) and "
+           "the GSTR-2B reconciliation. Cannot record or change entries.",
+    "tds": "Read your books, and prepare your TDS returns (Form 26Q) and Form 16A. Cannot record or change entries.",
+    "itr": "Read your books, and prepare your income-tax computation and return. Cannot record or change entries.",
     "secretarial": "Full access to statutory registers, meetings and filings for your entity. "
                    "No access to change your accounts.",
 }
 
-SHARED_ACCESS_NOTE = (
-    "In this version, GST, TDS and income-tax work uses the same access as bookkeeping: the firm "
-    "will be able to read every transaction and record, cancel and correct entries, even though "
-    "you have not chosen bookkeeping."
-)
 
 BANKING_INCLUDED = "Bank statements and payment details are included."
 BANKING_EXCLUDED = "Bank statements and payment details are excluded."
@@ -76,23 +72,23 @@ def firm_kind_label(kind: str | None) -> str:
 
 
 def terms_for(services: Iterable[str], include_banking: bool) -> dict:
-    """The engagement terms a set of services needs (the same mapping the connection code
-    used). Banking only exists alongside accounting work."""
+    """The engagement terms a set of services needs.
+
+    Phase 3: only "Bookkeeping" writes (``ledger_write``). GST, TDS and income-tax work read
+    the books (``ledger_read``), and ``engagement.roles_for`` adds one role per return service.
+    Bank statements come only with bookkeeping, which is the work that reconciles them.
+    """
     chosen = set(services)
-    books = bool(chosen & BOOKS_SERVICES)
+    accounting = bool(chosen & BOOKS_SERVICES)
     secretarial = "secretarial" in chosen
-    scope = "both" if books and secretarial else ("accounting" if books else "secretarial")
+    scope = "both" if accounting and secretarial else ("accounting" if accounting else "secretarial")
+    books = "books" in chosen
     return {
         "scope": scope,
         "secretarial_access": "write",
-        "financial_access": "ledger_write" if books else "none",
+        "financial_access": ("ledger_write" if books else "ledger_read") if accounting else "none",
         "include_banking": bool(books and include_banking),
     }
-
-
-def shows_shared_access_note(services: Iterable[str]) -> bool:
-    chosen = set(services)
-    return bool(chosen & {"gst", "tds", "itr"}) and "books" not in chosen
 
 
 def mask_email(email: str) -> str:
@@ -135,9 +131,7 @@ def render_authorisation(
         "Services and access:",
         *[f"- {SERVICE_LABELS[s]}: {SERVICE_ACCESS[s]}" for s in chosen],
     ]
-    if shows_shared_access_note(chosen):
-        lines += ["", f"Note: {SHARED_ACCESS_NOTE}"]
-    if chosen and set(chosen) & BOOKS_SERVICES:
+    if "books" in chosen:
         lines += ["", BANKING_INCLUDED if include_banking else BANKING_EXCLUDED]
     lines += [
         "",

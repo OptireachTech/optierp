@@ -419,8 +419,6 @@ async def details(db: AsyncSession, raw: str, user: CurrentUser, request: Reques
         message=inv.message,
         services=[ServiceAccessOut(key=s, label=words.SERVICE_LABELS[s], access=words.SERVICE_ACCESS[s])
                   for s in services],
-        shared_access_note=words.SHARED_ACCESS_NOTE,
-        shared_access_services=["gst", "tds", "itr"],
         include_banking=inv.include_banking,
         banking_included=words.BANKING_INCLUDED,
         banking_excluded=words.BANKING_EXCLUDED,

@@ -138,6 +138,24 @@ async def get_field_clearance(
     return can_read_pii, can_read_restricted
 
 
+def require_any_permission(*pairs: tuple[str, str]):
+    """FastAPI dependency factory: 403 unless the user holds at least one of the
+    ``(doctype, action)`` permissions. For screens two kinds of user share, e.g. the GST
+    settings a GST advisor must read but only the business may change."""
+
+    async def _check(
+        current_user: Annotated[CurrentUser, Depends(get_current_user)],
+        db: Annotated[AsyncSession, Depends(get_tenant_db)],
+    ) -> CurrentUser:
+        for doctype, action in pairs:
+            if await has_permission(db, current_user, doctype, action):
+                return current_user
+        wanted = " or ".join(f"'{a}' on {d}" for d, a in pairs)
+        raise PermissionDeniedError(f"Insufficient permissions: requires {wanted}")
+
+    return _check
+
+
 def require_permission(doctype: str, action: str):
     """FastAPI dependency factory: 403 unless the user holds the permission."""
 

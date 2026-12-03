@@ -1,9 +1,12 @@
 # Advisor consent and appointment: test and demo guide
 
-> **For:** whoever tests or demonstrates how a business gives a CA / CS practice access. Covers Phase 1
-> (a practice asks by email, the owner consents through a link) and Phase 2 (the business picks the
-> services and the practice). Design: [CA_CS_ADVISOR_CONSENT_PLAN.md](CA_CS_ADVISOR_CONSENT_PLAN.md).
-> Kept up to date as the feature changes. Last updated 2026-12-03 (Phase 2).
+> **For:** whoever tests or demonstrates how a business gives a CA / CS practice access. It covers:
+> * Phase 1: a practice asks by email, and the owner consents through a link;
+> * Phase 2: the business picks the services and the practice;
+> * Phase 3: each service gives only its own access; access can be changed, ended or resigned.
+>
+> Design: [CA_CS_ADVISOR_CONSENT_PLAN.md](CA_CS_ADVISOR_CONSENT_PLAN.md). Kept up to date as the
+> feature changes. Last updated 2026-12-03 (Phase 3).
 
 ---
 
@@ -20,7 +23,12 @@
 | G | A practice asks someone who is not on the platform; they create their business from the link | Practice | 1 |
 | H | Saying no: the owner declines, the practice declines | Either | 1 and 2 |
 | I | Ending access and the certificate of consent | Business | 1 and 2 |
-| J | Reminders and expiry (the daily job) | System | 1 and 2 |
+| J | Reminders and expiry (the daily jobs) | System | 1, 2 and 3 |
+| K | Each service reaches only its own work: GST returns cannot post entries | Business, then practice | 3 |
+| L | The owner removes a service and sets an end date | Business | 3 |
+| M | The owner adds a service; the practice accepts | Business, then practice | 3 |
+| N | The practice resigns | Practice | 3 |
+| O | The business is told when the practice adds people | Practice | 3 |
 
 ## 2. One-time setup
 
@@ -124,7 +132,8 @@ Run them in this order the first time; each lists what it needs. To repeat one, 
 
 1. Sign in as `accounts@bharatretail.example.com` → **Setup → Advisors** → **Appoint an advisor**.
 2. **Step 1, services:** tick **Bookkeeping** and **GST**. Each shows exactly what it allows.
-   **Continue**.
+   *Point out:* GST returns *reads* the books and cannot record or change entries; only Bookkeeping
+   can. **Continue**.
 3. **Step 2, the practice:** the **Find on OptiReach ERP** tab lists Mehta & Co (and Shah Partners
    after B), sorted by name, each marked "ICAI numbers checked".
    *Point out:* no ranking or ratings; the footer links to ICAI's own CA Connect. Select
@@ -208,9 +217,10 @@ Run them in this order the first time; each lists what it needs. To repeat one, 
 3. In the mailbox, open **"Action required: authorise M/s Shah Partners…"** → **Open consent link**,
    and sign in as `owner@deccanfoods.example.com`.
 4. On the consent page:
-   * **Untick Bookkeeping.** A yellow note appears: in this version GST, TDS and income-tax work
-     needs the same access as bookkeeping. This is the honest Phase 1 wording.
-   * Tick Bookkeeping again, then untick **TDS** and **Bank statements**.
+   * Each service says what it allows: GST and TDS returns read the books and cannot post; only
+     Bookkeeping can.
+   * Untick **TDS** and **Bank statements**. (Bank statements appear only while Bookkeeping is
+     ticked: they come with bookkeeping, the work that reconciles them.)
    * Tick both declarations → **I authorise**.
    * **Access given**: it starts at once, because the practice asked.
 5. Back as the Shah partner: Deccan Foods is a connected client with Bookkeeping and GST only. The
@@ -248,22 +258,97 @@ Run them in this order the first time; each lists what it needs. To repeat one, 
 
 ### J. Reminders and expiry
 
-The daily job runs at 09:00 with the backend. To show it now:
+Two daily jobs run with the backend:
+* **09:00:** request reminders after 3 days, expiry after 14;
+* **09:05:** end dates. Access ends the day after its date, and the owner gets one notice 30
+  days before.
+
+To show them now:
 
 ```bash
 cd backend && python -c "import asyncio; from app.jobs.advisor_requests import run_daily; print(asyncio.run(run_daily()))"
+cd backend && python -c "import asyncio; from app.services.practice.engagement_changes import run_terms; print(asyncio.run(run_terms()))"
 ```
 
-Without changing dates it finds nothing (a reminder comes after 3 days, expiry after 14). The
-tests (`tests/rls/test_rls_advisor_*.py`) move the dates and check both.
+Without changing dates they find nothing, except that an end date set within 30 days (scenario L)
+sends its notice. The tests (`tests/rls/test_rls_advisor_*.py`) move the dates and check
+everything.
+
+### K. Each service reaches only its own work
+
+Needs: B done (Shah Partners checked).
+
+1. Sign in as `owner@coastalstores.example.com` → **Advisors** → **Appoint an advisor**. Tick only
+   **GST returns** → pick **Shah Partners** from the list → **Continue** → **Continue** → **Send
+   for consent**.
+2. Consent through the mailbox → **I authorise**.
+3. Sign in as `partner@shah.example.com` → **Practice** → **Accept** the request. Open **Coastal
+   Stores LLP** → **Open** to enter its books.
+4. Open **GST Returns** (Taxation → GST Returns, or http://127.0.0.1:5173/gst-returns if the
+   business has not switched the Taxation module on): the returns open.
+   Then try to post: **Accounting → Journal Entry → New**, fill a line, **Save**. It is refused with
+   *Insufficient permissions*.
+   **TDS Returns** (http://127.0.0.1:5173/tds-returns) is refused too.
+   *Point out:* the owner chose GST returns, so the practice can read the books and prepare GST
+   returns, and nothing else. Before Phase 3 the same choice gave full bookkeeping write access.
+5. The business's own accountant still has every return screen; only outside advisors are
+   limited to the services chosen.
+
+### L. The owner removes a service and sets an end date
+
+Needs: C done (Mehta & Co has Bookkeeping and GST for Bharat Retail).
+
+1. Sign in as `owner@bharatretail.example.com` → **Advisors** → Mehta & Co → **Change access**.
+2. Untick **Bookkeeping**. Set **Access until** to a date within the next 30 days → **Save**.
+   *Point out:*
+   * the card now reads GST, read-only, with bank statements excluded and "Access until …";
+   * it applied at once, with no consent needed, because access only shrank;
+   * the practice gets "Bharat Retail Pvt Ltd changed your access…" in the mailbox.
+3. Run the 09:05 job (J). The owner gets "Mehta & Co's access to Bharat Retail Pvt Ltd ends on …".
+   Clear the date under **Change access** to keep access going.
+4. The accountant (`accounts@bharatretail.example.com`) sees Advisors but has no **Change access**
+   or **End access**: those are for an owner.
+
+### M. The owner adds a service; the practice accepts
+
+Needs: L done (Mehta & Co has GST only).
+
+1. As the Bharat Retail owner → **Advisors** → Mehta & Co → **Add services**. GST stays ticked and
+   locked; tick **TDS** → **Continue** → **Continue** → **Send for consent**.
+2. The mailbox has **"Action required: confirm new services for M/s Mehta & Co…"**. Consent through
+   it.
+3. Sign in as `partner@mehta.example.com`. **Requests from businesses** shows Bharat Retail marked
+   **Adds services**, with GST and TDS. **Accept**.
+4. The client row now shows GST and TDS. The owner's Advisors page shows the new consent reference,
+   and the certificate of the previous consent is marked superseded in the record.
+
+### N. The practice resigns
+
+Needs: a connected client, e.g. Deccan Foods after E.
+
+1. Sign in as the practice partner (`ca@kapoor.example.com` after E) → **Practice** → the client →
+   **Details** → **Resign as this business's advisor**.
+2. Give a reason → **Resign**. The page says the access has ended; the client is archived.
+3. The owner gets **"… has stopped acting as your advisor"** with the reason, and Advisors no
+   longer lists the practice.
+
+### O. The business is told when the practice adds people
+
+Needs: a connected client of Mehta & Co (C).
+
+1. Sign in as `partner@mehta.example.com` → **Practice** → Bharat Retail → the team section →
+   tick **Arjun Kulkarni** (`article@mehta.example.com`) → save.
+2. The owner gets **"Mehta & Co added people to your records…"** naming Arjun, who now appears
+   under Advisors.
 
 ## 5. Repeating a scenario
 
 The seed script does not undo a demo. To run one again:
 
 * **C, D, E or F with the same business and practice:** first, as the business owner, **End
-  access** under Advisors. A practice that already has access cannot be appointed again, and an
-  open request blocks a second one.
+  access** under Advisors, or as the practice, resign (N). A practice that already has access
+  cannot be appointed again, and an open request blocks a second one.
+* **L and M** can be repeated against each other: remove a service, then add it back.
 * **E and G (sign-up from a link):** the address now has an account. Use a new address, e.g.
   `ca2@kapoor.example.com` or `founder2@newshop.example.com`.
 * **B:** as the admin, click **Remove check**, then **Mark checked** again.
@@ -271,8 +356,10 @@ The seed script does not undo a demo. To run one again:
 
 ## 6. Known limits to mention in a demo
 
-* GST, TDS and income-tax work still grant full bookkeeping access (Phase 3 narrows this). The
-  consent page says so whenever it applies.
+* Access granted before Phase 3 with GST, TDS or income tax but without bookkeeping kept the
+  bookkeeping access it was consented with. **Change access** lowers it, and it never rises.
+* A practice cannot yet *propose* more services to a business it already serves; the owner adds
+  them (M).
 * Terms v1.0 and the email wording await legal review before real firms use them.
 * Production email is not configured. Locally every email goes to the mail catcher.
 * The certificate PDF needs WeasyPrint (Docker image only).
@@ -289,5 +376,6 @@ The seed script does not undo a demo. To run one again:
 | Thrown back to the sign-in page at random | The sign-in rate limit; start the backend with `AUTH_RATE_LIMIT_ENABLED=false` |
 | "This link has expired / a newer link was sent" | Use the newest email, or **Email me the link again** under Advisors |
 | "Signed in as someone else" | The link belongs to another login; use **Sign out and sign in as that account** |
-| Errors mentioning a missing column | The database is behind: `cd backend && python -m alembic upgrade head` |
+| Errors mentioning a missing column | The database is behind: `cd backend && python -m alembic upgrade head` (Phase 3 needs `0124_service_shaped_access`) |
+| A GST-only practice cannot open GST Returns | The database is behind 0124, or the practice was given access before Phase 3 by code; appoint it again |
 | `seed_advisor_demo` says a name is taken | Another organisation already uses that name; rename it in `backend/scripts/seed_advisor_demo.py` |

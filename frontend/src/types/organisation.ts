@@ -62,6 +62,9 @@ export interface Advisor {
   services: string[];
   services_recorded: boolean;
   consent_reference: string | null;
+  firm_company_id: string | null;
+  include_banking: boolean;
+  ends_on: string | null;
 }
 
 export interface AdvisorPreview {
@@ -113,8 +116,6 @@ export interface ConsentDetails {
   recipient: string;
   message: string | null;
   services: { key: string; label: string; access: string }[];
-  shared_access_note: string;
-  shared_access_services: string[];
   include_banking: boolean;
   banking_included: string;
   banking_excluded: string;
@@ -206,6 +207,7 @@ export interface Appointment {
   id: string;
   reference: string;
   flow: string;
+  amends: boolean;
   firm_name: string;
   firm_kind: string;
   firm_invited: boolean;
@@ -223,6 +225,7 @@ export interface IncomingRequest {
   id: string;
   reference: string;
   business_name: string;
+  amends: boolean;
   services: string[];
   include_banking: boolean;
   access: string[];

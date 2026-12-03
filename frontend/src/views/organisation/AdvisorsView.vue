@@ -4,7 +4,7 @@
 // (docs/CA_CS_ADVISOR_CONSENT_PLAN.md §6.3). Requests waiting for an answer are listed
 // here too, so a careful owner never has to trust a link: "Email me the link again"
 // sends a fresh one to their own address. Access can be ended at any time.
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, reactive, ref } from "vue";
 import { api, downloadFile } from "@/api/client";
 import AppointAdvisorWizard from "@/components/organisation/AppointAdvisorWizard.vue";
 import { useOrganisationStore } from "@/stores/organisation";
@@ -18,6 +18,42 @@ const advisors = ref<Advisor[]>([]);
 const pending = ref<PendingAdvisorRequest[]>([]);
 const requests = ref<Appointment[]>([]);
 const appointing = ref(false);
+// Phase 3 (plan §6.7): the owner narrows access or sets an end date directly; adding a service
+// goes through the wizard, because an owner consents and the practice accepts new work.
+const amendFor = ref<Advisor | null>(null);
+const changing = ref<string | null>(null);
+const changeForm = reactive({ services: [] as string[], include_banking: false, ends_on: "" });
+const tomorrow = computed(() => new Date(Date.now() + 86_400_000).toISOString().slice(0, 10));
+
+function openChange(a: Advisor): void {
+  changing.value = a.engagement_id;
+  changeForm.services = [...a.services];
+  changeForm.include_banking = a.include_banking;
+  changeForm.ends_on = a.ends_on ?? "";
+}
+function toggleChange(s: string): void {
+  changeForm.services = changeForm.services.includes(s)
+    ? changeForm.services.filter((x) => x !== s) : [...changeForm.services, s];
+}
+async function saveChange(a: Advisor): Promise<void> {
+  error.value = "";
+  notice.value = "";
+  try {
+    advisors.value = (await api.patch<Advisor[]>(`/organisation/advisors/${a.engagement_id}`, {
+      services: changeForm.services,
+      include_banking: changeForm.include_banking && changeForm.services.includes("books"),
+      ends_on: changeForm.ends_on || null,
+    })).data;
+    changing.value = null;
+    notice.value = `${a.firm_name}'s access is updated, and they have been told.`;
+  } catch (e) {
+    error.value = (e as ErrorEnvelope).detail ?? "Could not change the access";
+  }
+}
+function closeWizard(): void {
+  appointing.value = false;
+  amendFor.value = null;
+}
 
 function stageLabel(r: Appointment): { text: string; cls: string } {
   if (r.status === "pending" && r.stage === "awaiting_consent") return { text: "Waiting for an owner's consent", cls: "bg-amber-100 text-amber-800" };
@@ -137,7 +173,7 @@ onMounted(async () => {
       </div>
       <button class="btn-primary" data-testid="appoint-advisor" @click="appointing = true">Appoint an advisor</button>
     </div>
-    <AppointAdvisorWizard v-if="appointing" @close="appointing = false" @done="load" />
+    <AppointAdvisorWizard v-if="appointing || amendFor" :amend="amendFor" @close="closeWizard" @done="load" />
 
     <p v-if="notice" class="mt-4 rounded-md bg-green-50 p-3 text-sm text-green-800">{{ notice }}</p>
     <p v-if="error" class="mt-4 rounded-md bg-red-50 p-3 text-sm text-red-700">{{ error }}</p>
@@ -174,7 +210,9 @@ onMounted(async () => {
         <div v-for="r in requests" :key="r.id" class="flex flex-wrap items-start justify-between gap-3 border-b border-gray-100 p-4 last:border-0"
              :data-testid="`request-${r.firm_name}`">
           <div>
-            <div class="font-medium text-gray-900">{{ r.firm_name }} <span class="text-xs font-normal text-gray-500">· {{ r.firm_kind }}</span></div>
+            <div class="font-medium text-gray-900">{{ r.firm_name }} <span class="text-xs font-normal text-gray-500">· {{ r.firm_kind }}</span>
+              <span v-if="r.amends" class="ml-1 rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-800">Adds services</span>
+            </div>
             <div class="text-xs text-gray-500">
               {{ r.services.map((s) => SERVICE_LABEL[s as Service] ?? s).join(", ") }} · {{ r.reference }}
               <template v-if="r.requested_by"> · set up by {{ r.requested_by }}</template> · {{ shortDate(r.sent_at) }}
@@ -204,10 +242,41 @@ onMounted(async () => {
               {{ services(a) }} · {{ a.status }}<template v-if="a.since"> · since {{ shortDate(a.since) }}</template>
             </div>
           </div>
-          <div class="flex gap-4">
+          <div class="flex flex-wrap gap-4">
             <button v-if="a.consent_reference" class="text-sm text-primary hover:underline"
                     data-testid="consent-certificate" @click="certificate(a)">Certificate of consent</button>
+            <template v-if="isOwner && a.status === 'active'">
+              <button class="text-sm text-primary hover:underline" :data-testid="`change-${a.firm_name}`"
+                      @click="openChange(a)">Change access</button>
+              <button v-if="a.firm_company_id" class="text-sm text-primary hover:underline"
+                      :data-testid="`add-services-${a.firm_name}`" @click="amendFor = a">Add services</button>
+            </template>
             <button v-if="isOwner" class="text-sm text-red-600 hover:underline" @click="end(a)">End access</button>
+          </div>
+        </div>
+        <p v-if="a.ends_on" class="mt-2 text-xs font-medium text-amber-700">Access until {{ shortDate(a.ends_on) }}</p>
+        <div v-if="changing === a.engagement_id" class="mt-3 rounded-lg border border-gray-200 bg-gray-50 p-4 text-sm"
+             :data-testid="`change-panel-${a.firm_name}`">
+          <p class="text-xs text-gray-600">Untick what you want to take away; it applies at once. To add something, use
+            <b>Add services</b>: an owner consents and the practice accepts first.</p>
+          <label v-for="s in a.services" :key="s" class="mt-2 flex items-center gap-2">
+            <input type="checkbox" :checked="changeForm.services.includes(s)" :data-testid="`change-service-${s}`"
+                   @change="toggleChange(s)" />
+            {{ SERVICE_LABEL[s as Service] ?? s }}
+          </label>
+          <label v-if="a.include_banking && changeForm.services.includes('books')" class="mt-2 flex items-center gap-2">
+            <input v-model="changeForm.include_banking" type="checkbox" data-testid="change-banking" />
+            Bank statements and payment details
+          </label>
+          <label class="mt-3 block">
+            <span class="text-xs font-medium text-gray-700">Access until (leave empty to keep it until you end it)</span>
+            <input v-model="changeForm.ends_on" type="date" :min="tomorrow" class="form-input mt-1 max-w-xs"
+                   data-testid="change-ends-on" />
+          </label>
+          <div class="mt-3 flex gap-2">
+            <button class="btn-primary" :disabled="changeForm.services.length === 0"
+                    :data-testid="`change-save-${a.firm_name}`" @click="saveChange(a)">Save</button>
+            <button class="rounded-md px-3 py-1.5 text-sm text-gray-700 hover:bg-white" @click="changing = null">Cancel</button>
           </div>
         </div>
         <ul class="mt-2 list-disc pl-5 text-sm text-gray-700">

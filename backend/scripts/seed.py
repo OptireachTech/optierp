@@ -174,6 +174,11 @@ _SECRETARIAL_PERMISSIONS: list[tuple[str, str, list[str]]] = [
     # correct a posted entry. The consent sentence the client sees says exactly that
     # (services/secretarial/engagement.py _FINANCIAL_WORDING["ledger_write"]).
     *[("Delegated CA Bookkeeping", dt, ["read", "write", "create", "submit", "report"]) for dt in _LEDGER_DOCTYPES],
+    # Phase 3 (migration 0124): one role per return service, projected only when the owner
+    # chose that service, on top of the read rung. Bookkeeping alone does not reach them.
+    ("Delegated GST Returns", "GST Return", ["read", "report"]),
+    ("Delegated TDS Returns", "TDS Return", ["read", "report"]),
+    ("Delegated Income Tax", "Income Tax Computation", ["read", "write", "create", "submit", "report"]),
     # Practice staff work on assigned clients: answer checklists and run tie-outs, but
     # neither add clients nor see unassigned ones (the service filters by assignment).
     ("Practice Staff", "Practice Client", ["read", "write", "report"]),
@@ -214,6 +219,10 @@ DEFAULT_PERMISSIONS: list[tuple[str, str, list[str]]] = [
     ("Accounts Manager", "Subscription", ["read", "write", "create", "delete", "report"]),
     ("Accounts Manager", "Share Transfer", ["read", "write", "create", "submit", "cancel", "report"]),
     ("Accounts Manager", "Income Tax Computation", ["read", "write", "create", "submit", "cancel", "report"]),
+    # The return screens have their own permission (docs/CA_CS_ADVISOR_CONSENT_PLAN.md Phase 3,
+    # migration 0124): before, they rode on Sales / Purchase Invoice "report".
+    ("Accounts Manager", "GST Return", ["read", "write", "create", "submit", "report"]),
+    ("Accounts Manager", "TDS Return", ["read", "write", "create", "submit", "report"]),
     ("Accounts Manager", "Asset", ["read", "write", "create", "submit", "cancel", "report"]),
     ("Accounts Manager", "Period Closing Voucher", ["read", "create", "submit"]),
     ("Accounts Manager", "GL Entry", ["read", "report"]),
@@ -231,12 +240,17 @@ DEFAULT_PERMISSIONS: list[tuple[str, str, list[str]]] = [
     ("Accounts User", "Subscription", ["read", "write", "create", "report"]),
     ("Accounts User", "Share Transfer", ["read", "report"]),
     ("Accounts User", "Income Tax Computation", ["read", "report"]),
+    ("Accounts User", "GST Return", ["read", "report"]),
+    ("Accounts User", "TDS Return", ["read", "report"]),
     ("Accounts User", "Asset", ["read", "write", "create", "submit", "report"]),
     ("Accounts User", "GL Entry", ["read", "report"]),
     ("Sales User", "Customer", ["read", "write", "create"]),
     ("Sales User", "Sales Invoice", ["read", "create", "print", "report"]),
+    ("Sales User", "GST Return", ["read", "report"]),
     ("Purchase User", "Supplier", ["read", "write", "create"]),
     ("Purchase User", "Purchase Invoice", ["read", "create", "print", "report"]),
+    ("Purchase User", "GST Return", ["read", "report"]),
+    ("Purchase User", "TDS Return", ["read", "report"]),
     # Module 03 — Stock
     ("Stock Manager", "Item Group", ["read", "write", "create"]),
     ("Stock Manager", "Warehouse", ["read", "write", "create"]),
@@ -273,6 +287,8 @@ DEFAULT_PERMISSIONS: list[tuple[str, str, list[str]]] = [
     ("Purchase Manager", "Supplier Quotation", _ACCOUNTS_TXN_ALL),
     ("Purchase Manager", "Purchase Receipt", _ACCOUNTS_TXN_ALL),
     ("Purchase Manager", "Purchase Invoice", _ACCOUNTS_TXN_ALL),
+    ("Purchase Manager", "GST Return", ["read", "report"]),
+    ("Purchase Manager", "TDS Return", ["read", "report"]),
     ("Purchase Manager", "Material Request", _ACCOUNTS_TXN_ALL),
     ("Purchase Manager", "Stock Ledger Entry", ["read", "report"]),
     ("Purchase User", "Item", ["read"]),
@@ -291,6 +307,7 @@ DEFAULT_PERMISSIONS: list[tuple[str, str, list[str]]] = [
     ("Sales Manager", "Contribution Margin Plan", _ACCOUNTS_TXN_ALL),
     ("Sales Manager", "Delivery Note", _ACCOUNTS_TXN_ALL),
     ("Sales Manager", "Sales Invoice", _ACCOUNTS_TXN_ALL),
+    ("Sales Manager", "GST Return", ["read", "report"]),
     ("Sales Manager", "Stock Ledger Entry", ["read", "report"]),
     ("Sales User", "Item", ["read"]),
     ("Sales User", "Warehouse", ["read"]),
@@ -508,15 +525,21 @@ _PERMISSION_FLAGS = (
     "can_print", "can_email", "can_report", "can_read_pii", "can_read_restricted", "can_download",
     "can_export",
 )
-_ROLE_MIRRORS: tuple[tuple[str, tuple[str, ...], frozenset[str]], ...] = (
-    ("Practice Accountant", _ACCOUNTING_WORK_SOURCES, frozenset({"can_read_restricted"})),
-    ("Delegated CA Bookkeeping", _ACCOUNTING_WORK_SOURCES, frozenset({"can_delete", "can_read_restricted"})),
+# Return work is a service of its own for an outside advisor (Phase 3): the bookkeeping rung
+# never mirrors it, and each return has a delegated role of its own.
+_RETURN_DOCTYPES = frozenset({"GST Return", "TDS Return", "Income Tax Computation"})
+_ROLE_MIRRORS: tuple[tuple[str, tuple[str, ...], frozenset[str], frozenset[str]], ...] = (
+    ("Practice Accountant", _ACCOUNTING_WORK_SOURCES, frozenset({"can_read_restricted"}), frozenset()),
+    ("Delegated CA Bookkeeping", _ACCOUNTING_WORK_SOURCES, frozenset({"can_delete", "can_read_restricted"}),
+     _RETURN_DOCTYPES),
 )
 
 
-async def _mirror_role(db: AsyncSession, target: str, sources: tuple[str, ...], drop: frozenset[str]) -> None:
-    """Give ``target`` the union of ``sources``' global permission rows, minus ``drop``.
-    Only ever turns flags on, like ``_grant``."""
+async def _mirror_role(
+    db: AsyncSession, target: str, sources: tuple[str, ...], drop: frozenset[str], skip: frozenset[str]
+) -> None:
+    """Give ``target`` the union of ``sources``' global permission rows, minus the ``drop``
+    flags and the ``skip`` doctypes. Only ever turns flags on, like ``_grant``."""
     rows = (
         await db.scalars(
             select(RolePermission).where(RolePermission.role.in_(sources), RolePermission.company_id.is_(None))
@@ -524,6 +547,8 @@ async def _mirror_role(db: AsyncSession, target: str, sources: tuple[str, ...], 
     ).all()
     union: dict[str, set[str]] = {}
     for row in rows:
+        if row.doctype in skip:
+            continue
         flags = union.setdefault(row.doctype, set())
         flags.update(f for f in _PERMISSION_FLAGS if getattr(row, f) and f not in drop)
     for doctype, flags in union.items():
@@ -540,8 +565,8 @@ async def seed_permissions(db: AsyncSession) -> None:
         for role, actions in descriptor.permissions.items():
             await _grant(db, role, descriptor.permission_name, actions)
     await db.flush()
-    for target, sources, drop in _ROLE_MIRRORS:
-        await _mirror_role(db, target, sources, drop)
+    for target, sources, drop, skip in _ROLE_MIRRORS:
+        await _mirror_role(db, target, sources, drop, skip)
     await db.flush()
 
 

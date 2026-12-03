@@ -16,6 +16,7 @@ from app.schemas.advisor import (
     IncomingRequestOut,
     PracticeProfileIn,
     PracticeProfileOut,
+    ResignIn,
 )
 from app.schemas.organisation import ClientTeamIn, ClientTeamMemberOut, ConnectionCodeIn, ConnectionCodeOut
 from app.schemas.practice import (
@@ -30,7 +31,7 @@ from app.schemas.practice import (
     TieOutOut,
     TieOutRequest,
 )
-from app.services.practice import access_requests, appointments, assignments, profiles
+from app.services.practice import access_requests, appointments, assignments, engagement_changes, profiles
 from app.services.practice import checklist as checklist_service
 from app.services.practice.certificates import consent_for_engagement, pdf_response
 from app.services.practice import connections
@@ -238,6 +239,13 @@ async def accept_request(
 ) -> dict:
     engagement_id = await appointments.accept(db, isolated, request_id, user)
     return {"engagement_id": str(engagement_id)}
+
+
+@router.post("/clients/{client_id}/resign", status_code=204, summary="Resign from a connected business",
+             description="Partner only. Ends your practice's access to a business connected through OptiERP at "
+             "once; the business is told, with your reason.")
+async def resign_client(client_id: uuid.UUID, payload: ResignIn, user: Reader, db: Db) -> None:
+    await engagement_changes.resign(db, client_id, payload.reason, user)
 
 
 @router.post("/requests/{request_id}/decline", status_code=204, summary="Decline a business's request")

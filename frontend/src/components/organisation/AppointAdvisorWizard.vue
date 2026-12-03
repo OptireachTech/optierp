@@ -8,6 +8,10 @@
 // * invite by email, for a practice not on the platform yet.
 // Sending emails every owner a consent letter; nothing is shared until an owner consents and
 // the practice accepts.
+//
+// With ``amend`` (Phase 3, plan §6.7) it adds services for a practice the business already has:
+// the practice is fixed, current services stay ticked, and the same consent and acceptance
+// apply. Removing a service is not done here; it is a change the owner makes directly.
 import { computed, onMounted, ref } from "vue";
 import { api } from "@/api/client";
 import { brand } from "@/brand";
@@ -15,25 +19,27 @@ import type { ErrorEnvelope } from "@/types/core";
 import type { Advisor, Appointment, DirectoryEntry, PracticeKind } from "@/types/organisation";
 import { SERVICE_LABEL, type Service } from "@/types/practice";
 
+const props = defineProps<{ amend?: Advisor | null }>();
 const emit = defineEmits<{ close: []; done: [Appointment] }>();
+const amending = computed(() => !!props.amend);
+const locked = computed<string[]>(() => props.amend?.services ?? []);
 
 // Mirrors backend app/services/practice/advisor_text.py, the source the consent page uses.
 const ACCESS: Record<Service, string> = {
   books: "Read every transaction; record, import, cancel and correct entries; maintain masters and fixed assets. Cannot delete records.",
-  gst: "Prepare GST returns (GSTR-1 and GSTR-3B) and reconcile GSTR-2B from your books.",
-  tds: "Prepare TDS returns and challans from your books.",
-  itr: "Compute income tax and prepare the income-tax return.",
+  gst: "Read your books, and prepare your GST returns and the GSTR-2B reconciliation. Cannot record or change entries.",
+  tds: "Read your books, and prepare your TDS returns (Form 26Q) and Form 16A. Cannot record or change entries.",
+  itr: "Read your books, and prepare your income-tax computation and return. Cannot record or change entries.",
   secretarial: "Statutory registers, meetings and filings for your entity. No access to change your accounts.",
 };
 const ORDER: Service[] = ["books", "gst", "tds", "itr", "secretarial"];
-const BOOKS: Service[] = ["books", "gst", "tds", "itr"];
 
 const step = ref<1 | 2 | 3 | 4>(1);
 const error = ref("");
 const busy = ref(false);
 const constitution = ref("company");
-const services = ref<Service[]>([]);
-const banking = ref(false);
+const services = ref<Service[]>([...(props.amend?.services ?? [])] as Service[]);
+const banking = ref(!!props.amend?.include_banking);
 const message = ref("");
 const advisors = ref<Advisor[]>([]);
 const sent = ref<Appointment | null>(null);
@@ -55,16 +61,22 @@ function allowed(s: Service): boolean {
   return true;
 }
 function toggle(s: Service): void {
-  if (!allowed(s)) return;
+  if (!allowed(s) || locked.value.includes(s)) return;
   services.value = services.value.includes(s) ? services.value.filter((x) => x !== s) : [...services.value, s];
 }
 const ordered = computed(() => ORDER.filter((s) => services.value.includes(s)));
-const booksChosen = computed(() => services.value.some((s) => BOOKS.includes(s)));
-const sharedNote = computed(() => services.value.some((s) => ["gst", "tds", "itr"].includes(s)) && !services.value.includes("books"));
+// Bank statements come only with bookkeeping, the work that reconciles them (Phase 3).
+const booksChosen = computed(() => services.value.includes("books"));
 const missing = computed(() =>
   chosen.value ? ordered.value.filter((s) => !chosen.value!.services_offered.includes(s)) : [],
 );
-const firmName = computed(() => (tab.value === "invite" ? invite.value.name : chosen.value?.display_name ?? ""));
+const firmName = computed(() =>
+  props.amend ? props.amend.firm_name ?? "" : tab.value === "invite" ? invite.value.name : chosen.value?.display_name ?? "",
+);
+// Adding: at least one new service, or bank statements newly allowed.
+const hasAddition = computed(
+  () => !props.amend || ordered.value.some((s) => !locked.value.includes(s)) || (banking.value && !props.amend.include_banking && booksChosen.value),
+);
 const canContinue2 = computed(() =>
   tab.value === "invite"
     ? invite.value.name.trim().length >= 2 && invite.value.email.includes("@")
@@ -72,6 +84,7 @@ const canContinue2 = computed(() =>
 );
 const overlap = computed(() =>
   advisors.value
+    .filter((a) => a.engagement_id !== props.amend?.engagement_id)
     .filter((a) => a.services.some((s) => services.value.includes(s as Service)))
     .map((a) => `${a.firm_name} already handles ${a.services.filter((s) => services.value.includes(s as Service))
       .map((s) => SERVICE_LABEL[s as Service] ?? s).join(", ")}`),
@@ -108,6 +121,10 @@ async function lookup(): Promise<void> {
 }
 
 function goStep2(): void {
+  if (props.amend) {
+    step.value = 3; // the practice is already chosen
+    return;
+  }
   step.value = 2;
   if (!listLoaded.value) void loadList();
 }
@@ -119,8 +136,9 @@ async function send(): Promise<void> {
     sent.value = (await api.post<Appointment>("/organisation/advisors/appointments", {
       services: ordered.value,
       include_banking: booksChosen.value && banking.value,
-      practice_company_id: tab.value === "invite" ? null : chosen.value?.company_id,
-      invite: tab.value === "invite"
+      practice_company_id: props.amend ? props.amend.firm_company_id : tab.value === "invite" ? null : chosen.value?.company_id,
+      amends_engagement_id: props.amend?.engagement_id ?? null,
+      invite: !props.amend && tab.value === "invite"
         ? { name: invite.value.name.trim(), email: invite.value.email.trim(), kind: invite.value.kind }
         : null,
       message: message.value.trim() || null,
@@ -173,19 +191,23 @@ onMounted(async () => {
 
       <template v-else>
         <div class="flex items-baseline justify-between">
-          <h2 class="text-lg font-semibold text-gray-900">Appoint an advisor</h2>
-          <span class="text-xs text-gray-500">Step {{ step }} of 4</span>
+          <h2 class="text-lg font-semibold text-gray-900">{{ amending ? `Add services for ${firmName}` : "Appoint an advisor" }}</h2>
+          <span v-if="!amending" class="text-xs text-gray-500">Step {{ step }} of 4</span>
         </div>
 
         <!-- 1. Services -->
         <template v-if="step === 1">
-          <p class="mt-1 text-sm text-gray-500">What do you want your CA or CS to do? You choose; they can only do what you choose.</p>
+          <p v-if="amending" class="mt-1 text-sm text-gray-500">
+            What they do now stays ticked. Tick what you want to add; an owner consents by email and {{ firmName }} accepts
+            before anything changes. To take something away, use <b>Change access</b> instead.
+          </p>
+          <p v-else class="mt-1 text-sm text-gray-500">What do you want your CA or CS to do? You choose; they can only do what you choose.</p>
           <div class="mt-4 space-y-2">
             <label v-for="s in ORDER" :key="s"
                    class="flex items-start gap-3 rounded-lg border p-3 text-sm"
                    :class="[services.includes(s) ? 'border-primary bg-primary/5' : 'border-gray-200',
                             allowed(s) ? 'cursor-pointer' : 'cursor-not-allowed opacity-50']">
-              <input type="checkbox" class="mt-1" :checked="services.includes(s)" :disabled="!allowed(s)"
+              <input type="checkbox" class="mt-1" :checked="services.includes(s)" :disabled="!allowed(s) || locked.includes(s)"
                      :data-testid="`appoint-service-${s}`" @change="toggle(s)" />
               <span><b class="text-gray-900">{{ SERVICE_LABEL[s] }}</b><br /><span class="text-gray-600">{{ ACCESS[s] }}</span>
                 <span v-if="!allowed(s)" class="block text-xs text-gray-500">
@@ -196,7 +218,7 @@ onMounted(async () => {
           </div>
           <div class="mt-5 flex justify-end gap-3">
             <button class="rounded-md px-4 py-2 text-sm text-gray-700 hover:bg-gray-100" @click="emit('close')">Cancel</button>
-            <button class="btn-primary" :disabled="services.length === 0" data-testid="appoint-next-1" @click="goStep2">Continue</button>
+            <button class="btn-primary" :disabled="services.length === 0 || !hasAddition" data-testid="appoint-next-1" @click="goStep2">Continue</button>
           </div>
         </template>
 
@@ -311,20 +333,16 @@ onMounted(async () => {
           <ul class="mt-3 space-y-2 text-sm">
             <li v-for="s in ordered" :key="s"><b>{{ SERVICE_LABEL[s] }}</b>: <span class="text-gray-700">{{ ACCESS[s] }}</span></li>
           </ul>
-          <p v-if="sharedNote" class="mt-3 rounded-md bg-amber-50 p-3 text-sm text-amber-900">
-            In this version, GST, TDS and income-tax work uses the same access as bookkeeping: the firm will be able to
-            read every transaction and record, cancel and correct entries.
-          </p>
           <label v-if="booksChosen" class="mt-3 flex items-start gap-2 text-sm">
-            <input v-model="banking" type="checkbox" class="mt-0.5" data-testid="appoint-banking" />
+            <input v-model="banking" type="checkbox" class="mt-0.5" :disabled="!!amend?.include_banking" data-testid="appoint-banking" />
             <span>Also allow bank statements and payment details (needed for bank reconciliation). Off unless you tick it.</span>
           </label>
           <p v-for="o in overlap" :key="o" class="mt-3 rounded-md bg-blue-50 p-2 text-sm text-blue-900">{{ o }}. Both will have access.</p>
           <label class="mt-4 block text-sm"><span class="font-medium text-gray-700">Message to {{ firmName }} (optional)</span>
             <textarea v-model="message" rows="2" class="form-input mt-1" data-testid="appoint-message" /></label>
           <div class="mt-5 flex justify-between gap-3">
-            <button class="text-sm text-gray-600 hover:underline" @click="step = 2">← Back</button>
-            <button class="btn-primary" data-testid="appoint-next-3" @click="step = 4">Continue</button>
+            <button class="text-sm text-gray-600 hover:underline" @click="step = amending ? 1 : 2">← Back</button>
+            <button class="btn-primary" :disabled="!hasAddition" data-testid="appoint-next-3" @click="step = 4">Continue</button>
           </div>
         </template>
 

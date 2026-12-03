@@ -66,6 +66,12 @@ ROLE_BANKING = "Delegated CS Banking"
 # unreachable except through an accounting- or both-scoped grant, enforced at
 # the database, not just here.
 ROLE_LEDGER_WRITE = "Delegated CA Bookkeeping"
+# Phase 3 of docs/CA_CS_ADVISOR_CONSENT_PLAN.md (migration 0124): one role per return service
+# the owner chose. Each adds the return's own permission to the read rung; none can post.
+ROLE_GST_RETURNS = "Delegated GST Returns"
+ROLE_TDS_RETURNS = "Delegated TDS Returns"
+ROLE_INCOME_TAX = "Delegated Income Tax"
+SERVICE_ROLES: dict[str, str] = {"gst": ROLE_GST_RETURNS, "tds": ROLE_TDS_RETURNS, "itr": ROLE_INCOME_TAX}
 
 # Each rung includes the rungs below it — a firm that can read the ledger can
 # obviously read the reports it was derived from.
@@ -85,6 +91,9 @@ ALL_DELEGATED_ROLES = (
     ROLE_LEDGER,
     ROLE_LEDGER_WRITE,
     ROLE_BANKING,
+    ROLE_GST_RETURNS,
+    ROLE_TDS_RETURNS,
+    ROLE_INCOME_TAX,
 )
 
 
@@ -97,6 +106,11 @@ def roles_for(engagement: Engagement) -> list[str]:
     role even if ``secretarial_access`` carries a value, and a pure
     ``secretarial`` one grants no financial role even if ``financial_access``
     does. Only ``both`` projects everything the two fields describe.
+
+    Phase 3: within the accounting half, ``financial_access`` is the rung (read or write)
+    and ``services`` adds one role per return service chosen. "GST returns" alone therefore
+    projects the read rung plus the GST role, and posting stays with "Bookkeeping". A grant
+    made before services were recorded (``services`` is null) projects its rung only.
     """
     roles: list[str] = []
     if engagement.scope in ("secretarial", "both"):
@@ -109,6 +123,8 @@ def roles_for(engagement: Engagement) -> list[str]:
         roles.extend(_FINANCIAL_ROLE_LADDER.get(engagement.financial_access, []))
         if engagement.include_banking:
             roles.append(ROLE_BANKING)
+        services = getattr(engagement, "services", None) or []
+        roles.extend(SERVICE_ROLES[s] for s in ("gst", "tds", "itr") if s in services)
     return roles
 
 
@@ -132,9 +148,9 @@ _FINANCIAL_WORDING = {
         # consents to this sentence. Since 2026-11-20 that role mirrors an in-house
         # accountant's work (scripts/seed.py _ROLE_MIRRORS) minus deleting records.
         "Full bookkeeping access: can keep your books as your own accountant would -- "
-        "import data from your old system, record and correct invoices, payments and "
-        "journal entries (including cancelling an entry), and prepare your GST, TDS and "
-        "income-tax returns. Cannot delete records."
+        "import data from your old system, and record and correct invoices, payments and "
+        "journal entries (including cancelling an entry). Cannot delete records. GST, TDS "
+        "and income-tax returns are separate services."
     ),
 }
 

@@ -30,6 +30,9 @@ SCHEDULED_JOBS: list[dict[str, Any]] = [
     # Practice access requests: remind owners after 3 days, expire after 14 (idempotent
     # via reminded_at and the status change).
     {"func": "app.jobs.advisor_requests.run_daily", "trigger": "cron", "hour": 9},
+    # Advisor access with an end date: end it the day after, and send the 30-day notice
+    # once (idempotent via renewal_notified_at and the status change).
+    {"func": "app.services.practice.engagement_changes.run_terms", "trigger": "cron", "hour": 9, "minute": 5},
     # Retire Tally imports whose background run stopped beating (idempotent;
     # only touches sessions stuck in "Importing" past the heartbeat timeout).
     {"func": "app.jobs.migration_reaper.run_reaper", "trigger": "interval", "minutes": 10},

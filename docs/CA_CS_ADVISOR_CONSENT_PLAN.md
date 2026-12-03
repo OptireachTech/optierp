@@ -1,7 +1,11 @@
 # CA / CS advisor appointment: consent links and client-chosen practices
 
-> **Status:** Phase 1 (consent by emailed link) and Phase 2 (the business chooses) **built
-> 2026-12-03**, see §14 and §15. Phases 3–4 are design only. Every recommendation in §12 was taken
+> **Status:** built 2026-12-03:
+> * Phase 1, consent by emailed link (§14);
+> * Phase 2, the business chooses (§15);
+> * Phase 3, services that mean something (§16).
+>
+> Phase 4 is design only. Every recommendation in §12 was taken
 > (2026-12-03). Test and demo steps with every login:
 > [ADVISOR_CONSENT_DEMO_GUIDE.md](ADVISOR_CONSENT_DEMO_GUIDE.md). It builds on
 > [CA_CS_CLIENT_ONBOARDING_PLAN.md](CA_CS_CLIENT_ONBOARDING_PLAN.md) §12.2 (connected clients) and the
@@ -752,11 +756,69 @@ Changed underneath:
 
 ### 15.3 Still open
 
-* Phase 3 (service-shaped roles), Phase 4 (in-app consent with a one-time code, email
-  verification at sign-up, password reset and invites by link).
+* Phase 3: built, see §16. Phase 4: in-app consent with a one-time code, email verification at
+  sign-up, password reset and invites by link.
 * D8 legal review, D9 production email; WeasyPrint for certificates outside Docker.
 * Not built from §6: changing services on a live engagement (§6.7, needs Phase 3), firm resignation,
   a 30-day renewal notice, and notifying the owner when a new firm user is assigned (D5).
+
+## 16. Phase 3: built (2026-12-03)
+
+Each service the owner chooses now limits what the practice can do. Access can be changed, dated,
+resigned and added to. Migration `0124_service_shaped_access`.
+
+### 16.1 What was built
+
+| Piece | Where |
+|---|---|
+| Permission doctypes **GST Return** (GSTR-1/3B, IFF, CMP-08, GSTR-4, 2B reconciliation) and **TDS Return** (26Q, 16A), replacing Sales/Purchase Invoice "report" on those routes. GST settings and the taxation workspace accept any of the relevant permissions (`require_any_permission`). e-invoice and e-way bill stay on Sales Invoice (invoicing work) | `app/api/v1/compliance/{returns,tds_returns,gst_settings,taxation_workspace}.py`, `app/core/permissions.py` |
+| Roles **Delegated GST Returns**, **Delegated TDS Returns**, **Delegated Income Tax**. `roles_for()` projects the rung from `financial_access` plus one role per return service | `app/services/secretarial/engagement.py`, `data/seeds/roles.json`, `scripts/seed.py` |
+| `terms_for()`: only Bookkeeping is `ledger_write`; GST / TDS / ITR alone are `ledger_read`; bank statements only with Bookkeeping. The consent wording says exactly that; the Phase A shared-access note is gone | `app/services/practice/advisor_text.py`, emails, consent page, wizard |
+| Bookkeeping no longer mirrors return work (`_RETURN_DOCTYPES` skipped for `Delegated CA Bookkeeping`); the migration removed its income-tax rows | `scripts/seed.py`, migration 0124 |
+| Owner narrows (remove a service, bank statements off) and sets / clears an end date: applies at once, the practice is told; never lifts the rung | `PATCH /organisation/advisors/{id}`; `app/services/practice/engagement_changes.py`; Advisors → **Change access** |
+| Owner adds services: a request with `amends_engagement_id`, the same consent letter ("confirm new services"), the practice accepts (marked **Adds services**), the grant takes the new terms, the new consent supersedes the old | `appointments.create` / `_apply_amendment`; Advisors → **Add services** (wizard in amend mode) |
+| Practice resigns: access ends at once, the consent is stamped, the business is told with the reason | `POST /practice/clients/{id}/resign`; client **Details** tab |
+| End dates: access ends the day after; one notice 30 days before (`renewal_notified_at`) | `engagement_changes.run_terms`, scheduled 09:05 |
+| The business is told when the practice gives more of its people access (D5) | `assignments._sync_engagement` → `notify_new_people` |
+| A connected client's services follow the grant (narrowed or added) | `connections.sync_connected` |
+
+The migration's data steps:
+* existing non-delegated roles that held invoice "report" received the new return permissions, so
+  no in-house user lost a screen;
+* live grants that include GST, TDS or ITR received the matching new role, so no advisor lost what
+  was consented.
+
+Grants made before Phase 3 for GST/TDS/ITR without bookkeeping keep the `ledger_write` they were
+consented with. **Change access** can lower it and never raises it.
+
+### 16.2 Verified
+
+* `tests/rls/test_rls_advisor_services.py`, 3 tests:
+  * each service reaches its own screens and nothing else; posting only with Bookkeeping; the
+    in-house accountant and data entry keep every return screen;
+  * narrowing applies at once and the practice is told; widening is refused; adding a service goes
+    through consent and acceptance, and supersedes the consent; the end date notice once, then the
+    end;
+  * the new-people notice; resignation (with its reason) ends access, archives the client and
+    stamps the consent.
+* Every related RLS suite passes together, 69 tests: advisor ×3, organisations, onboarding,
+  delegation, practice, practice onboarding. Unit tests: 757. Migration 0124 downgrades and
+  upgrades.
+* The backfill was checked on a copy holding real Phase 1–2 grants: both GST grants received the
+  new role and the bookkeeping-only one did not.
+* Browser, on that copy:
+  * a practice resigns;
+  * the owner removes Bookkeeping and sets an end date (the card turns read-only);
+  * the owner adds TDS; consent; the practice accepts the **Adds services** request; the client row
+    updates.
+* The dev database `erp` is at 0124.
+
+### 16.3 Still open
+
+* A practice proposing more services to a business it already serves. Today the owner adds them.
+* Phase 4: in-app consent with a one-time code, email verification at sign-up, password reset and
+  team invites by link.
+* D8 legal review, D9 production email, WeasyPrint outside Docker.
 
 ## Sources
 

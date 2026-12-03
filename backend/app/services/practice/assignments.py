@@ -241,8 +241,10 @@ async def _sync_engagement(client: PracticeClient, *, granted: set[uuid.UUID]) -
         engagement = await cdb.get(Engagement, client.engagement_id, populate_existing=True)
         assert engagement is not None
         new = sorted(granted, key=str)
-        if set(engagement_service._user_ids(engagement)) == set(new):
+        before = set(engagement_service._user_ids(engagement))
+        if before == set(new):
             return
+        added = [u for u in new if u not in before]
         await engagement_service._clear_roles(cdb, engagement)
         engagement.granted_user_ids = [str(u) for u in new]
         if engagement.status == "active":
@@ -252,6 +254,12 @@ async def _sync_engagement(client: PracticeClient, *, granted: set[uuid.UUID]) -
                         data_after={"granted_user_ids": engagement.granted_user_ids,
                                     "changed_by": "advisor practice"})
         await cdb.commit()
+        if added and engagement.status == "active":
+            # The business sees every name on its Advisors page; it is also told when the
+            # practice adds someone (docs/CA_CS_ADVISOR_CONSENT_PLAN.md D5).
+            from app.services.practice.engagement_changes import notify_new_people  # noqa: PLC0415
+
+            await notify_new_people(cdb, engagement, added)
 
 
 async def ensure_partner_books_access(db: AsyncSession, client: PracticeClient, user: CurrentUser) -> None:

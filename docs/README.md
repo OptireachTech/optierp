@@ -37,7 +37,7 @@ Archived Cursor `.plan.md` briefs → **[`plans/`](plans/README.md)**.
 | [DATA_PRIVACY_ARCHITECTURE.md](DATA_PRIVACY_ARCHITECTURE.md) | Tenant isolation, data-sensitivity tiers, RBAC/CA-CS delegation, document & OCR/AI governance, machine identity, vendor trust (engineers) |
 | [PRIVACY_IMPLEMENTATION_PLAN.md](PRIVACY_IMPLEMENTATION_PLAN.md) | Execution phases, CI enforcement gates, data-principal-rights workstream, DPDP alignment map |
 | [CA_CS_CLIENT_ONBOARDING_PLAN.md](CA_CS_CLIENT_ONBOARDING_PLAN.md) | CA/CS pilot — where the app stands for onboarding a practice's clients, migration tie-out, guided validation, build phases (design only) |
-| [CA_CS_ADVISOR_CONSENT_PLAN.md](CA_CS_ADVISOR_CONSENT_PLAN.md) | Appointing a CA/CS: business picks services and the practice, owner consents through an emailed link (formal letter, terms, consent record), practice accepts; ICAI/ICSI listing rules, service-shaped access, phases (Phases 1–2 built; 3–4 design only) |
+| [CA_CS_ADVISOR_CONSENT_PLAN.md](CA_CS_ADVISOR_CONSENT_PLAN.md) | Appointing a CA/CS: business picks services and the practice, owner consents through an emailed link (formal letter, terms, consent record), practice accepts; ICAI/ICSI listing rules, service-shaped access, phases (Phases 1–3 built; 4 design only) |
 | [ADVISOR_CONSENT_DEMO_GUIDE.md](ADVISOR_CONSENT_DEMO_GUIDE.md) | Test and demo steps for advisor consent and appointment, with every demo login, the mail catcher and setup (testers, demos) |
 | [PRACTICE_POC_TESTER_GUIDE.md](PRACTICE_POC_TESTER_GUIDE.md) | Guide for testers: businesses, CA firms and CS firms — sign-up, onboarding, data import, tie-out, team, advisors (everyone) |
 | [USP_AND_FUTURE_SCOPE.md](USP_AND_FUTURE_SCOPE.md) | Product differentiators (vision) |

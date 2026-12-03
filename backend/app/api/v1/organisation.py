@@ -25,10 +25,17 @@ from app.schemas.organisation import (
     TeamMemberOut,
     TeamMemberUpdate,
 )
-from app.schemas.advisor import AppointmentIn, AppointmentOut, DirectoryEntryOut, LookupIn, PendingRequestOut
+from app.schemas.advisor import (
+    AdvisorChangeIn,
+    AppointmentIn,
+    AppointmentOut,
+    DirectoryEntryOut,
+    LookupIn,
+    PendingRequestOut,
+)
 from app.schemas.practice import PracticeClientOut
 from app.services import organisation as service
-from app.services.practice import access_requests, appointments, connections, profiles
+from app.services.practice import access_requests, appointments, connections, engagement_changes, profiles
 from app.services.practice.certificates import consent_for_engagement, pdf_response
 
 router = APIRouter(prefix="/organisation", tags=["organisation"])
@@ -212,6 +219,16 @@ async def withdraw_appointment(request_id: uuid.UUID, user: Me, db: Db) -> Appoi
              summary="Email the owners' consent letter again", description="Earlier links stop working.")
 async def resend_appointment(request_id: uuid.UUID, user: Me, db: Db) -> AppointmentOut:
     return await appointments.resend(db, request_id, user)
+
+
+@router.patch("/advisors/{engagement_id}", response_model=list[AdvisorOut], summary="Change a practice's access",
+              description="Owner only. Remove services or bank statements, or set or remove an end date. It applies "
+              "at once and the practice is told. To add a service, appoint again with amends_engagement_id: the "
+              "practice has to accept new work.")
+async def change_advisor(engagement_id: uuid.UUID, payload: AdvisorChangeIn, user: Me, db: Db) -> list[AdvisorOut]:
+    await _admin(db, user)
+    await engagement_changes.change_access(db, engagement_id, payload, set(payload.model_fields_set), user)
+    return await connections.list_advisors(db, user)
 
 
 @router.post("/advisors/{engagement_id}/end", response_model=list[AdvisorOut], summary="End a practice's access")

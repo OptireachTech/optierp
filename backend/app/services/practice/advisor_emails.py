@@ -8,7 +8,7 @@ act on it (plan §3.4).
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from html import escape
 
 from app.core.config import get_settings
@@ -79,9 +79,8 @@ def consent_letter(
         + f"authorise {firm} to access your business records on {_product()}"
     )
     rows_html, rows_text = _service_rows(services)
-    books = bool(set(services) & words.BOOKS_SERVICES)
+    books = "books" in services
     banking = (words.BANKING_INCLUDED if include_banking else words.BANKING_EXCLUDED) if books else None
-    note = words.SHARED_ACCESS_NOTE if words.shows_shared_access_note(services) else None
     excluded = "; ".join(words.ALWAYS_EXCLUDED)
 
     html = _wrap(
@@ -93,7 +92,6 @@ def consent_letter(
            f"{escape(message)}</i></p>" if message else "")
         + "<p><b>If you authorise this, the firm will be able to:</b></p>"
         f"<ul>{rows_html}</ul>"
-        + (f"<p>{escape(note)}</p>" if note else "")
         + (f"<p>{escape(banking)}</p>" if banking else "")
         + f"<p><b>Not included:</b> {escape(excluded)}.</p>"
         f"<p><b>Period:</b> {escape(words.PERIOD)}</p>"
@@ -116,7 +114,6 @@ def consent_letter(
             "",
             "If you authorise this, the firm will be able to:",
             rows_text,
-            *(["", note] if note else []),
             *(["", banking] if banking else []),
             "",
             f"Not included: {excluded}.",
@@ -208,19 +205,24 @@ def appointment_letter(
     link_expires: datetime,
     reference: str,
     reminder: bool = False,
+    amending: bool = False,
 ) -> tuple[str, str, str]:
-    """To the business's owner(s): confirm the appointment their business set up."""
+    """To the business's owner(s): confirm the appointment their business set up, or (with
+    ``amending``) the services it is adding for a practice it already has."""
     firm = _firm(firm_name, firm_kind)
     subject = (("Reminder: " if reminder else "Action required: ")
-               + f"confirm the appointment of {firm}, as advisor to {business_name}")
+               + (f"confirm new services for {firm}, advisor to {business_name}" if amending
+                  else f"confirm the appointment of {firm}, as advisor to {business_name}"))
     rows_html, rows_text = _service_rows(services)
-    books = bool(set(services) & words.BOOKS_SERVICES)
+    books = "books" in services
     banking = (words.BANKING_INCLUDED if include_banking else words.BANKING_EXCLUDED) if books else None
-    note = words.SHARED_ACCESS_NOTE if words.shows_shared_access_note(services) else None
     invited = (f"{firm_name} is not on {_product()} yet. After you consent, we invite them to join; access "
                "starts only if they accept.") if firm_invited else (
                f"After you consent, {firm_name} is asked to accept. Access starts only when they do.")
-    lead = (f"{requested_by} has set up the appointment of {firm} as an advisor to {business_name} on "
+    lead = (f"{requested_by} has asked for {firm}, already an advisor to {business_name} on {_product()}, to "
+            "take on more work. The list below is everything they would do; as an owner, your consent is needed "
+            "before anything changes.") if amending else (
+            f"{requested_by} has set up the appointment of {firm} as an advisor to {business_name} on "
             f"{_product()}. As an owner of {business_name}, your consent is needed before anything is shared.")
     excluded = "; ".join(words.ALWAYS_EXCLUDED)
     html = _wrap(
@@ -230,7 +232,6 @@ def appointment_letter(
            if message else "")
         + "<p><b>If you consent, the firm will be able to:</b></p>"
         f"<ul>{rows_html}</ul>"
-        + (f"<p>{escape(note)}</p>" if note else "")
         + (f"<p>{escape(banking)}</p>" if banking else "")
         + f"<p><b>Not included:</b> {escape(excluded)}.</p>"
         f"<p><b>Period:</b> {escape(words.PERIOD_ON_ACCEPT)}</p>"
@@ -244,7 +245,7 @@ def appointment_letter(
         "Dear Sir / Madam,", "", lead,
         *(["", f'Message for the firm: "{message}"'] if message else []),
         "", "If you consent, the firm will be able to:", rows_text,
-        *(["", note] if note else []), *(["", banking] if banking else []),
+        *(["", banking] if banking else []),
         "", f"Not included: {excluded}.", f"Period: {words.PERIOD_ON_ACCEPT}", "", invited, "",
         f"Review and respond: {link}", f"(valid until {_date(link_expires)})", "", _footer_text(), "",
         f"Reference {reference}",
@@ -324,3 +325,63 @@ def appointment_expired(*, firm_name: str, business_name: str, reference: str,
                   "You can send a new request under Advisors.", f"Reference {reference}"]
     html, text = _plain(paragraphs)
     return subject, html, text
+
+
+# --- Phase 3: changing a live engagement (plan §6.7) ------------------------------------
+
+
+def _labels(services: list[str]) -> str:
+    return ", ".join(words.SERVICE_LABELS[s] for s in words.ordered(services))
+
+
+def access_changed(*, firm_name: str, client_name: str, services: list[str], include_banking: bool,
+                   ends_on: date | None) -> tuple[str, str, str]:
+    """To the practice: the business narrowed its access, or set an end date."""
+    subject = f"{client_name} changed your access on {_product()}"
+    paragraphs = [f"{client_name} has changed what {firm_name} can do in its records on {_product()}. "
+                  "The change applies at once.",
+                  f"Services now: {_labels(services)}."]
+    if "books" in services:
+        paragraphs.append(words.BANKING_INCLUDED if include_banking else words.BANKING_EXCLUDED)
+    paragraphs.append(f"Access ends on {_day(ends_on)}." if ends_on else "Access continues until the business ends it.")
+    html, text = _plain(paragraphs)
+    return subject, html, text
+
+
+def practice_resigned(*, firm_name: str, client_name: str, reason: str) -> tuple[str, str, str]:
+    subject = f"{firm_name} has stopped acting as your advisor"
+    paragraphs = [f"{firm_name} has resigned as an advisor to {client_name} on {_product()}. Their access to "
+                  "your records has ended.", f'Their reason: "{reason}"',
+                  "You can appoint another advisor under Advisors."]
+    html, text = _plain(paragraphs)
+    return subject, html, text
+
+
+def access_period_ended(*, firm_name: str, client_name: str) -> tuple[str, str, str]:
+    subject = f"Access ended: {firm_name} for {client_name}"
+    paragraphs = [f"The access period {client_name} set for {firm_name} on {_product()} has ended, so the firm's "
+                  "access has been removed.", "To give access again, appoint the practice again under Advisors."]
+    html, text = _plain(paragraphs)
+    return subject, html, text
+
+
+def renewal_notice(*, firm_name: str, client_name: str, ends_on: date) -> tuple[str, str, str]:
+    subject = f"{firm_name}'s access to {client_name} ends on {_day(ends_on)}"
+    paragraphs = [f"The access you gave {firm_name} on {_product()} ends on {_day(ends_on)}, as you set it.",
+                  "To keep it going, change or remove the end date under Advisors. To let it end, do nothing."]
+    html, text = _plain(paragraphs)
+    return subject, html, text
+
+
+def new_firm_people(*, firm_name: str, client_name: str, people: list[str]) -> tuple[str, str, str]:
+    """To the business: the practice gave more of its people access (plan D5)."""
+    subject = f"{firm_name} added people to your records on {_product()}"
+    paragraphs = [f"{firm_name} has given these people from the firm access to {client_name}'s records, with the "
+                  f"access you approved: {', '.join(people)}.",
+                  "You can see everyone with access, and end it, under Advisors."]
+    html, text = _plain(paragraphs)
+    return subject, html, text
+
+
+def _day(at: date | None) -> str:
+    return at.strftime("%d %B %Y").lstrip("0") if at else ""
