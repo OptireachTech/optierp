@@ -176,3 +176,151 @@ def expired(*, recipient: str, reference: str) -> tuple[str, str, str]:
             "You can send a new request from Practice."]
     html = _wrap("<p>Dear Sir / Madam,</p>" + "".join(f"<p>{escape(p)}</p>" for p in body))
     return subject, html, "Dear Sir / Madam,\n\n" + "\n\n".join(body)
+
+
+# --- Phase 2: the business chooses (plan §6.2-6.6) -------------------------------------
+
+
+def app_link(path: str) -> str:
+    return f"{get_settings().public_base_url.rstrip('/')}{path}"
+
+
+def practice_invite_link(raw_token: str) -> str:
+    return app_link(f"/practice-invite#t={raw_token}")
+
+
+def _plain(paragraphs: list[str]) -> tuple[str, str]:
+    html = _wrap("<p>Dear Sir / Madam,</p>" + "".join(f"<p>{escape(p)}</p>" for p in paragraphs))
+    return html, "Dear Sir / Madam,\n\n" + "\n\n".join(paragraphs)
+
+
+def appointment_letter(
+    *,
+    business_name: str,
+    firm_name: str,
+    firm_kind: str | None,
+    firm_invited: bool,
+    requested_by: str,
+    services: list[str],
+    include_banking: bool,
+    message: str | None,
+    link: str,
+    link_expires: datetime,
+    reference: str,
+    reminder: bool = False,
+) -> tuple[str, str, str]:
+    """To the business's owner(s): confirm the appointment their business set up."""
+    firm = _firm(firm_name, firm_kind)
+    subject = (("Reminder: " if reminder else "Action required: ")
+               + f"confirm the appointment of {firm}, as advisor to {business_name}")
+    rows_html, rows_text = _service_rows(services)
+    books = bool(set(services) & words.BOOKS_SERVICES)
+    banking = (words.BANKING_INCLUDED if include_banking else words.BANKING_EXCLUDED) if books else None
+    note = words.SHARED_ACCESS_NOTE if words.shows_shared_access_note(services) else None
+    invited = (f"{firm_name} is not on {_product()} yet. After you consent, we invite them to join; access "
+               "starts only if they accept.") if firm_invited else (
+               f"After you consent, {firm_name} is asked to accept. Access starts only when they do.")
+    lead = (f"{requested_by} has set up the appointment of {firm} as an advisor to {business_name} on "
+            f"{_product()}. As an owner of {business_name}, your consent is needed before anything is shared.")
+    excluded = "; ".join(words.ALWAYS_EXCLUDED)
+    html = _wrap(
+        "<p>Dear Sir / Madam,</p>"
+        f"<p>{escape(lead)}</p>"
+        + (f'<p style="border-left:3px solid #d1d5db;padding-left:10px;color:#4b5563"><i>{escape(message)}</i></p>'
+           if message else "")
+        + "<p><b>If you consent, the firm will be able to:</b></p>"
+        f"<ul>{rows_html}</ul>"
+        + (f"<p>{escape(note)}</p>" if note else "")
+        + (f"<p>{escape(banking)}</p>" if banking else "")
+        + f"<p><b>Not included:</b> {escape(excluded)}.</p>"
+        f"<p><b>Period:</b> {escape(words.PERIOD_ON_ACCEPT)}</p>"
+        f"<p>{escape(invited)}</p>"
+        + _button(link, "Review and respond")
+        + f'<p style="font-size:12px;color:#6b7280">This link is valid until {_date(link_expires)}. '
+        f"{escape(_footer_text())}</p>"
+        f'<p style="font-size:12px;color:#6b7280">Reference {escape(reference)}</p>'
+    )
+    text = "\n".join([
+        "Dear Sir / Madam,", "", lead,
+        *(["", f'Message for the firm: "{message}"'] if message else []),
+        "", "If you consent, the firm will be able to:", rows_text,
+        *(["", note] if note else []), *(["", banking] if banking else []),
+        "", f"Not included: {excluded}.", f"Period: {words.PERIOD_ON_ACCEPT}", "", invited, "",
+        f"Review and respond: {link}", f"(valid until {_date(link_expires)})", "", _footer_text(), "",
+        f"Reference {reference}",
+    ])
+    return subject, html, text
+
+
+def new_client_request(
+    *, business_name: str, services: list[str], consented_by: str, reference: str, reminder: bool = False
+) -> tuple[str, str, str]:
+    """To the chosen practice's partners, once the owner has consented."""
+    labels = ", ".join(words.SERVICE_LABELS[s] for s in words.ordered(services))
+    subject = ("Reminder: " if reminder else "") + f"New client request on {_product()}: {business_name}"
+    paragraphs = [
+        f"{business_name} would like your firm to act as their advisor on {_product()} for: {labels}.",
+        f"{consented_by}, an owner of the business, has already given consent. Access starts when a partner "
+        "of your firm accepts, and the business appears in your client list.",
+        f"Open Practice in {_product()} to accept or decline: {app_link('/practice')}",
+        "The request lapses if it is not answered within 14 days.",
+        f"Reference {reference}",
+    ]
+    html, text = _plain(paragraphs)
+    return subject, html, text
+
+
+def practice_invitation(
+    *, invited_name: str, business_name: str, services: list[str], consented_by: str, link: str,
+    link_expires: datetime, reference: str, reminder: bool = False,
+) -> tuple[str, str, str]:
+    """To a practice that is not on OptiERP, invited by a business it already serves."""
+    labels = ", ".join(words.SERVICE_LABELS[s] for s in words.ordered(services))
+    subject = ("Reminder: " if reminder else "") + f"{business_name} would like you as their advisor on {_product()}"
+    paragraphs = [
+        f"{business_name} has asked for {invited_name} to act as their advisor on {_product()}, the software they "
+        f"use for their accounts and compliance, for: {labels}.",
+        f"{consented_by}, an owner of the business, has already given consent. To accept, open the link below and "
+        f"sign in, or create your practice's account (there is no charge for this step). You can also decline.",
+        f"Accept or decline: {link}  (valid until {_date(link_expires)})",
+        f"{_product()} is the software the business uses; it is not a party to your professional engagement and "
+        "takes no fee or commission for it.",
+        f"Reference {reference}",
+    ]
+    html, text = _plain(paragraphs)
+    return subject, html, text
+
+
+def appointment_declined(*, firm_name: str, business_name: str, reason: str | None,
+                         reference: str) -> tuple[str, str, str]:
+    """To the business: the practice said no."""
+    subject = f"{firm_name} declined the request from {business_name}"
+    paragraphs = [f"{firm_name} declined the request to act as an advisor to {business_name} on {_product()}."]
+    if reason:
+        paragraphs.append(f'Their reason: "{reason}"')
+    paragraphs += ["No access was given. You can choose another practice under Advisors.", f"Reference {reference}"]
+    html, text = _plain(paragraphs)
+    return subject, html, text
+
+
+def owner_refused(*, firm_name: str, business_name: str, owner: str, reason: str | None,
+                  reference: str) -> tuple[str, str, str]:
+    """To whoever in the business set the request up: an owner did not consent."""
+    subject = f"Appointment of {firm_name} not approved"
+    paragraphs = [f"{owner}, an owner of {business_name}, did not give consent for {firm_name} to access the "
+                  "business's records, so the request was not sent to the firm."]
+    if reason:
+        paragraphs.append(f'Their reason: "{reason}"')
+    paragraphs.append(f"Reference {reference}")
+    html, text = _plain(paragraphs)
+    return subject, html, text
+
+
+def appointment_expired(*, firm_name: str, business_name: str, reference: str,
+                        waiting_for: str) -> tuple[str, str, str]:
+    subject = f"Request to appoint {firm_name} expired"
+    paragraphs = [f"The request for {firm_name} to act as an advisor to {business_name} was not answered by "
+                  f"{waiting_for} within 14 days, so it has expired. No access was given.",
+                  "You can send a new request under Advisors.", f"Reference {reference}"]
+    html, text = _plain(paragraphs)
+    return subject, html, text

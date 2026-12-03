@@ -116,7 +116,8 @@ async def sync_connected(db: AsyncSession, firm_id: uuid.UUID, user: CurrentUser
             db.add(
                 PracticeClient(
                     company_id=firm_id, client_name=name, constitution="company",
-                    services=_SERVICES_FOR_SCOPE.get(e.scope, ["books"]),
+                    # What the owner consented to; older grants (codes) only know their scope.
+                    services=list(e.services or _SERVICES_FOR_SCOPE.get(e.scope, ["books"])),
                     books_company_id=e.client_company_id if accounting else None,
                     secretarial_entity_id=e.entity_id if secretarial else None,
                     relationship="connected", engagement_id=e.id, owner=user.id, modified_by=user.id,

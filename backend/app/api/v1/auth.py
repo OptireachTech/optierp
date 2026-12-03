@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
-from app.core.exceptions import AuthenticationError, PermissionDeniedError, ValidationError
+from app.core.exceptions import AppError, AuthenticationError, PermissionDeniedError, ValidationError
 from app.core.permissions import get_user_roles
 from app.core.rate_limit import (
     check_account_lockout,
@@ -108,6 +108,13 @@ async def signup(
     payload: SignupIn, response: Response, db: Annotated[AsyncSession, Depends(get_db)]
 ) -> TokenResponse:
     user, company = await organisation_service.signup(db, payload)
+    if payload.practice_invite_token:
+        # Signed up from a business's invitation: take its request into this practice's inbox.
+        # A request that closed meanwhile does not undo the sign-up; the invite page says why.
+        try:
+            await organisation_service.claim_practice_invite(payload.practice_invite_token, user, company.id)
+        except AppError:
+            pass
     token = await auth_sessions.issue_refresh_token(db, user.id)
     _set_refresh_cookie(response, token)
     return await _token_response(db, user, company.id)

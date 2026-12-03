@@ -39,6 +39,7 @@ from app.models.core import Company, User, UserRole
 from app.models.email_action import EmailActionToken
 from app.models.practice import AdvisorConsent
 from app.models.secretarial import Engagement, EngagementInvitation
+from app.models.secretarial.engagement import BUSINESS_FLOWS
 from app.schemas.advisor import (
     AccessRequestIn,
     AccessRequestOut,
@@ -69,6 +70,8 @@ RESEND_COOLDOWN = timedelta(minutes=2)
 
 _CLOSED_MESSAGES = {
     "authorised": "This request has already been authorised.",
+    "awaiting_firm": "An owner has already given consent. The request is now with the practice to accept.",
+    "declined": "The practice declined this request.",
     "refused": "This request has already been declined.",
     "withdrawn": "The firm withdrew this request.",
     "expired": "This request has expired. Ask the firm to send a new one.",
@@ -300,18 +303,34 @@ async def _load(db: AsyncSession, raw: str, *, lock: bool = False) -> tuple[Emai
     if lock:
         stmt = stmt.with_for_update()
     inv = await db.scalar(stmt)
-    if inv is None or inv.flow != "practice_request":
+    if inv is None or inv.flow not in ("practice_request", *BUSINESS_FLOWS):
         raise email_tokens.EmailLinkInvalid("This link is not valid.")
     return token, inv
+
+
+def _business(inv: EngagementInvitation) -> bool:
+    return inv.flow in BUSINESS_FLOWS
+
+
+def _firm_name(inv: EngagementInvitation) -> str:
+    if _business(inv):
+        return inv.addressed_to_name or inv.invited_name or "The practice"
+    return inv.issued_by_name or "A practice"
+
+
+def _firm_kind(inv: EngagementInvitation) -> str | None:
+    return (inv.addressed_to_kind or inv.issued_by_kind) if _business(inv) else inv.issued_by_kind
 
 
 def _state(token: EmailActionToken, inv: EngagementInvitation) -> str:
     if inv.status == "redeemed":
         return "authorised"
-    if inv.status in ("refused", "withdrawn"):
+    if inv.status in ("refused", "withdrawn", "declined"):
         return inv.status
     if inv.status == "expired" or inv.expires_at <= _now():
         return "expired"
+    if inv.stage == "awaiting_firm":
+        return "awaiting_firm"
     if token.revoked_at is not None:
         return "replaced"
     if token.used_at is not None or token.expires_at <= _now():
@@ -365,9 +384,11 @@ async def preview(db: AsyncSession, raw: str, request: Request | None = None) ->
     await db.commit()
     return ConsentPreviewOut(
         state=_state(token, inv),  # type: ignore[arg-type]
-        firm_name=inv.issued_by_name or "A practice",
-        firm_kind=words.firm_kind_label(inv.issued_by_kind),
+        firm_name=_firm_name(inv),
+        firm_kind=words.firm_kind_label(_firm_kind(inv)),
         recipient=words.mask_email(token.recipient_email),
+        flow=inv.flow,
+        business_name=inv.issued_by_name if _business(inv) else None,
     )
 
 
@@ -377,15 +398,23 @@ async def details(db: AsyncSession, raw: str, user: CurrentUser, request: Reques
     if state != "open":
         raise ValidationError(_CLOSED_MESSAGES[state], code="ERR_CONSENT_CLOSED")
     _check_recipient(token, user)
-    businesses = await _owned_businesses(db, user.id, exclude=inv.issued_by_company_id)
+    if _business(inv):
+        from app.services.practice import appointments  # noqa: PLC0415 — avoids a cycle
+
+        businesses = await appointments.consent_context(db, inv, user)
+    else:
+        businesses = await _owned_businesses(db, user.id, exclude=inv.issued_by_company_id)
     await email_tokens.record(db, token, "viewed", request=request, user_id=user.id)
     await db.commit()
     legal = advisor_terms()
     services = words.ordered(inv.services or [])
     return ConsentDetailsOut(
         request_reference=words.request_reference(inv.id),
-        firm_name=inv.issued_by_name or "A practice",
-        firm_kind=words.firm_kind_label(inv.issued_by_kind),
+        flow=inv.flow,
+        firm_name=_firm_name(inv),
+        firm_kind=words.firm_kind_label(_firm_kind(inv)),
+        requested_by=inv.requested_by_name if _business(inv) else None,
+        firm_invited=_business(inv) and inv.addressed_to_company_id is None,
         recipient=words.mask_email(token.recipient_email),
         message=inv.message,
         services=[ServiceAccessOut(key=s, label=words.SERVICE_LABELS[s], access=words.SERVICE_ACCESS[s])
@@ -396,7 +425,7 @@ async def details(db: AsyncSession, raw: str, user: CurrentUser, request: Reques
         banking_included=words.BANKING_INCLUDED,
         banking_excluded=words.BANKING_EXCLUDED,
         always_excluded=list(words.ALWAYS_EXCLUDED),
-        period=words.PERIOD,
+        period=words.PERIOD_ON_ACCEPT if _business(inv) else words.PERIOD,
         terms_version=legal.version,
         terms_text=legal.text,
         businesses=businesses,
@@ -433,6 +462,10 @@ async def decide(
     if state != "open":
         raise ValidationError(_CLOSED_MESSAGES[state], code="ERR_CONSENT_CLOSED")
     _check_recipient(token, user)
+    if _business(inv):
+        from app.services.practice import appointments  # noqa: PLC0415 — avoids a cycle
+
+        return await appointments.decide(db, token, inv, payload, user, request)
     now = _now()
     firm_name = inv.issued_by_name or "The practice"
 

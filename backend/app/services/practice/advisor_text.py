@@ -53,6 +53,11 @@ ALWAYS_EXCLUDED = (
     "Managing your users and team",
 )
 PERIOD = "From the date you consent until you end it. You can end it at any time from Advisors."
+# A business-started request goes live when the practice accepts, not when the owner consents.
+PERIOD_ON_ACCEPT = (
+    "From the date the practice accepts until you end it. You can end it at any time from Advisors. "
+    "If the practice does not accept within 14 days of the request, nothing is shared."
+)
 
 FIRM_KIND_LABELS = {
     "ca": "Chartered Accountants",
@@ -116,6 +121,7 @@ def render_authorisation(
     include_banking: bool,
     terms_version: str,
     terms_sha256: str,
+    period: str = PERIOD,
 ) -> str:
     """The canonical text of what the owner saw and agreed to. Stored whole in the consent
     record, hashed, and printed on the certificate."""
@@ -136,7 +142,7 @@ def render_authorisation(
     lines += [
         "",
         "Not included: " + "; ".join(ALWAYS_EXCLUDED) + ".",
-        f"Period: {PERIOD}",
+        f"Period: {period}",
         f"Terms: version {terms_version} (SHA-256 {terms_sha256}).",
         "",
         "Declarations:",

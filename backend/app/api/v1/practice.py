@@ -6,9 +6,17 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.database import get_isolated_db
 from app.core.permissions import require_permission
 from app.core.security import CurrentUser, get_tenant_db
-from app.schemas.advisor import AccessRequestIn, AccessRequestOut
+from app.schemas.advisor import (
+    AccessRequestIn,
+    AccessRequestOut,
+    DecisionReasonIn,
+    IncomingRequestOut,
+    PracticeProfileIn,
+    PracticeProfileOut,
+)
 from app.schemas.organisation import ClientTeamIn, ClientTeamMemberOut, ConnectionCodeIn, ConnectionCodeOut
 from app.schemas.practice import (
     ChecklistAnswerIn,
@@ -22,7 +30,7 @@ from app.schemas.practice import (
     TieOutOut,
     TieOutRequest,
 )
-from app.services.practice import access_requests, assignments
+from app.services.practice import access_requests, appointments, assignments, profiles
 from app.services.practice import checklist as checklist_service
 from app.services.practice.certificates import consent_for_engagement, pdf_response
 from app.services.practice import connections
@@ -197,3 +205,42 @@ async def client_consent_certificate(client_id: uuid.UUID, user: Reader, db: Db)
     client = await client_service.get_client(db, client_id, user)
     consent = await consent_for_engagement(db, client.engagement_id)
     return pdf_response(consent)
+
+
+# --- Phase 2: profile and the Requests inbox (docs/CA_CS_ADVISOR_CONSENT_PLAN.md §6.1, §6.4) ----
+
+
+@router.get("/profile", response_model=PracticeProfileOut, summary="What your practice shows businesses",
+            description="Partner only. Created with defaults the first time.")
+async def get_profile(user: Reader, db: Db) -> PracticeProfileOut:
+    return await profiles.get_profile(db, user)
+
+
+@router.put("/profile", response_model=PracticeProfileOut, summary="Update your practice profile",
+            description="Partner only. Only CA practices can opt in to the list (ICSI guidelines bar CS firms); a "
+            "listed practice appears once a platform admin has checked its ICAI numbers. Changing a number clears "
+            "the verification.")
+async def update_profile(payload: PracticeProfileIn, user: Reader, db: Db) -> PracticeProfileOut:
+    return await profiles.update_profile(db, payload, user)
+
+
+@router.get("/requests", response_model=list[IncomingRequestOut], summary="Businesses asking you to be their advisor",
+            description="Partner only. Requests an owner of the business has already consented to.")
+async def incoming_requests(user: Reader, db: Db) -> list[IncomingRequestOut]:
+    return await appointments.incoming(db, user)
+
+
+@router.post("/requests/{request_id}/accept", summary="Accept a business's request",
+             description="Partner only. Access starts at once with exactly the terms the owner consented to; the "
+             "business appears in your client list.")
+async def accept_request(
+    request_id: uuid.UUID, user: Reader, db: Db, isolated: Annotated[AsyncSession, Depends(get_isolated_db)]
+) -> dict:
+    engagement_id = await appointments.accept(db, isolated, request_id, user)
+    return {"engagement_id": str(engagement_id)}
+
+
+@router.post("/requests/{request_id}/decline", status_code=204, summary="Decline a business's request")
+async def decline_request(request_id: uuid.UUID, payload: DecisionReasonIn, user: Reader, db: Db) -> None:
+    await appointments.decline(db, request_id, payload.reason, user)
+

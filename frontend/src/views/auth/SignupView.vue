@@ -8,7 +8,12 @@ import { useRoute, useRouter } from "vue-router";
 import { api } from "@/api/client";
 import { brand } from "@/brand";
 import { useAuthStore } from "@/stores/auth";
-import { readConsentInvite, type ConsentInvite } from "@/views/consent/consentLink";
+import {
+  readConsentInvite,
+  readPracticeInvite,
+  type ConsentInvite,
+  type PracticeInviteLink,
+} from "@/views/consent/consentLink";
 import type { ErrorEnvelope, TokenResponse } from "@/types/core";
 import type { OrgType, SignupPayload } from "@/types/organisation";
 import {
@@ -25,6 +30,7 @@ const router = useRouter();
 const route = useRoute();
 const auth = useAuthStore();
 const invite = ref<ConsentInvite | null>(null);
+const practiceInvite = ref<PracticeInviteLink | null>(null);
 const step = ref<1 | 2>(1);
 const loading = ref(false);
 const error = ref("");
@@ -112,6 +118,16 @@ async function submit(): Promise<void> {
 }
 
 onMounted(async () => {
+  practiceInvite.value = route.query.practice_invite ? readPracticeInvite() : null;
+  if (practiceInvite.value) {
+    // A business invited this practice: the link is the invitation, and the request is taken
+    // into the new practice's Requests as soon as it exists.
+    const kind = practiceInvite.value.invitedKind;
+    form.org_type = (["ca", "cs", "ca_cs"].includes(kind) ? kind : "ca") as OrgType;
+    form.practice_invite_token = practiceInvite.value.token;
+    step.value = 2;
+    return;
+  }
   invite.value = route.query.invite ? readConsentInvite() : null;
   if (invite.value) {
     // The link is the invitation: a business, no sign-up code, straight to the details.
@@ -169,6 +185,18 @@ onMounted(async () => {
             You are creating your business on {{ brand.product_name }} so you can respond to
             <b>{{ invite.firmName }}</b>'s request. Use the email address the request was sent to
             ({{ invite.recipient }}). Nothing is shared until you give consent on the next page.
+          </div>
+          <div v-else-if="practiceInvite" class="rounded-md border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900"
+               data-testid="signup-practice-invite">
+            You are creating your practice's account to answer <b>{{ practiceInvite.businessName }}</b>'s invitation. Use
+            the address it was sent to ({{ practiceInvite.invitedEmail }}). Their request will be waiting in Practice.
+            <label class="mt-2 flex items-center gap-2">Your practice is
+              <select v-model="form.org_type" class="form-input max-w-xs" data-testid="signup-practice-kind">
+                <option value="ca">Chartered Accountants</option>
+                <option value="cs">Company Secretaries</option>
+                <option value="ca_cs">Chartered Accountants and Company Secretaries</option>
+              </select>
+            </label>
           </div>
           <button v-else type="button" class="text-xs text-primary hover:underline" @click="step = 1">← Change account type</button>
           <div>

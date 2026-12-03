@@ -84,7 +84,7 @@ async def test_the_owner_consents_through_the_emailed_link(app_client, outbox):
     preview = await client.post(f"{API}/consent/resolve", json={"token": token})
     assert preview.status_code == 200, preview.text
     assert preview.json() == {"state": "open", "firm_name": "Mehta and Co", "firm_kind": "Chartered Accountants",
-                              "recipient": "o•••@bretail.in"}
+                              "recipient": "o•••@bretail.in", "flow": "practice_request", "business_name": None}
     assert (await client.post(f"{API}/consent/details", json={"token": token})).status_code == 401
     assert (await client.post(f"{API}/consent/resolve", json={"token": token[:-3] + "xyz"})).status_code == 404
 
@@ -218,8 +218,11 @@ async def test_declining_privacy_and_who_may_act(app_client, outbox):
     pending = (await client.get(f"{API}/organisation/advisors/pending", headers=owner)).json()
     assert [p["firm_name"] for p in pending] == ["Iyer Associates"]
     assert pending[0]["firm_kind"] == "Company Secretaries" and pending[0]["services"] == ["Secretarial compliance"]
+    # The accountant may open Advisors (plan D3) but sees only requests sent to their own address.
     _, accountant = await _add_member(client, owner, "acct@cstores.in", "accountant")
-    assert (await client.get(f"{API}/organisation/advisors/pending", headers=accountant)).status_code == 403
+    assert (await client.get(f"{API}/organisation/advisors/pending", headers=accountant)).json() == []
+    _, clerk = await _add_member(client, owner, "clerk@cstores.in", "data_entry")
+    assert (await client.get(f"{API}/organisation/advisors/pending", headers=clerk)).status_code == 403
 
     # The owner declines with a reason; the practice is told and sees it.
     token = _link(outbox, "owner@cstores.in")

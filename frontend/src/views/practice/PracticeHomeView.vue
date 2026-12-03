@@ -11,7 +11,8 @@ import {
   usePracticeStore,
   withdrawAccessRequest,
 } from "@/stores/practice";
-import type { AccessRequest } from "@/types/organisation";
+import type { AccessRequest, IncomingRequest } from "@/types/organisation";
+import { api } from "@/api/client";
 import type { ErrorEnvelope } from "@/types/core";
 import {
   CONSTITUTION_LABEL,
@@ -209,6 +210,47 @@ async function withdrawRequest(r: AccessRequest): Promise<void> {
     requestError.value = (e as ErrorEnvelope).detail ?? "Could not withdraw the request";
   }
 }
+// --- businesses asking this practice (Phase 2, plan §6.4) -------------------------------
+const incoming = ref<IncomingRequest[]>([]);
+const incomingError = ref("");
+const decliningId = ref<string | null>(null);
+const declineReason = ref("");
+const answering = ref(false);
+
+async function loadIncoming(): Promise<void> {
+  try {
+    incoming.value = (await api.get<IncomingRequest[]>("/practice/requests")).data;
+  } catch (e) {
+    incomingError.value = (e as ErrorEnvelope).detail ?? "Could not load requests";
+  }
+}
+async function acceptIncoming(r: IncomingRequest): Promise<void> {
+  answering.value = true;
+  incomingError.value = "";
+  try {
+    await api.post(`/practice/requests/${r.id}/accept`);
+    await Promise.all([loadIncoming(), store.loadClients()]);
+  } catch (e) {
+    incomingError.value = (e as ErrorEnvelope).detail ?? "Could not accept";
+  } finally {
+    answering.value = false;
+  }
+}
+async function declineIncoming(r: IncomingRequest): Promise<void> {
+  answering.value = true;
+  incomingError.value = "";
+  try {
+    await api.post(`/practice/requests/${r.id}/decline`, { reason: declineReason.value.trim() || null });
+    decliningId.value = null;
+    declineReason.value = "";
+    await loadIncoming();
+  } catch (e) {
+    incomingError.value = (e as ErrorEnvelope).detail ?? "Could not decline";
+  } finally {
+    answering.value = false;
+  }
+}
+
 function shortDate(iso: string): string {
   return new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
 }
@@ -229,7 +271,7 @@ onMounted(async () => {
     const firm = await store.loadFirm();
     firmName.value = firm.firm_name ?? "";
     if (firm.configured) await store.loadClients();
-    if (firm.configured && org.isAdmin) await loadRequests();
+    if (firm.configured && org.isAdmin) await Promise.all([loadRequests(), loadIncoming()]);
   } catch (e) {
     error.value = (e as ErrorEnvelope).detail ?? "Could not load the practice";
   } finally {
@@ -255,6 +297,9 @@ onMounted(async () => {
         >
           Request access from a business
         </button>
+        <RouterLink to="/practice/profile"
+                    class="rounded-md border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
+                    data-testid="practice-profile-link">Practice profile</RouterLink>
         <button
           class="rounded-md bg-primary px-4 py-2 text-sm font-medium text-white hover:opacity-90"
           data-testid="add-client"
@@ -266,6 +311,45 @@ onMounted(async () => {
     </div>
 
     <p v-if="error" class="mb-4 rounded-md bg-red-50 p-3 text-sm text-red-700">{{ error }}</p>
+    <!-- Businesses asking this practice to be their advisor (owner already consented) -->
+    <section v-if="!loading && isPartner && incoming.length" class="mb-6 rounded-xl border border-blue-200 bg-blue-50 p-5"
+             data-testid="incoming-requests">
+      <h2 class="text-sm font-semibold uppercase tracking-wide text-blue-900">Requests from businesses</h2>
+      <p class="mt-1 text-xs text-blue-900">An owner of each business has already consented. Accept to start; the business
+        then appears in your clients.</p>
+      <p v-if="incomingError" class="mt-3 rounded-md bg-red-50 p-3 text-sm text-red-700">{{ incomingError }}</p>
+      <div v-for="r in incoming" :key="r.id" class="mt-3 rounded-lg border border-blue-100 bg-white p-4 text-sm"
+           :data-testid="`incoming-${r.business_name}`">
+        <div class="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <div class="font-semibold text-gray-900">{{ r.business_name }}</div>
+            <div class="text-xs text-gray-500">
+              {{ r.services.map((s) => SERVICE_LABEL[s as Service] ?? s).join(", ") }} · {{ r.reference }}
+              <template v-if="r.consented_by"> · consent by {{ r.consented_by }} ({{ r.consent_reference }})</template>
+            </div>
+          </div>
+          <div v-if="decliningId !== r.id" class="flex gap-2">
+            <button class="btn-primary" :disabled="answering" :data-testid="`accept-${r.business_name}`" @click="acceptIncoming(r)">Accept</button>
+            <button class="rounded-md border border-gray-300 px-3 py-1.5 text-sm hover:bg-gray-50" @click="decliningId = r.id">Decline</button>
+          </div>
+        </div>
+        <ul class="mt-2 list-disc pl-5 text-xs text-gray-700">
+          <li v-for="(line, i) in r.access" :key="i">{{ line }}</li>
+        </ul>
+        <p v-if="r.message" class="mt-2 text-xs italic text-gray-600">"{{ r.message }}"</p>
+        <p class="mt-1 text-xs text-gray-400">Open until {{ shortDate(r.expires_at) }}</p>
+        <div v-if="decliningId === r.id" class="mt-3 rounded-md border border-gray-200 p-3">
+          <label class="block text-xs"><span class="font-medium text-gray-700">Reason (optional, shared with the business)</span>
+            <textarea v-model="declineReason" rows="2" class="form-input mt-1" /></label>
+          <div class="mt-2 flex gap-2">
+            <button class="rounded-md bg-red-600 px-3 py-1.5 text-sm text-white" :disabled="answering"
+                    :data-testid="`decline-${r.business_name}`" @click="declineIncoming(r)">Decline the request</button>
+            <button class="text-sm text-gray-600 hover:underline" @click="decliningId = null">Back</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <p v-if="loading" class="text-sm text-gray-500">Loading…</p>
 
     <!-- Step 0: firm setup -->

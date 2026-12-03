@@ -42,6 +42,8 @@ const busy = ref(false);
 
 const CLOSED: Record<Exclude<ConsentState, "open">, { title: string; body: string }> = {
   authorised: { title: "Already authorised", body: "This request has already been authorised. You can see the practice, and end its access, under Advisors." },
+  awaiting_firm: { title: "Consent already given", body: "An owner has already given consent. The request is now with the practice to accept; you can follow it under Advisors." },
+  declined: { title: "Declined by the practice", body: "The practice declined this request. No access was given. You can choose another practice under Advisors." },
   refused: { title: "Already declined", body: "This request has already been declined. No access was given." },
   withdrawn: { title: "Request withdrawn", body: "The practice withdrew this request. No access was given." },
   expired: { title: "Request expired", body: "This request was not answered within 14 days, so it has expired. Ask the practice to send a new one if you still want to give access." },
@@ -171,7 +173,15 @@ watch(
 
       <!-- Done -->
       <div v-else-if="result" class="rounded-xl border border-gray-200 bg-white p-6" data-testid="consent-result">
-        <template v-if="result.state === 'authorised'">
+        <template v-if="result.state === 'awaiting_firm'">
+          <h1 class="text-xl font-semibold text-gray-900">Consent given</h1>
+          <p class="mt-2 text-sm text-gray-700">
+            We have asked <b>{{ result.firm_name }}</b> to accept. Access to <b>{{ result.client_name }}</b>'s records
+            starts only when they do. Consent reference <span class="font-mono">{{ result.reference }}</span>.
+          </p>
+          <p class="mt-2 text-sm text-gray-700">You can follow the request, or withdraw it before they accept, under Advisors.</p>
+        </template>
+        <template v-else-if="result.state === 'authorised'">
           <h1 class="text-xl font-semibold text-gray-900">Access given</h1>
           <p class="mt-2 text-sm text-gray-700">
             <b>{{ result.firm_name }}</b> can now work on the records of <b>{{ result.client_name }}</b>, with the access
@@ -206,10 +216,17 @@ watch(
 
       <!-- Open, not signed in: who is asking, and how to respond -->
       <div v-else-if="!auth.isAuthenticated" class="rounded-xl border border-gray-200 bg-white p-6" data-testid="consent-signin">
-        <h1 class="text-xl font-semibold text-gray-900">Request for access to your business records</h1>
-        <p class="mt-2 text-sm text-gray-700">
+        <h1 class="text-xl font-semibold text-gray-900">
+          {{ preview.flow === "practice_request" ? "Request for access to your business records" : "Your consent is needed" }}
+        </h1>
+        <p v-if="preview.flow === 'practice_request'" class="mt-2 text-sm text-gray-700">
           <b>{{ preview.firm_name }}</b>, {{ preview.firm_kind }}, ask for access to your business records on
           {{ brand.product_name }}. This request was sent to <b>{{ preview.recipient }}</b>.
+        </p>
+        <p v-else class="mt-2 text-sm text-gray-700">
+          <b>{{ preview.business_name }}</b> has set up the appointment of <b>{{ preview.firm_name }}</b>,
+          {{ preview.firm_kind }}, as its advisor on {{ brand.product_name }}. As an owner, your consent is needed. This
+          request was sent to <b>{{ preview.recipient }}</b>.
         </p>
         <p class="mt-2 text-sm text-gray-700">
           Sign in with that account to see exactly what they would be able to do, and to give or refuse consent.
@@ -265,6 +282,17 @@ watch(
               Your account is not the owner of a business on {{ brand.product_name }}. Only the owner can give consent.
             </span>
           </div>
+          <div v-if="details.requested_by" class="grid grid-cols-[7rem_1fr] gap-2">
+            <span class="text-gray-500">Set up by</span>
+            <span>{{ details.requested_by }}, for your business</span>
+          </div>
+          <p v-if="details.firm_invited" class="rounded-md bg-blue-50 p-3 text-blue-900">
+            {{ details.firm_name }} is not on {{ brand.product_name }} yet. After you consent we invite them to join; access
+            starts only if they accept.
+          </p>
+          <p v-else-if="details.flow !== 'practice_request'" class="rounded-md bg-blue-50 p-3 text-blue-900">
+            After you consent, {{ details.firm_name }} is asked to accept. Access starts only when they do.
+          </p>
           <p v-if="details.message" class="rounded-md bg-gray-50 p-3 italic text-gray-700">"{{ details.message }}"</p>
         </div>
 

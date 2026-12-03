@@ -1,7 +1,9 @@
 # CA / CS advisor appointment: consent links and client-chosen practices
 
-> **Status:** Phase 1 (consent by emailed link) **built 2026-12-03**, see §14. Phases 2–4 are design
-> only. Every recommendation in §12 was taken (2026-12-03). It builds on
+> **Status:** Phase 1 (consent by emailed link) and Phase 2 (the business chooses) **built
+> 2026-12-03**, see §14 and §15. Phases 3–4 are design only. Every recommendation in §12 was taken
+> (2026-12-03). Test and demo steps with every login:
+> [ADVISOR_CONSENT_DEMO_GUIDE.md](ADVISOR_CONSENT_DEMO_GUIDE.md). It builds on
 > [CA_CS_CLIENT_ONBOARDING_PLAN.md](CA_CS_CLIENT_ONBOARDING_PLAN.md) §12.2 (connected clients) and the
 > engagement handshake in `backend/app/services/secretarial/{engagement,invitations}.py`. Decisions
 > needed before building are in §12.
@@ -692,8 +694,69 @@ Code paths changed underneath:
 * **Legal review (D8)** of terms v1.0 and the email wording is needed before real firms use this.
 * `email_logs` is company-isolated under RLS (its service docstring says otherwise). Each advisor
   email is logged under its own company.
-* Next: Phase 2 (the business chooses: services first, practice profiles, CA list and CS lookup,
-  invite by email, the practice's Requests inbox), then Phase 3 (service-shaped access).
+* Next: Phase 3 (service-shaped access), then Phase 4.
+
+## 15. Phase 2: built (2026-12-03)
+
+The business picks the services, then the practice. An owner consents by link, and the practice
+accepts. Migration `0123_advisor_appointments`.
+
+### 15.1 What was built
+
+| Piece | Where |
+|---|---|
+| Practice profile: identifiers (ICAI FRN and membership number, ICSI membership and COP number), city, services offered, accepting clients, opt-in listing (CA only: a check constraint refuses a listed CS) | `PracticeProfile` in `app/models/practice.py`; `app/services/practice/profiles.py`; `GET/PUT /practice/profile`; `views/practice/PracticeProfileView.vue` |
+| Verification by the platform admin; changing an identifier clears it | `GET /platform/practices`, `POST /platform/practices/{id}/verify`; `views/platform/PlatformPracticesView.vue` (Setup → Practice verification) |
+| The CA list: listed, verified, accepting, offering every service asked for (secretarial is never a filter); sorted by name; no ratings, fees or ranking; a link to ICAI's CA Connect | `GET /organisation/advisors/directory` |
+| Exact lookup by FRN, ICAI membership number, ICSI membership or COP number, or a partner's sign-in email (rate-limited) | `POST /organisation/advisors/lookup` |
+| Appoint-an-advisor wizard: services → practice (list / lookup / invite) → access → review; owner or accountant (D3); warns when another advisor holds a ticked service | `components/organisation/AppointAdvisorWizard.vue`; `POST/GET /organisation/advisors/appointments`, `…/{id}/withdraw`, `…/{id}/resend` |
+| Business-started requests: flows `business_request` / `email_invite`, stages `awaiting_consent` → `awaiting_firm`; every owner gets a letter and link; first owner to decide wins; the owner may narrow; consent restarts the practice's 14 days | `app/services/practice/appointments.py`; the shared consent page branches on flow |
+| The practice's **Requests from businesses** inbox: accept (redeems exactly the consented terms; the consent record gets the engagement once) or decline with a reason (the business is told; the consent is stamped withdrawn) | `GET /practice/requests`, `…/{id}/accept`, `…/{id}/decline`; Practice home |
+| Invitation to a practice not on the platform: `/practice-invite` link; sign-up as a practice from it, even with sign-up closed (only for the invited address), claims the request; an existing practice claims it while signed in with that address | `POST /practice-invites/resolve`, `/practice-invites/claim`; `SignupIn.practice_invite_token`; `views/consent/PracticeInviteView.vue` |
+| Daily job extended: reminders per stage (owners, then the practice or the invited address), expiry with the business told | `app/jobs/advisor_requests.py` |
+| Advisors for the accountant (view and appoint; only an owner ends access); **Your requests** with stages | `views/organisation/AdvisorsView.vue`, `layouts/AppShell.vue` |
+| Testing kit: a dependency-free mail catcher (SMTP 1025, inbox 8025) and demo accounts | `scripts/dev_mail_catcher.py`, `scripts/seed_advisor_demo.py`, [ADVISOR_CONSENT_DEMO_GUIDE.md](ADVISOR_CONSENT_DEMO_GUIDE.md) |
+
+Changed underneath:
+* The invitation policy also shows a request to the practice it is addressed to.
+* `advisor_consents.firm_company_id` may be empty until an invited practice claims; the trigger lets
+  it and `engagement_id` be filled once.
+* A connected client's services are the consented ones, not the whole scope (this also fixed
+  Phase 1).
+
+### 15.2 Verified
+
+* `tests/rls/test_rls_advisor_appointments.py`, 4 tests under real RLS:
+  * listing rules, verification, filters and exact lookup, and who may look;
+  * the accountant asks, the owner narrows, the practice accepts; another practice never sees it;
+    owner refusal and practice decline; the consent's engagement set once only;
+  * an invited practice signs up (sign-up closed) or claims with an existing account, only with
+    the invited address; withdraw;
+  * the daily job for both stages.
+* Phase 1 tests (3) and the organisations suite still pass; unit tests 757 pass; migration 0123
+  downgrades and upgrades again.
+* Browser, on a throw-away database with the mail catcher:
+  * the admin checks a practice;
+  * the accountant's wizard (list);
+  * the owner's letter and the wrong-account page;
+  * the owner's consent and the practice's inbox and accept;
+  * the owner's lookup with no match, then invite;
+  * the invited CA's sign-up and accept;
+  * the practice profile.
+* Found and fixed in the browser:
+  * the Requests inbox hid the client list (it broke a `v-if` chain);
+  * connected clients showed every service in the scope;
+  * an email subject was missing a comma.
+* The dev database `erp` is at 0123, with the demo accounts seeded (§3 of the demo guide).
+  `backend/.env` points email at the mail catcher and links at Vite.
+
+### 15.3 Still open
+
+* Phase 3 (service-shaped roles), Phase 4 (in-app consent with a one-time code, email
+  verification at sign-up, password reset and invites by link).
+* D8 legal review, D9 production email; WeasyPrint for certificates outside Docker.
+* Not built from §6: changing services on a live engagement (§6.7, needs Phase 3), firm resignation,
+  a 30-day renewal notice, and notifying the owner when a new firm user is assigned (D5).
 
 ## Sources
 

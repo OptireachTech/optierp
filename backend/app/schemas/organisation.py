@@ -29,6 +29,7 @@ class OrganisationOut(BaseModel):
     my_profile: str | None = None
     is_admin: bool = False
     acting_as_advisor: bool = False
+    is_platform_admin: bool = False
     profiles: list[AccessProfileOut] = Field(default_factory=list)
     signup_open: bool = True
 
@@ -51,6 +52,9 @@ class SignupIn(BaseModel):
     # A practice's emailed consent link (docs/CA_CS_ADVISOR_CONSENT_PLAN.md §6.5). Lets the
     # owner it was sent to create their business without a sign-up code, and proves the email.
     consent_token: str | None = Field(default=None, max_length=200)
+    # The link a business emailed to a practice not yet on OptiERP (plan §6.6): lets the invited
+    # address create its practice without a sign-up code, and claims the request.
+    practice_invite_token: str | None = Field(default=None, max_length=200)
 
     @field_validator("gstin", "pan", mode="before")
     @classmethod

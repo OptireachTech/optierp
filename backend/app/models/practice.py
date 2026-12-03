@@ -114,9 +114,12 @@ class AdvisorConsent(Base, DocumentMixin):
     client_company_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("companies.id", ondelete="CASCADE"), nullable=False, index=True
     )
-    firm_company_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("companies.id", ondelete="CASCADE"), nullable=False, index=True
+    # Empty only while an invited practice has not yet signed up (``invited_email``); filled in
+    # once when it claims the invitation (the trigger allows that one change).
+    firm_company_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("companies.id", ondelete="CASCADE"), index=True
     )
+    invited_email: Mapped[str | None] = mapped_column(String(255))
     entity_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     client_name: Mapped[str] = mapped_column(String(200), nullable=False)
     firm_name: Mapped[str] = mapped_column(String(200), nullable=False)
@@ -151,6 +154,39 @@ class AdvisorConsent(Base, DocumentMixin):
     superseded_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     withdrawn_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
     withdrawn_reason: Mapped[str | None] = mapped_column(Text)
+
+
+PRACTICE_KINDS = ("ca", "cs", "ca_cs")
+
+
+class PracticeProfile(Base, DocumentMixin, CompanyScopedMixin):
+    """What a practice publishes to businesses on OptiERP (docs/CA_CS_ADVISOR_CONSENT_PLAN.md §6.1).
+
+    Factual fields only. ICAI does not allow ratings, reviews, testimonials or fees on a
+    listing, and ICSI does not allow a CS firm to be listed at all (2023 guidelines, para
+    6.4(v)); the ``listed`` check in migration 0123 enforces the second. A listed practice
+    appears in a business's list only after a platform admin has checked its identifiers
+    (``verified_at``); changing an identifier clears the verification.
+    """
+
+    __tablename__ = "practice_profiles"
+    __table_args__ = (UniqueConstraint("company_id", name="uq_practice_profile_company"),)
+
+    kind: Mapped[str] = mapped_column(String(10), nullable=False)
+    display_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    city: Mapped[str | None] = mapped_column(String(100))
+    state: Mapped[str | None] = mapped_column(String(100))
+    icai_frn: Mapped[str | None] = mapped_column(String(20), index=True)
+    icai_membership_no: Mapped[str | None] = mapped_column(String(20), index=True)
+    icsi_membership_no: Mapped[str | None] = mapped_column(String(20), index=True)
+    icsi_cop_no: Mapped[str | None] = mapped_column(String(20), index=True)
+    services_offered: Mapped[list[str]] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+    accepting_clients: Mapped[bool] = mapped_column(nullable=False, server_default=text("true"))
+    listed: Mapped[bool] = mapped_column(nullable=False, server_default=text("false"))
+    verified_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
+    verified_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
 
 
 class PracticeTieOut(Base, DocumentMixin, CompanyScopedMixin):

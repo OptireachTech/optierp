@@ -7,7 +7,7 @@ docs/CA_CS_CLIENT_ONBOARDING_PLAN.md section 12. Team and advisor changes are fo
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Response, status
+from fastapi import APIRouter, Depends, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_isolated_db
@@ -25,10 +25,10 @@ from app.schemas.organisation import (
     TeamMemberOut,
     TeamMemberUpdate,
 )
-from app.schemas.advisor import PendingRequestOut
+from app.schemas.advisor import AppointmentIn, AppointmentOut, DirectoryEntryOut, LookupIn, PendingRequestOut
 from app.schemas.practice import PracticeClientOut
 from app.services import organisation as service
-from app.services.practice import access_requests, connections
+from app.services.practice import access_requests, appointments, connections, profiles
 from app.services.practice.certificates import consent_for_engagement, pdf_response
 
 router = APIRouter(prefix="/organisation", tags=["organisation"])
@@ -101,9 +101,10 @@ async def remove_member(member_id: uuid.UUID, user: Me, db: Db) -> None:
 # --- advisors (a business's CA / CS) ------------------------------------------------
 
 
-@router.get("/advisors", response_model=list[AdvisorOut], summary="Practices with access to your records")
+@router.get("/advisors", response_model=list[AdvisorOut], summary="Practices with access to your records",
+            description="Owner or accountant. Only an owner can end access.")
 async def list_advisors(user: Me, db: Db) -> list[AdvisorOut]:
-    await _admin(db, user)
+    await appointments.require_requester(db, user)
     return await connections.list_advisors(db, user)
 
 
@@ -136,7 +137,7 @@ async def accept_advisor(
 async def pending_advisors(
     user: Me, db: Db, isolated: Annotated[AsyncSession, Depends(get_isolated_db)]
 ) -> list[PendingRequestOut]:
-    await _admin(db, user)
+    await appointments.require_requester(db, user)
     return await access_requests.pending_for(isolated, user)
 
 
@@ -145,7 +146,7 @@ async def pending_advisors(
 async def resend_pending_advisor(
     request_id: uuid.UUID, user: Me, db: Db, isolated: Annotated[AsyncSession, Depends(get_isolated_db)]
 ) -> dict:
-    await _admin(db, user)
+    await appointments.require_requester(db, user)
     sent = await access_requests.resend_to_me(isolated, request_id, user)
     return {"sent": sent}
 
@@ -158,6 +159,59 @@ async def advisor_consent_certificate(engagement_id: uuid.UUID, user: Me, db: Db
     if found[0].client_company_id != user.company_id:
         raise PermissionDeniedError("This consent belongs to another business")
     return pdf_response(found)
+
+
+# --- Phase 2: the business chooses (docs/CA_CS_ADVISOR_CONSENT_PLAN.md §6.2) ---------------
+
+Isolated = Annotated[AsyncSession, Depends(get_isolated_db)]
+
+
+@router.get("/advisors/directory", response_model=list[DirectoryEntryOut], summary="CA practices you can choose",
+            description="Owner or accountant. CA practices that opted in and were verified, offering every "
+            "service asked for (secretarial is never a listing filter: CS firms are not listed). Sorted by name; "
+            "no ranking, ratings or fees.")
+async def advisor_directory(
+    user: Me, db: Db, isolated: Isolated, services: Annotated[list[str] | None, Query()] = None,
+    city: str | None = None, q: str | None = None,
+) -> list[DirectoryEntryOut]:
+    await appointments.require_requester(db, user)
+    return await profiles.directory(isolated, services=services or [], city=city, q=q)
+
+
+@router.post("/advisors/lookup", response_model=DirectoryEntryOut | None, summary="Find your advisor exactly",
+             description="Owner or accountant. One exact match on an ICAI FRN or membership number, an ICSI "
+             "membership or COP number, or the email a practice's partner signs in with; otherwise null.",
+             dependencies=[Depends(rate_limit_invitation_redeem)])
+async def advisor_lookup(payload: LookupIn, user: Me, db: Db, isolated: Isolated) -> DirectoryEntryOut | None:
+    await appointments.require_requester(db, user)
+    found = await profiles.lookup(isolated, payload.identifier)
+    await isolated.commit()
+    return found
+
+
+@router.post("/advisors/appointments", response_model=AppointmentOut, status_code=status.HTTP_201_CREATED,
+             summary="Appoint an advisor",
+             description="Owner or accountant. Every owner is emailed a consent letter; nothing is shared until an "
+             "owner consents and the practice accepts.")
+async def create_appointment(payload: AppointmentIn, user: Me, db: Db, isolated: Isolated) -> AppointmentOut:
+    return await appointments.create(db, isolated, payload, user)
+
+
+@router.get("/advisors/appointments", response_model=list[AppointmentOut], summary="Your requests to appoint an advisor")
+async def list_appointments(user: Me, db: Db) -> list[AppointmentOut]:
+    return await appointments.list_for_business(db, user)
+
+
+@router.post("/advisors/appointments/{request_id}/withdraw", response_model=AppointmentOut,
+             summary="Withdraw a request before the practice accepts")
+async def withdraw_appointment(request_id: uuid.UUID, user: Me, db: Db) -> AppointmentOut:
+    return await appointments.withdraw(db, request_id, user)
+
+
+@router.post("/advisors/appointments/{request_id}/resend", response_model=AppointmentOut,
+             summary="Email the owners' consent letter again", description="Earlier links stop working.")
+async def resend_appointment(request_id: uuid.UUID, user: Me, db: Db) -> AppointmentOut:
+    return await appointments.resend(db, request_id, user)
 
 
 @router.post("/advisors/{engagement_id}/end", response_model=list[AdvisorOut], summary="End a practice's access")

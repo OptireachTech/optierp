@@ -17,6 +17,7 @@ export interface Organisation {
   my_profile: string | null;
   is_admin: boolean;
   acting_as_advisor: boolean;
+  is_platform_admin: boolean;
   profiles: AccessProfile[];
   signup_open: boolean;
 }
@@ -36,6 +37,8 @@ export interface SignupPayload {
   signup_code: string | null;
   // A practice's emailed consent link: lets its recipient sign up even when sign-up is closed.
   consent_token?: string | null;
+  // A business's emailed invitation to a practice not yet on OptiERP.
+  practice_invite_token?: string | null;
 }
 
 export interface TeamMember {
@@ -88,19 +91,25 @@ export interface AccessRequest {
   letter_sent: boolean | null;
 }
 
-export type ConsentState = "open" | "authorised" | "refused" | "withdrawn" | "expired" | "link_expired" | "replaced";
+export type ConsentState =
+  | "open" | "authorised" | "awaiting_firm" | "refused" | "declined" | "withdrawn" | "expired" | "link_expired" | "replaced";
 
 export interface ConsentPreview {
   state: ConsentState;
   firm_name: string;
   firm_kind: string;
   recipient: string;
+  flow: string;
+  business_name: string | null;
 }
 
 export interface ConsentDetails {
   request_reference: string;
+  flow: string;
   firm_name: string;
   firm_kind: string;
+  requested_by: string | null;
+  firm_invited: boolean;
   recipient: string;
   message: string | null;
   services: { key: string; label: string; access: string }[];
@@ -149,3 +158,86 @@ export const ORG_TYPE_LABEL: Record<OrgType, string> = {
   cs: "Company Secretary practice",
   ca_cs: "CA and CS practice",
 };
+
+// --- Phase 2: the business chooses (docs/CA_CS_ADVISOR_CONSENT_PLAN.md §6.1-6.6) ---
+
+export type PracticeKind = "ca" | "cs" | "ca_cs";
+
+export interface PracticeProfile {
+  company_id: string;
+  kind: PracticeKind;
+  kind_label: string;
+  display_name: string;
+  city: string | null;
+  state: string | null;
+  icai_frn: string | null;
+  icai_membership_no: string | null;
+  icsi_membership_no: string | null;
+  icsi_cop_no: string | null;
+  services_offered: string[];
+  accepting_clients: boolean;
+  listed: boolean;
+  can_be_listed: boolean;
+  verified: boolean;
+  verified_at: string | null;
+}
+
+export interface AdminPractice extends PracticeProfile {
+  partners: string[];
+}
+
+export interface DirectoryEntry {
+  company_id: string;
+  display_name: string;
+  kind: PracticeKind;
+  kind_label: string;
+  city: string | null;
+  state: string | null;
+  icai_frn: string | null;
+  icai_membership_no: string | null;
+  icsi_membership_no: string | null;
+  icsi_cop_no: string | null;
+  services_offered: string[];
+  accepting_clients: boolean;
+  verified: boolean;
+}
+
+export interface Appointment {
+  id: string;
+  reference: string;
+  flow: string;
+  firm_name: string;
+  firm_kind: string;
+  firm_invited: boolean;
+  services: string[];
+  include_banking: boolean;
+  status: string;
+  stage: "awaiting_consent" | "awaiting_firm" | null;
+  requested_by: string | null;
+  sent_at: string;
+  expires_at: string;
+  decided_reason: string | null;
+}
+
+export interface IncomingRequest {
+  id: string;
+  reference: string;
+  business_name: string;
+  services: string[];
+  include_banking: boolean;
+  access: string[];
+  message: string | null;
+  consented_by: string | null;
+  consented_at: string | null;
+  consent_reference: string | null;
+  received_at: string;
+  expires_at: string;
+}
+
+export interface PracticeInvitePreview {
+  state: "open" | "claimed" | "closed" | "link_expired";
+  business_name: string;
+  services: string[];
+  invited_email: string;
+  invited_kind: PracticeKind;
+}

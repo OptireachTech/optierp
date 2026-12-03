@@ -87,14 +87,31 @@ _ALL_PROFILE_ROLES = frozenset(r for p in (*BUSINESS_PROFILES, *PRACTICE_PROFILE
 async def _invited_by_consent_link(db: AsyncSession, raw: str, email: str) -> bool:
     """True when ``raw`` is a live consent link sent to ``email``. Anything else is simply
     not an invitation: sign-up then follows its ordinary rules, and says nothing about why."""
-    from app.services import email_tokens  # noqa: PLC0415
     from app.services.practice.access_requests import PURPOSE  # noqa: PLC0415
 
+    return await _invited_by_link(db, raw, email, PURPOSE)
+
+
+async def _invited_by_link(db: AsyncSession, raw: str, email: str, purpose: str) -> bool:
+    from app.services import email_tokens  # noqa: PLC0415
+
     try:
-        token = await email_tokens.find(db, raw, PURPOSE)
+        token = await email_tokens.find(db, raw, purpose)
     except email_tokens.EmailLinkInvalid:
         return False
     return email_tokens.usable(token) and token.recipient_email == email
+
+
+async def claim_practice_invite(raw: str, user: User, company_id: uuid.UUID) -> None:
+    """After a practice signs up from a business's invitation, take the request into its
+    Requests inbox (plan §6.6). Its own session: the claim reads across tenants."""
+    from app.core.database import async_session_factory  # noqa: PLC0415
+    from app.services.practice import appointments  # noqa: PLC0415
+
+    acting = CurrentUser({"sub": str(user.id), "email": user.email, "company_id": str(company_id),
+                          "roles": ["System Manager"]})
+    async with async_session_factory() as session:
+        await appointments.claim(session, raw, acting)
 
 
 def profiles_for(org_type: str) -> tuple[Profile, ...]:
@@ -174,6 +191,7 @@ async def get_organisation(db: AsyncSession, user: CurrentUser) -> OrganisationO
         my_profile=profile.key if profile else None,
         is_admin=bool(profile and profile.admin),
         acting_as_advisor=advisor,
+        is_platform_admin=platform,
         profiles=[AccessProfileOut(key=p.key, label=p.label, description=p.description) for p in profiles_for(kind)],
         signup_open=settings.signup_enabled,
     )
@@ -200,6 +218,13 @@ async def signup(db: AsyncSession, payload: SignupIn) -> tuple[User, Company]:
     invited = await _invited_by_consent_link(db, payload.consent_token, email) if payload.consent_token else False
     if invited and payload.org_type != "business":
         raise ValidationError("A practice's request is answered by a business account", field="org_type")
+    practice_invited = (
+        await _invited_by_link(db, payload.practice_invite_token, email, "practice_invite")
+        if payload.practice_invite_token else False
+    )
+    if practice_invited and payload.org_type not in PRACTICE_TYPES:
+        raise ValidationError("A business's invitation is answered by a practice account", field="org_type")
+    invited = invited or practice_invited
     if not invited:
         if not settings.signup_enabled:
             raise PermissionDeniedError("Sign-up is closed. Ask us for an account.")

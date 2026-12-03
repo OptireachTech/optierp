@@ -78,6 +78,7 @@ const GLOBAL_NAV: WsNavGroup[] = [
     items: [
       { label: "Team", to: "/team", icon: "🧑‍🤝‍🧑" },
       { label: "Advisors", to: "/advisors", icon: "🤝" },
+      { label: "Practice verification", to: "/platform/practices", icon: "✅" },
       { label: "Companies", to: "/companies", icon: "🏢" },
       { label: "Attachments", to: "/attachments", icon: "📎" },
       { label: "Users", to: "/users", icon: "👤" },
@@ -103,7 +104,10 @@ const filteredGlobalNav = computed<WsNavGroup[]>(() => {
   return GLOBAL_NAV.map((g, gi) => ({
     ...g,
     items: [...(gi === 0 ? [g.items[0], ...lead, ...g.items.slice(1)] : g.items)].filter((i) => {
-      if ((i.to === "/team" || i.to === "/advisors") && o && !o.is_admin) return false;
+      if (i.to === "/team" && o && !o.is_admin) return false;
+      // Advisors: a business's owner, and its accountant, who may appoint one (owners consent).
+      if (i.to === "/advisors" && o && !o.is_admin && o.my_profile !== "accountant") return false;
+      if (i.to === "/platform/practices" && !o?.is_platform_admin) return false;
       if (i.to === "/advisors" && o?.is_practice) return false;
       if (i.to === "/manufacturing" && !flags.flags.manufacturing) return false;
       if (i.to === "/taxation" && !flags.flags.taxation) return false;
@@ -118,6 +122,7 @@ const filteredGlobalNav = computed<WsNavGroup[]>(() => {
 const MODULE_KEYS = Object.keys(WORKSPACES);
 const GLOBAL_PREFIXES = [
   "/companies", "/attachments", "/users", "/roles", "/settings", "/team", "/advisors", "/getting-started",
+  "/platform",
 ];
 
 // Which module(s) list each route path (from the workspace configs). A path in

@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter
 
-from app.api.v1 import attachments, auth, consent, organisation, practice
+from app.api.v1 import attachments, auth, consent, organisation, platform_practices, practice, practice_invites
 from app.api.v1.analytics import reports as analytics_reports
 from app.api.v1.assets import assets as assets_module, reports as assets_reports
 from app.api.v1.compliance import (
@@ -114,6 +114,8 @@ api_v1_router.include_router(companies.router)
 api_v1_router.include_router(practice.router)
 api_v1_router.include_router(organisation.router)
 api_v1_router.include_router(consent.router)
+api_v1_router.include_router(practice_invites.router)
+api_v1_router.include_router(platform_practices.router)
 api_v1_router.include_router(users.router)
 api_v1_router.include_router(roles.router)
 api_v1_router.include_router(currencies.router)

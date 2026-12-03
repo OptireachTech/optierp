@@ -158,13 +158,19 @@ class Engagement(Base, DocumentMixin):
 
 
 INVITATION_SIDES = ("client", "firm")
-# refused: the client said no on the consent page (migration 0122).
-INVITATION_STATUSES = ("pending", "redeemed", "withdrawn", "expired", "refused")
+# refused: the client said no on the consent page (0122). declined: the practice said no (0123).
+INVITATION_STATUSES = ("pending", "redeemed", "withdrawn", "expired", "refused", "declined")
 # How the invitation travels (docs/CA_CS_ADVISOR_CONSENT_PLAN.md):
 #   code             a code passed out of band (the original handshake)
 #   practice_request a practice's request emailed to the business owner, who consents
 #                    through a link (§6.5); no code exists
-INVITATION_FLOWS = ("code", "practice_request")
+#   business_request the business appoints a practice on OptiERP; the owner consents by
+#                    link, then the practice accepts (§6.2-6.4, migration 0123)
+#   email_invite     the same, for a practice not yet on OptiERP, invited by email (§6.6)
+INVITATION_FLOWS = ("code", "practice_request", "business_request", "email_invite")
+BUSINESS_FLOWS = ("business_request", "email_invite")
+# A business-started request first waits for the owner's consent, then for the practice.
+INVITATION_STAGES = ("awaiting_consent", "awaiting_firm")
 
 
 class EngagementInvitation(Base, DocumentMixin):
@@ -252,6 +258,20 @@ class EngagementInvitation(Base, DocumentMixin):
     decided_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
     decided_reason: Mapped[str | None] = mapped_column(Text)
     reminded_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
+
+    # --- business-started requests (migration 0123, plan §6.2-6.6) ---
+    # The practice the business chose; its name and kind are copied so the business can show
+    # them without reading the practice's tenant.
+    addressed_to_company_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("companies.id", ondelete="SET NULL")
+    )
+    addressed_to_name: Mapped[str | None] = mapped_column(String(200))
+    addressed_to_kind: Mapped[str | None] = mapped_column(String(10))
+    # A practice not yet on OptiERP, invited by email; addressed_to_* is filled in when it claims.
+    invited_email: Mapped[str | None] = mapped_column(String(255))
+    invited_name: Mapped[str | None] = mapped_column(String(200))
+    stage: Mapped[str | None] = mapped_column(String(20))
+    requested_by_name: Mapped[str | None] = mapped_column(String(300))
 
 
 TRANSFER_OFFER_STATUSES = ("pending", "accepted", "withdrawn", "expired")

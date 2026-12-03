@@ -28,7 +28,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
 
-TOKEN_PURPOSES = ("advisor_consent",)
+TOKEN_PURPOSES = ("advisor_consent", "practice_invite")
 
 
 class EmailActionToken(Base):

@@ -36,3 +36,31 @@ export function saveConsentInvite(invite: ConsentInvite): void {
 export function clearConsentInvite(): void {
   sessionStorage.removeItem(KEY);
 }
+
+// The same, for a business's emailed invitation to a practice not yet on the platform
+// (/practice-invite#t=…, plan §6.6).
+const INVITE_KEY = "optierp.practiceInvite";
+
+export interface PracticeInviteLink {
+  token: string;
+  businessName: string;
+  invitedEmail: string;
+  invitedKind: string;
+}
+
+export function readPracticeInvite(): PracticeInviteLink | null {
+  try {
+    const raw = sessionStorage.getItem(INVITE_KEY);
+    return raw ? (JSON.parse(raw) as PracticeInviteLink) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function savePracticeInvite(invite: PracticeInviteLink): void {
+  sessionStorage.setItem(INVITE_KEY, JSON.stringify(invite));
+}
+
+export function clearPracticeInvite(): void {
+  sessionStorage.removeItem(INVITE_KEY);
+}

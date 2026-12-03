@@ -4,14 +4,33 @@
 // (docs/CA_CS_ADVISOR_CONSENT_PLAN.md §6.3). Requests waiting for an answer are listed
 // here too, so a careful owner never has to trust a link: "Email me the link again"
 // sends a fresh one to their own address. Access can be ended at any time.
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { api, downloadFile } from "@/api/client";
+import AppointAdvisorWizard from "@/components/organisation/AppointAdvisorWizard.vue";
+import { useOrganisationStore } from "@/stores/organisation";
 import type { ErrorEnvelope } from "@/types/core";
-import type { Advisor, PendingAdvisorRequest } from "@/types/organisation";
+import type { Advisor, Appointment, PendingAdvisorRequest } from "@/types/organisation";
 import { SERVICE_LABEL, type Service } from "@/types/practice";
 
+const org = useOrganisationStore();
+const isOwner = computed(() => org.isAdmin);
 const advisors = ref<Advisor[]>([]);
 const pending = ref<PendingAdvisorRequest[]>([]);
+const requests = ref<Appointment[]>([]);
+const appointing = ref(false);
+
+function stageLabel(r: Appointment): { text: string; cls: string } {
+  if (r.status === "pending" && r.stage === "awaiting_consent") return { text: "Waiting for an owner's consent", cls: "bg-amber-100 text-amber-800" };
+  if (r.status === "pending" && r.stage === "awaiting_firm")
+    return { text: r.firm_invited ? `Invited; waiting for ${r.firm_name} to join and accept` : `Waiting for ${r.firm_name} to accept`, cls: "bg-blue-100 text-blue-800" };
+  return ({
+    redeemed: { text: "Accepted: access is live", cls: "bg-green-100 text-green-800" },
+    refused: { text: "Not approved by an owner", cls: "bg-red-100 text-red-700" },
+    declined: { text: `Declined by ${r.firm_name}`, cls: "bg-red-100 text-red-700" },
+    withdrawn: { text: "Withdrawn", cls: "bg-gray-100 text-gray-600" },
+    expired: { text: "Expired", cls: "bg-gray-100 text-gray-600" },
+  } as Record<string, { text: string; cls: string }>)[r.status] ?? { text: r.status, cls: "bg-gray-100 text-gray-600" };
+}
 const error = ref("");
 const notice = ref("");
 
@@ -32,12 +51,14 @@ function shortDate(iso: string | null): string {
 
 async function load(): Promise<void> {
   try {
-    const [a, p] = await Promise.all([
+    const [a, p, r] = await Promise.all([
       api.get<Advisor[]>("/organisation/advisors"),
       api.get<PendingAdvisorRequest[]>("/organisation/advisors/pending"),
+      api.get<Appointment[]>("/organisation/advisors/appointments"),
     ]);
     advisors.value = a.data;
     pending.value = p.data;
+    requests.value = r.data;
   } catch (e) {
     error.value = (e as ErrorEnvelope).detail ?? "Could not load advisors";
   }
@@ -53,6 +74,28 @@ async function resend(p: PendingAdvisorRequest): Promise<void> {
       : "The email could not be sent just now. Please try again in a few minutes.";
   } catch (e) {
     error.value = (e as ErrorEnvelope).detail ?? "Could not send the link";
+  }
+}
+
+async function resendRequest(r: Appointment): Promise<void> {
+  error.value = "";
+  notice.value = "";
+  try {
+    await api.post(`/organisation/advisors/appointments/${r.id}/resend`);
+    notice.value = "The consent letter was emailed to the owners again. Earlier links no longer work.";
+  } catch (e) {
+    error.value = (e as ErrorEnvelope).detail ?? "Could not send it again";
+  }
+}
+
+async function withdrawRequest(r: Appointment): Promise<void> {
+  if (!confirm(`Withdraw the request to ${r.firm_name}? Nothing has been shared yet.`)) return;
+  error.value = "";
+  try {
+    await api.post(`/organisation/advisors/appointments/${r.id}/withdraw`);
+    await load();
+  } catch (e) {
+    error.value = (e as ErrorEnvelope).detail ?? "Could not withdraw the request";
   }
 }
 
@@ -76,16 +119,25 @@ async function end(a: Advisor): Promise<void> {
   }
 }
 
-onMounted(load);
+onMounted(async () => {
+  await org.load();
+  await load();
+});
 </script>
 
 <template>
   <div class="mx-auto max-w-4xl">
-    <h1 class="text-2xl font-semibold text-gray-900">Advisors</h1>
-    <p class="mt-1 text-sm text-gray-500">
-      Your CA or CS practice can work in your records here, with the access you approve. You can end it at any time,
-      and you can see everything they do.
-    </p>
+    <div class="flex flex-wrap items-start justify-between gap-3">
+      <div>
+        <h1 class="text-2xl font-semibold text-gray-900">Advisors</h1>
+        <p class="mt-1 text-sm text-gray-500">
+          Your CA or CS practice can work in your records here, with the access you approve. You can end it at any time,
+          and you can see everything they do.
+        </p>
+      </div>
+      <button class="btn-primary" data-testid="appoint-advisor" @click="appointing = true">Appoint an advisor</button>
+    </div>
+    <AppointAdvisorWizard v-if="appointing" @close="appointing = false" @done="load" />
 
     <p v-if="notice" class="mt-4 rounded-md bg-green-50 p-3 text-sm text-green-800">{{ notice }}</p>
     <p v-if="error" class="mt-4 rounded-md bg-red-50 p-3 text-sm text-red-700">{{ error }}</p>
@@ -116,6 +168,28 @@ onMounted(load);
       </div>
     </section>
 
+    <section v-if="requests.length" class="mt-6" data-testid="your-requests">
+      <h2 class="mb-2 text-sm font-semibold uppercase tracking-wide text-gray-500">Your requests</h2>
+      <div class="overflow-hidden rounded-xl border border-gray-200 bg-white">
+        <div v-for="r in requests" :key="r.id" class="flex flex-wrap items-start justify-between gap-3 border-b border-gray-100 p-4 last:border-0"
+             :data-testid="`request-${r.firm_name}`">
+          <div>
+            <div class="font-medium text-gray-900">{{ r.firm_name }} <span class="text-xs font-normal text-gray-500">· {{ r.firm_kind }}</span></div>
+            <div class="text-xs text-gray-500">
+              {{ r.services.map((s) => SERVICE_LABEL[s as Service] ?? s).join(", ") }} · {{ r.reference }}
+              <template v-if="r.requested_by"> · set up by {{ r.requested_by }}</template> · {{ shortDate(r.sent_at) }}
+            </div>
+            <span class="mt-1 inline-block rounded-full px-2 py-0.5 text-xs font-medium" :class="stageLabel(r).cls">{{ stageLabel(r).text }}</span>
+            <div v-if="r.decided_reason" class="mt-1 text-xs italic text-gray-500">"{{ r.decided_reason }}"</div>
+          </div>
+          <div v-if="r.status === 'pending'" class="flex gap-3">
+            <button v-if="r.stage === 'awaiting_consent'" class="text-sm text-primary hover:underline" @click="resendRequest(r)">Email the owners again</button>
+            <button class="text-sm text-red-600 hover:underline" @click="withdrawRequest(r)">Withdraw</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <section class="mt-6">
       <h2 class="mb-2 text-sm font-semibold uppercase tracking-wide text-gray-500">Connected</h2>
       <p v-if="advisors.length === 0" class="rounded-xl border border-dashed border-gray-300 bg-white p-6 text-center text-sm text-gray-500">
@@ -133,7 +207,7 @@ onMounted(load);
           <div class="flex gap-4">
             <button v-if="a.consent_reference" class="text-sm text-primary hover:underline"
                     data-testid="consent-certificate" @click="certificate(a)">Certificate of consent</button>
-            <button class="text-sm text-red-600 hover:underline" @click="end(a)">End access</button>
+            <button v-if="isOwner" class="text-sm text-red-600 hover:underline" @click="end(a)">End access</button>
           </div>
         </div>
         <ul class="mt-2 list-disc pl-5 text-sm text-gray-700">

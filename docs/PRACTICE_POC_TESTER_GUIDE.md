@@ -80,6 +80,11 @@ password shown. The first time they sign in they must choose their own password.
 temporary one. They are signed out everywhere, and choose their own password at next sign-in.
 
 ### Give your CA or CS access (Advisors)
+You can also appoint one yourself: **Advisors → Appoint an advisor** (owner or accountant) → choose
+the services → pick a CA from the list, find your advisor by ICAI / ICSI number or email, or invite
+them by email. An owner then consents through the emailed link, and the practice accepts. Step-by-step
+walkthroughs with demo logins: [ADVISOR_CONSENT_DEMO_GUIDE.md](ADVISOR_CONSENT_DEMO_GUIDE.md).
+
 1. Your CA or CS sends the request from their side. You get an email from OptiERP headed
    **Action required: authorise M/s … to access your business records**.
 2. Open **Review and respond** in the email and sign in. If you are not on OptiERP yet, the same

@@ -75,6 +75,14 @@ const routes: RouteRecordRaw[] = [
     component: () => import("@/views/consent/ConsentView.vue"),
     meta: { public: true },
   },
+  // A business's emailed invitation to a practice not yet on the platform (plan §6.6). Public,
+  // like /consent: it says who is asking before sign-in; claiming needs the invited account.
+  {
+    path: "/practice-invite",
+    name: "practice-invite",
+    component: () => import("@/views/consent/PracticeInviteView.vue"),
+    meta: { public: true },
+  },
   // The client portal (Phase 6). Same reasoning as the two above and one more: the
   // person opening it is a client of the practice, not a user of this product, and
   // making them meet a login screen would defeat the point of sending a link.
@@ -105,6 +113,17 @@ const routes: RouteRecordRaw[] = [
       },
       { path: "team", name: "team", component: () => import("@/views/organisation/TeamView.vue") },
       { path: "advisors", name: "advisors", component: () => import("@/views/organisation/AdvisorsView.vue") },
+      {
+        path: "practice/profile",
+        name: "practice-profile",
+        component: () => import("@/views/practice/PracticeProfileView.vue"),
+        beforeEnter: returnToFirm,
+      },
+      {
+        path: "platform/practices",
+        name: "platform-practices",
+        component: () => import("@/views/platform/PlatformPracticesView.vue"),
+      },
       {
         path: "practice/clients/:id",
         name: "practice-client",
