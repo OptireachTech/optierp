@@ -65,6 +65,16 @@ const routes: RouteRecordRaw[] = [
     component: () => import("@/views/portal/ConsentView.vue"),
     meta: { public: true },
   },
+  // A practice's emailed consent link (docs/CA_CS_ADVISOR_CONSENT_PLAN.md §6.3). Public so the
+  // page can say who is asking before sign-in; the consent itself needs the recipient's own
+  // session, which the page sends them to sign in for. Outside the shell: a new owner may
+  // have no company yet.
+  {
+    path: "/consent",
+    name: "consent",
+    component: () => import("@/views/consent/ConsentView.vue"),
+    meta: { public: true },
+  },
   // The client portal (Phase 6). Same reasoning as the two above and one more: the
   // person opening it is a client of the practice, not a user of this product, and
   // making them meet a login screen would defeat the point of sending a link.

@@ -226,6 +226,18 @@ async def rate_limit_invitation_redeem(request: Request) -> None:
     )
 
 
+async def rate_limit_email_link(request: Request, token: str) -> None:
+    """Emailed consent links (docs/CA_CS_ADVISOR_CONSENT_PLAN.md §10). The preview runs
+    before sign-in, so it gets the portal's two budgets: per link (a leaked link cannot be
+    hammered) and per IP (one source cannot sweep for valid links)."""
+    settings = get_settings()
+    fingerprint = hashlib.sha256(token.encode("utf-8")).hexdigest()[:32]
+    await _check("email_link_token", fingerprint, settings.portal_rate_limit_attempts,
+                 settings.portal_rate_limit_window_seconds)
+    await _check("email_link_ip", _client_ip(request), settings.portal_ip_rate_limit_attempts,
+                 settings.portal_rate_limit_window_seconds)
+
+
 async def rate_limit_portal(request: Request, token: str) -> None:
     """The portal is the only unauthenticated surface in the product, and plan §2.9
     lists rate limiting among its non-negotiables. Keyed by **both** token and IP:

@@ -1,11 +1,14 @@
 <script setup lang="ts">
 // Self sign-up: a business, or a CA / CS practice, creates its organisation and its first
 // administrator. Businesses land on Getting started; practices land on Practice.
+// Opened from a practice's consent link (?invite=1), it creates the business the request is
+// for, even when sign-up is otherwise closed, and goes back to the consent page.
 import { computed, onMounted, reactive, ref } from "vue";
-import { useRouter } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import { api } from "@/api/client";
 import { brand } from "@/brand";
 import { useAuthStore } from "@/stores/auth";
+import { readConsentInvite, type ConsentInvite } from "@/views/consent/consentLink";
 import type { ErrorEnvelope, TokenResponse } from "@/types/core";
 import type { OrgType, SignupPayload } from "@/types/organisation";
 import {
@@ -19,7 +22,9 @@ import {
 } from "@/types/practice";
 
 const router = useRouter();
+const route = useRoute();
 const auth = useAuthStore();
+const invite = ref<ConsentInvite | null>(null);
 const step = ref<1 | 2>(1);
 const loading = ref(false);
 const error = ref("");
@@ -98,7 +103,7 @@ async function submit(): Promise<void> {
     });
     auth.applyToken(resp.data);
     auth.initialized = true;
-    void router.push(isBusiness.value ? "/getting-started" : "/practice");
+    void router.push(invite.value ? "/consent" : isBusiness.value ? "/getting-started" : "/practice");
   } catch (e) {
     error.value = (e as ErrorEnvelope).detail ?? "Could not create the account";
   } finally {
@@ -107,6 +112,14 @@ async function submit(): Promise<void> {
 }
 
 onMounted(async () => {
+  invite.value = route.query.invite ? readConsentInvite() : null;
+  if (invite.value) {
+    // The link is the invitation: a business, no sign-up code, straight to the details.
+    form.org_type = "business";
+    form.consent_token = invite.value.token;
+    step.value = 2;
+    return;
+  }
   try {
     const opts = (await api.get<{ open: boolean; code_required: boolean }>("/auth/signup-options")).data;
     closed.value = !opts.open;
@@ -151,7 +164,13 @@ onMounted(async () => {
         </template>
 
         <form v-else class="space-y-4" @submit.prevent="submit">
-          <button type="button" class="text-xs text-primary hover:underline" @click="step = 1">← Change account type</button>
+          <div v-if="invite" class="rounded-md border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900"
+               data-testid="signup-invite">
+            You are creating your business on {{ brand.product_name }} so you can respond to
+            <b>{{ invite.firmName }}</b>'s request. Use the email address the request was sent to
+            ({{ invite.recipient }}). Nothing is shared until you give consent on the next page.
+          </div>
+          <button v-else type="button" class="text-xs text-primary hover:underline" @click="step = 1">← Change account type</button>
           <div>
             <label class="form-label" for="org">{{ isBusiness ? "Business name" : "Practice name" }} *</label>
             <input id="org" v-model="form.org_name" class="form-input" data-testid="org-name" />

@@ -11,7 +11,7 @@ import { api } from "@/api/client";
 import { useAuthStore } from "@/stores/auth";
 import { useOrganisationStore } from "@/stores/organisation";
 import { useSecretarialStore } from "@/stores/secretarial";
-import type { ClientTeamMember, ConnectionCode } from "@/types/organisation";
+import type { ClientTeamMember, AccessRequest } from "@/types/organisation";
 import type {
   Checklist,
   ChecklistItem,
@@ -257,8 +257,30 @@ function fileToBase64(file: File): Promise<string> {
   });
 }
 
-export async function connectionCode(services: string[], message: string | null): Promise<ConnectionCode> {
-  return (await api.post<ConnectionCode>("/practice/connections", { services, message })).data;
+// Ask a business owner for access: emails them a formal request with a consent link
+// (docs/CA_CS_ADVISOR_CONSENT_PLAN.md §6.5). Replaces the connection code.
+export interface AccessRequestPayload {
+  email: string;
+  business_name: string | null;
+  services: string[];
+  include_banking: boolean;
+  message: string | null;
+}
+
+export async function requestAccess(payload: AccessRequestPayload): Promise<AccessRequest> {
+  return (await api.post<AccessRequest>("/practice/access-requests", payload)).data;
+}
+
+export async function listAccessRequests(): Promise<AccessRequest[]> {
+  return (await api.get<AccessRequest[]>("/practice/access-requests")).data;
+}
+
+export async function resendAccessRequest(id: string): Promise<AccessRequest> {
+  return (await api.post<AccessRequest>(`/practice/access-requests/${id}/resend`)).data;
+}
+
+export async function withdrawAccessRequest(id: string): Promise<AccessRequest> {
+  return (await api.post<AccessRequest>(`/practice/access-requests/${id}/withdraw`)).data;
 }
 
 export async function clientTeam(clientId: string): Promise<ClientTeamMember[]> {

@@ -180,7 +180,32 @@ async def redeem(
     """
     assert user.company_id is not None
     invitation = await resolve(db, payload.code)
+    return await redeem_invitation(
+        db, invitation, entity_id=payload.entity_id, grant_to_user_ids=list(payload.grant_to_user_ids), user=user
+    )
 
+
+async def redeem_invitation(
+    db: AsyncSession,
+    invitation: EngagementInvitation,
+    *,
+    entity_id: uuid.UUID | None,
+    grant_to_user_ids: list[uuid.UUID],
+    user: CurrentUser,
+    terms: dict | None = None,
+    services: list[str] | None = None,
+    commit: bool = True,
+) -> Engagement:
+    """Activate a live invitation the caller already holds: the shared core of redeeming a
+    code and of a business owner consenting through an emailed link
+    (``services.practice.access_requests``).
+
+    ``terms`` narrows what goes live (the owner may untick services on the consent page);
+    without it the invitation's own terms apply. ``commit=False`` leaves the transaction
+    open, still scoped to the client, so the caller can write the consent record in the
+    same unit of work.
+    """
+    assert user.company_id is not None
     if invitation.issued_by_company_id == user.company_id:
         raise ValidationError("You cannot redeem your own invitation")
 
@@ -194,7 +219,6 @@ async def redeem(
         # The firm asked; the redeemer is the client and picks the entity now.
         client_company_id = user.company_id
         firm_company_id = invitation.issued_by_company_id
-        entity_id = payload.entity_id
         if entity_id is None:
             raise ValidationError(
                 "Choose which entity this firm should have access to", field="entity_id"
@@ -246,7 +270,7 @@ async def redeem(
     # goes to the person the relationship is actually between -- the firm user redeeming a
     # client's invitation, or the firm user who issued the request the client is accepting. (A
     # business owner accepting a firm's request cannot be expected to name the firm's staff.)
-    grantees = list(payload.grant_to_user_ids)
+    grantees = list(grant_to_user_ids)
     if not grantees:
         if invitation.side == "client":
             grantees = [user.id]
@@ -261,6 +285,8 @@ async def redeem(
         firm_company_id=firm_company_id,
         grant_to_user_ids=grantees,
         user=user,
+        terms=terms,
+        services=services,
     )
 
     invitation.engagement_id = engagement.id
@@ -274,7 +300,8 @@ async def redeem(
         company_id=user.company_id,
         data_after=serialize_document(invitation),
     )
-    await db.commit()
+    if commit:
+        await db.commit()
     return engagement
 
 

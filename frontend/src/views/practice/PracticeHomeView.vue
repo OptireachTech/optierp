@@ -4,8 +4,14 @@
 import { computed, onMounted, reactive, ref } from "vue";
 import { useRouter } from "vue-router";
 import { useOrganisationStore } from "@/stores/organisation";
-import { connectionCode, usePracticeStore } from "@/stores/practice";
-import type { ConnectionCode } from "@/types/organisation";
+import {
+  listAccessRequests,
+  requestAccess,
+  resendAccessRequest,
+  usePracticeStore,
+  withdrawAccessRequest,
+} from "@/stores/practice";
+import type { AccessRequest } from "@/types/organisation";
 import type { ErrorEnvelope } from "@/types/core";
 import {
   CONSTITUTION_LABEL,
@@ -120,19 +126,38 @@ const visible = computed(() => {
   return store.clients.filter((c) => !q || c.client_name.toLowerCase().includes(q));
 });
 
-// --- connect a business already on OptiERP -----------------------------------------
+// --- ask a business already on OptiERP (or about to be) for access ----------------------
+// The owner gets a formal email with a consent link (docs/CA_CS_ADVISOR_CONSENT_PLAN.md §6.5).
 const org = useOrganisationStore();
 const isPartner = computed(() => org.isAdmin);
 const showConnect = ref(false);
+const connectEmail = ref("");
+const connectBusiness = ref("");
 const connectServices = ref<Service[]>(["books", "gst", "tds"]);
+const connectBanking = ref(true);
 const connectMessage = ref("");
 const connecting = ref(false);
-const issued = ref<ConnectionCode | null>(null);
+const issued = ref<AccessRequest | null>(null);
 const connectError = ref("");
+const requests = ref<AccessRequest[]>([]);
+const requestError = ref("");
+const BOOKS_SERVICES: Service[] = ["books", "gst", "tds", "itr"];
+const needsBanking = computed(() => connectServices.value.some((s) => BOOKS_SERVICES.includes(s)));
+
+const REQUEST_BADGE: Record<string, { label: string; cls: string }> = {
+  pending: { label: "Waiting for the owner", cls: "bg-amber-100 text-amber-800" },
+  redeemed: { label: "Authorised", cls: "bg-green-100 text-green-800" },
+  refused: { label: "Declined", cls: "bg-red-100 text-red-700" },
+  withdrawn: { label: "Withdrawn", cls: "bg-gray-100 text-gray-600" },
+  expired: { label: "Expired", cls: "bg-gray-100 text-gray-600" },
+};
 
 function openConnect(): void {
   issued.value = null;
   connectError.value = "";
+  connectEmail.value = "";
+  connectBusiness.value = "";
+  connectMessage.value = "";
   showConnect.value = true;
 }
 function toggleConnect(s: Service): void {
@@ -140,16 +165,52 @@ function toggleConnect(s: Service): void {
     ? connectServices.value.filter((x) => x !== s)
     : [...connectServices.value, s];
 }
-async function createCode(): Promise<void> {
+async function loadRequests(): Promise<void> {
+  try {
+    requests.value = await listAccessRequests();
+  } catch (e) {
+    requestError.value = (e as ErrorEnvelope).detail ?? "Could not load your access requests";
+  }
+}
+async function sendRequest(): Promise<void> {
   connecting.value = true;
   connectError.value = "";
   try {
-    issued.value = await connectionCode(connectServices.value, connectMessage.value || null);
+    issued.value = await requestAccess({
+      email: connectEmail.value.trim(),
+      business_name: connectBusiness.value.trim() || null,
+      services: connectServices.value,
+      include_banking: needsBanking.value && connectBanking.value,
+      message: connectMessage.value.trim() || null,
+    });
+    await loadRequests();
   } catch (e) {
-    connectError.value = (e as ErrorEnvelope).detail ?? "Could not create a code";
+    connectError.value = (e as ErrorEnvelope).detail ?? "Could not send the request";
   } finally {
     connecting.value = false;
   }
+}
+async function resendRequest(r: AccessRequest): Promise<void> {
+  requestError.value = "";
+  try {
+    await resendAccessRequest(r.id);
+    await loadRequests();
+  } catch (e) {
+    requestError.value = (e as ErrorEnvelope).detail ?? "Could not resend the request";
+  }
+}
+async function withdrawRequest(r: AccessRequest): Promise<void> {
+  if (!confirm(`Withdraw the request sent to ${r.recipient}? The link in their email will stop working.`)) return;
+  requestError.value = "";
+  try {
+    await withdrawAccessRequest(r.id);
+    await loadRequests();
+  } catch (e) {
+    requestError.value = (e as ErrorEnvelope).detail ?? "Could not withdraw the request";
+  }
+}
+function shortDate(iso: string): string {
+  return new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
 }
 
 const RELATIONSHIP_BADGE: Record<string, { label: string; cls: string }> = {
@@ -168,6 +229,7 @@ onMounted(async () => {
     const firm = await store.loadFirm();
     firmName.value = firm.firm_name ?? "";
     if (firm.configured) await store.loadClients();
+    if (firm.configured && org.isAdmin) await loadRequests();
   } catch (e) {
     error.value = (e as ErrorEnvelope).detail ?? "Could not load the practice";
   } finally {
@@ -191,7 +253,7 @@ onMounted(async () => {
           data-testid="connect-business"
           @click="openConnect"
         >
-          Connect a business on OptiERP
+          Request access from a business
         </button>
         <button
           class="rounded-md bg-primary px-4 py-2 text-sm font-medium text-white hover:opacity-90"
@@ -315,13 +377,60 @@ onMounted(async () => {
       </template>
     </section>
 
+    <!-- Access requests this practice has emailed to business owners -->
+    <section v-if="!loading && store.firm?.configured && isPartner && requests.length" class="mt-8"
+             data-testid="access-requests">
+      <h2 class="mb-2 text-sm font-semibold uppercase tracking-wide text-gray-500">Access requests</h2>
+      <p v-if="requestError" class="mb-3 rounded-md bg-red-50 p-3 text-sm text-red-700">{{ requestError }}</p>
+      <div class="overflow-hidden rounded-xl border border-gray-200 bg-white">
+        <table class="min-w-full divide-y divide-gray-200 text-sm">
+          <thead class="bg-gray-50 text-left text-xs font-medium uppercase tracking-wide text-gray-500">
+            <tr>
+              <th class="px-4 py-2">Business</th>
+              <th class="px-4 py-2">Services</th>
+              <th class="px-4 py-2">Status</th>
+              <th class="px-4 py-2">Sent</th>
+              <th class="px-4 py-2"></th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-gray-100">
+            <tr v-for="r in requests" :key="r.id" :data-testid="`request-${r.recipient}`">
+              <td class="px-4 py-3">
+                <div class="font-medium text-gray-900">{{ r.business_name || r.recipient }}</div>
+                <div class="text-xs text-gray-500">{{ r.recipient }} · {{ r.reference }}</div>
+              </td>
+              <td class="px-4 py-3 text-gray-700">
+                {{ r.services.map((s) => SERVICE_LABEL[s as Service] ?? s).join(", ") }}
+              </td>
+              <td class="px-4 py-3">
+                <span class="rounded-full px-2 py-0.5 text-xs font-medium" :class="REQUEST_BADGE[r.status]?.cls">
+                  {{ REQUEST_BADGE[r.status]?.label ?? r.status }}
+                </span>
+                <div v-if="r.decided_reason" class="mt-1 text-xs italic text-gray-500">"{{ r.decided_reason }}"</div>
+              </td>
+              <td class="px-4 py-3 text-gray-600">
+                {{ shortDate(r.sent_at) }}
+                <div v-if="r.status === 'pending'" class="text-xs text-gray-400">open until {{ shortDate(r.expires_at) }}</div>
+              </td>
+              <td class="whitespace-nowrap px-4 py-3 text-right">
+                <template v-if="r.status === 'pending'">
+                  <button class="text-sm text-primary hover:underline" @click="resendRequest(r)">Resend</button>
+                  <button class="ml-3 text-sm text-red-600 hover:underline" @click="withdrawRequest(r)">Withdraw</button>
+                </template>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
     <!-- Add client -->
     <div v-if="showAdd" class="fixed inset-0 z-40 flex items-center justify-center bg-black/30 p-4" @click.self="showAdd = false">
       <div class="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-xl bg-white p-6 shadow-xl">
         <h2 class="text-lg font-semibold text-gray-900">Add a client</h2>
         <p class="mt-1 text-sm text-gray-500">
-          A client who is not on OptiERP. You hold their records. If they already use OptiERP, use
-          <b>Connect a business on OptiERP</b> instead.
+          A client who is not on OptiERP. You hold their records. If they already use OptiERP, or want to
+          run their own books on it, use <b>Request access from a business</b> instead.
         </p>
 
         <div class="mt-5 grid gap-4 sm:grid-cols-2">
@@ -404,15 +513,25 @@ onMounted(async () => {
       </div>
     </div>
 
-    <!-- Connect a business that already uses OptiERP -->
+    <!-- Ask a business owner for access: a formal email with a consent link -->
     <div v-if="showConnect" class="fixed inset-0 z-40 flex items-center justify-center bg-black/30 p-4" @click.self="showConnect = false">
-      <div class="w-full max-w-lg rounded-xl bg-white p-6 shadow-xl">
+      <div class="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl bg-white p-6 shadow-xl">
         <template v-if="!issued">
-          <h2 class="text-lg font-semibold text-gray-900">Connect a business on OptiERP</h2>
+          <h2 class="text-lg font-semibold text-gray-900">Request access from a business</h2>
           <p class="mt-1 text-sm text-gray-500">
-            For a client who already runs their business here. You get a code; they accept it under
-            <b>Advisors</b>, and they appear in your client list. They can end your access at any time.
+            We email the business owner a formal request: who you are, what you will be able to do, and the terms.
+            Nothing happens until they consent through the link. They may remove services before consenting, and
+            can end your access at any time.
           </p>
+          <label class="mt-4 block text-sm"><span class="font-medium text-gray-700">Owner's email *</span>
+            <input v-model="connectEmail" type="email" class="form-input mt-1" placeholder="owner@business.in"
+                   data-testid="request-email" /></label>
+          <p class="mt-1 text-xs text-gray-500">
+            The address they sign in to OptiERP with. If they are not on OptiERP yet, the link lets them create their
+            business first.
+          </p>
+          <label class="mt-3 block text-sm"><span class="font-medium text-gray-700">Business name (for your list)</span>
+            <input v-model="connectBusiness" class="form-input mt-1" data-testid="request-business" /></label>
           <div class="mt-4 text-sm font-medium text-gray-700">What you will do for them</div>
           <div class="mt-2 grid gap-2 sm:grid-cols-2">
             <button v-for="(label, key) in SERVICE_LABEL" :key="key" type="button"
@@ -421,24 +540,30 @@ onMounted(async () => {
                     :data-testid="`connect-service-${key}`"
                     @click="toggleConnect(key)">{{ connectServices.includes(key) ? "✓ " : "" }}{{ label }}</button>
           </div>
-          <label class="mt-4 block text-sm"><span class="font-medium text-gray-700">Message to the business (optional)</span>
-            <textarea v-model="connectMessage" rows="2" class="form-input mt-1" /></label>
+          <label v-if="needsBanking" class="mt-3 flex items-start gap-2 text-sm text-gray-700">
+            <input v-model="connectBanking" type="checkbox" class="mt-0.5" data-testid="request-banking" />
+            <span>Ask for bank statements and payment details too (needed for bank reconciliation). The owner can
+              say no to this part.</span>
+          </label>
+          <label class="mt-4 block text-sm"><span class="font-medium text-gray-700">Message to the owner (optional)</span>
+            <textarea v-model="connectMessage" rows="2" class="form-input mt-1" data-testid="request-message" /></label>
           <p v-if="connectError" class="mt-3 rounded-md bg-red-50 p-3 text-sm text-red-700">{{ connectError }}</p>
           <div class="mt-5 flex justify-end gap-3">
             <button class="rounded-md px-4 py-2 text-sm text-gray-700 hover:bg-gray-100" @click="showConnect = false">Cancel</button>
-            <button class="btn-primary" :disabled="connecting || connectServices.length === 0" data-testid="create-code"
-                    @click="createCode">{{ connecting ? "Creating…" : "Get connection code" }}</button>
+            <button class="btn-primary" :disabled="connecting || connectServices.length === 0 || !connectEmail.trim()"
+                    data-testid="send-request" @click="sendRequest">{{ connecting ? "Sending…" : "Send request" }}</button>
           </div>
         </template>
         <template v-else>
-          <h2 class="text-lg font-semibold text-gray-900">Give this code to the business</h2>
-          <div class="mt-4 rounded-lg bg-gray-50 p-4 text-center font-mono text-2xl tracking-widest text-gray-900"
-               data-testid="issued-code">{{ issued.code }}</div>
-          <p class="mt-3 text-sm text-gray-700">
-            They sign in, open <b>Advisors</b>, enter the code and press <b>Give access</b>. It works once and expires
-            in 14 days. This is the only time the code is shown.
+          <h2 class="text-lg font-semibold text-gray-900">Request sent</h2>
+          <p class="mt-3 text-sm text-gray-700" data-testid="request-sent">
+            We have emailed the request to <b>{{ issued.recipient }}</b> (reference {{ issued.reference }}). The owner
+            has 14 days to respond; we remind them after 3. When they consent, the business appears in your client
+            list and we email you the certificate of consent.
           </p>
-          <p class="mt-2 text-xs text-gray-500">What they will be agreeing to: {{ issued.summary }}</p>
+          <p v-if="issued.letter_sent === false" class="mt-3 rounded-md bg-amber-50 p-3 text-sm text-amber-800">
+            The email could not be sent just now. Use <b>Resend</b> in your list of requests.
+          </p>
           <div class="mt-5 flex justify-end"><button class="btn-primary" @click="showConnect = false">Done</button></div>
         </template>
       </div>

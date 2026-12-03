@@ -27,6 +27,9 @@ SCHEDULED_JOBS: list[dict[str, Any]] = [
     # Secretarial: roll compliance statuses, chase ROC deadlines, refresh practice
     # rosters (idempotent via secretarial_compliance_reminders).
     {"func": "app.jobs.secretarial_reminders.run_nightly", "trigger": "cron", "hour": 8},
+    # Practice access requests: remind owners after 3 days, expire after 14 (idempotent
+    # via reminded_at and the status change).
+    {"func": "app.jobs.advisor_requests.run_daily", "trigger": "cron", "hour": 9},
     # Retire Tally imports whose background run stopped beating (idempotent;
     # only touches sessions stuck in "Importing" past the heartbeat timeout).
     {"func": "app.jobs.migration_reaper.run_reaper", "trigger": "interval", "minutes": 10},

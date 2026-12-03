@@ -1,0 +1,337 @@
+<script setup lang="ts">
+// The consent page behind a practice's emailed link (docs/CA_CS_ADVISOR_CONSENT_PLAN.md §6.3, §8.2).
+//
+// Before sign-in it shows only who is asking. After sign-in, as the person the email was
+// sent to, it shows exactly what the firm would be able to do, the terms, and two
+// declarations. The owner may remove services (never add them), then authorise or decline.
+// The link alone grants nothing: the server checks the signed-in account on every step.
+import { computed, onMounted, ref, watch } from "vue";
+import { useRoute, useRouter } from "vue-router";
+import { api } from "@/api/client";
+import { brand } from "@/brand";
+import { useAuthStore } from "@/stores/auth";
+import type { ErrorEnvelope } from "@/types/core";
+import type { ConsentDetails, ConsentPreview, ConsentResult, ConsentState } from "@/types/organisation";
+import {
+  clearConsentInvite,
+  readConsentInvite,
+  saveConsentInvite,
+  takeTokenFromHash,
+} from "@/views/consent/consentLink";
+
+const router = useRouter();
+const route = useRoute();
+const auth = useAuthStore();
+
+const token = ref<string | null>(null);
+const loading = ref(true);
+const error = ref("");
+const wrongAccount = ref(false);
+const preview = ref<ConsentPreview | null>(null);
+const details = ref<ConsentDetails | null>(null);
+const result = ref<ConsentResult | null>(null);
+
+const companyId = ref<string>("");
+const chosen = ref<string[]>([]);
+const banking = ref(false);
+const declaredAuthority = ref(false);
+const agreedTerms = ref(false);
+const declining = ref(false);
+const reason = ref("");
+const busy = ref(false);
+
+const CLOSED: Record<Exclude<ConsentState, "open">, { title: string; body: string }> = {
+  authorised: { title: "Already authorised", body: "This request has already been authorised. You can see the practice, and end its access, under Advisors." },
+  refused: { title: "Already declined", body: "This request has already been declined. No access was given." },
+  withdrawn: { title: "Request withdrawn", body: "The practice withdrew this request. No access was given." },
+  expired: { title: "Request expired", body: "This request was not answered within 14 days, so it has expired. Ask the practice to send a new one if you still want to give access." },
+  link_expired: { title: "This link has expired", body: "Sign in and open Advisors, where you can ask for a fresh link to be emailed to you, or ask the practice to resend the request." },
+  replaced: { title: "A newer link was sent", body: "A newer email was sent for this request, and this link no longer works. Use the most recent email, or sign in and open Advisors to get a fresh link." },
+};
+
+const business = computed(() => details.value?.businesses.find((b) => b.company_id === companyId.value) ?? null);
+const booksChosen = computed(() => chosen.value.some((s) => ["books", "gst", "tds", "itr"].includes(s)));
+const showSharedNote = computed(
+  () => chosen.value.some((s) => details.value?.shared_access_services.includes(s)) && !chosen.value.includes("books"),
+);
+const canAuthorise = computed(
+  () => !!companyId.value && chosen.value.length > 0 && declaredAuthority.value && agreedTerms.value && !busy.value,
+);
+
+function errorOf(e: unknown, fallback: string): string {
+  return (e as ErrorEnvelope).detail ?? fallback;
+}
+
+async function loadDetails(): Promise<void> {
+  if (!token.value) return;
+  try {
+    const d = (await api.post<ConsentDetails>("/consent/details", { token: token.value })).data;
+    details.value = d;
+    chosen.value = d.services.map((s) => s.key);
+    banking.value = d.include_banking;
+    companyId.value = d.businesses.length === 1 ? d.businesses[0].company_id : "";
+  } catch (e) {
+    const env = e as ErrorEnvelope;
+    wrongAccount.value = env.code === "ERR_CONSENT_WRONG_ACCOUNT";
+    error.value = errorOf(e, "Could not open the request");
+  }
+}
+
+async function signInAgain(): Promise<void> {
+  await auth.logout();
+  void router.push({ name: "login", query: { redirect: "/consent" } });
+}
+
+function toggle(key: string): void {
+  chosen.value = chosen.value.includes(key) ? chosen.value.filter((s) => s !== key) : [...chosen.value, key];
+}
+
+async function decide(decision: "authorise" | "decline"): Promise<void> {
+  if (!token.value) return;
+  busy.value = true;
+  error.value = "";
+  try {
+    result.value = (
+      await api.post<ConsentResult>("/consent/decide", {
+        token: token.value,
+        decision,
+        company_id: companyId.value || null,
+        services: chosen.value,
+        include_banking: banking.value && booksChosen.value,
+        declared_authority: declaredAuthority.value,
+        agreed_terms: agreedTerms.value,
+        reason: decision === "decline" ? reason.value.trim() || null : null,
+      })
+    ).data;
+    clearConsentInvite();
+  } catch (e) {
+    error.value = errorOf(e, "Could not record your answer");
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function init(): Promise<void> {
+  loading.value = true;
+  error.value = "";
+  wrongAccount.value = false;
+  preview.value = null;
+  details.value = null;
+  result.value = null;
+  declaredAuthority.value = false;
+  agreedTerms.value = false;
+  declining.value = false;
+  reason.value = "";
+  const fromHash = takeTokenFromHash();
+  const saved = readConsentInvite();
+  token.value = fromHash ?? saved?.token ?? null;
+  if (!token.value) {
+    loading.value = false;
+    return;
+  }
+  try {
+    preview.value = (await api.post<ConsentPreview>("/consent/resolve", { token: token.value })).data;
+    saveConsentInvite({ token: token.value, firmName: preview.value.firm_name, recipient: preview.value.recipient });
+    if (preview.value.state !== "open") clearConsentInvite();
+    else if (auth.isAuthenticated) await loadDetails();
+  } catch (e) {
+    clearConsentInvite();
+    error.value = errorOf(e, "This link is not valid.");
+  } finally {
+    loading.value = false;
+  }
+}
+
+onMounted(init);
+// A second link opened in the same tab changes only the fragment, which does not remount
+// the page: start again whenever a new token arrives.
+watch(
+  () => route.hash,
+  (hash) => {
+    if (/(?:^#|&)t=/.test(hash)) void init();
+  },
+);
+</script>
+
+<template>
+  <div class="min-h-screen bg-gray-50 px-4 py-10">
+    <div class="mx-auto w-full max-w-3xl">
+      <div class="mb-6 flex items-center gap-3">
+        <img :src="brand.logo_url" :alt="brand.product_name" class="h-9 w-9" />
+        <div class="text-sm font-semibold text-gray-700">{{ brand.product_name }}</div>
+      </div>
+
+      <p v-if="loading" class="text-sm text-gray-500">Opening the request…</p>
+
+      <!-- No link at all -->
+      <div v-else-if="!token" class="rounded-xl border border-gray-200 bg-white p-6 text-sm text-gray-700">
+        This page opens from the link in an email from {{ brand.product_name }} asking for your consent. If you are
+        looking for a request, sign in and open <b>Advisors</b>.
+      </div>
+
+      <!-- Done -->
+      <div v-else-if="result" class="rounded-xl border border-gray-200 bg-white p-6" data-testid="consent-result">
+        <template v-if="result.state === 'authorised'">
+          <h1 class="text-xl font-semibold text-gray-900">Access given</h1>
+          <p class="mt-2 text-sm text-gray-700">
+            <b>{{ result.firm_name }}</b> can now work on the records of <b>{{ result.client_name }}</b>, with the access
+            you approved. We have emailed you a confirmation (consent reference
+            <span class="font-mono">{{ result.reference }}</span>).
+          </p>
+          <p class="mt-2 text-sm text-gray-700">
+            Under Advisors you can download the certificate of consent, see who from the firm has access, and end it at
+            any time.
+          </p>
+        </template>
+        <template v-else>
+          <h1 class="text-xl font-semibold text-gray-900">Request declined</h1>
+          <p class="mt-2 text-sm text-gray-700">No access was given. {{ result.firm_name }} has been told.</p>
+        </template>
+        <RouterLink to="/advisors" class="btn-primary mt-5 inline-block">Go to Advisors</RouterLink>
+      </div>
+
+      <!-- Link invalid, or the request is closed -->
+      <div v-else-if="!preview" class="rounded-xl border border-gray-200 bg-white p-6 text-sm text-gray-700"
+           data-testid="consent-invalid">
+        <h1 class="text-lg font-semibold text-gray-900">This link is not valid</h1>
+        <p class="mt-2">{{ error || "Check that you opened the whole link from the email." }}</p>
+      </div>
+      <div v-else-if="preview.state !== 'open'" class="rounded-xl border border-gray-200 bg-white p-6 text-sm text-gray-700"
+           data-testid="consent-closed">
+        <h1 class="text-lg font-semibold text-gray-900">{{ CLOSED[preview.state].title }}</h1>
+        <p class="mt-2">{{ CLOSED[preview.state].body }}</p>
+        <RouterLink :to="auth.isAuthenticated ? '/advisors' : { name: 'login', query: { redirect: '/advisors' } }"
+                    class="mt-4 inline-block text-sm font-medium text-primary">Open Advisors →</RouterLink>
+      </div>
+
+      <!-- Open, not signed in: who is asking, and how to respond -->
+      <div v-else-if="!auth.isAuthenticated" class="rounded-xl border border-gray-200 bg-white p-6" data-testid="consent-signin">
+        <h1 class="text-xl font-semibold text-gray-900">Request for access to your business records</h1>
+        <p class="mt-2 text-sm text-gray-700">
+          <b>{{ preview.firm_name }}</b>, {{ preview.firm_kind }}, ask for access to your business records on
+          {{ brand.product_name }}. This request was sent to <b>{{ preview.recipient }}</b>.
+        </p>
+        <p class="mt-2 text-sm text-gray-700">
+          Sign in with that account to see exactly what they would be able to do, and to give or refuse consent.
+          Nothing is shared until you consent.
+        </p>
+        <div class="mt-5 flex flex-wrap gap-3">
+          <RouterLink :to="{ name: 'login', query: { redirect: '/consent' } }" class="btn-primary" data-testid="consent-login">
+            Sign in to review
+          </RouterLink>
+          <RouterLink :to="{ name: 'signup', query: { invite: '1' } }"
+                      class="rounded-md border border-gray-300 px-4 py-2 text-sm hover:bg-gray-50" data-testid="consent-signup">
+            New to {{ brand.product_name }}? Create your business
+          </RouterLink>
+        </div>
+        <p class="mt-5 text-xs text-gray-500">
+          {{ brand.product_name }} never asks for your password by email. Sign in only on this site.
+        </p>
+      </div>
+
+      <!-- Signed in, but as someone else (or another problem opening it) -->
+      <div v-else-if="!details" class="rounded-xl border border-gray-200 bg-white p-6 text-sm text-gray-700">
+        <h1 class="text-lg font-semibold text-gray-900">{{ wrongAccount ? "Signed in as someone else" : "Could not open the request" }}</h1>
+        <p class="mt-2" data-testid="consent-error">{{ error }}</p>
+        <button v-if="wrongAccount" class="btn-primary mt-4" @click="signInAgain">Sign out and sign in as that account</button>
+      </div>
+
+      <!-- The consent page -->
+      <div v-else class="rounded-xl border border-gray-200 bg-white shadow-sm" data-testid="consent-page">
+        <div class="flex flex-wrap items-baseline justify-between gap-2 border-b border-gray-200 px-6 py-4">
+          <h1 class="text-lg font-semibold text-gray-900">Authorisation of professional access</h1>
+          <span class="font-mono text-xs text-gray-500">{{ details.request_reference }}</span>
+        </div>
+
+        <div class="space-y-2 border-b border-gray-200 px-6 py-4 text-sm">
+          <div class="grid grid-cols-[7rem_1fr] gap-2">
+            <span class="text-gray-500">Practice</span>
+            <span><b>{{ details.firm_name }}</b> · {{ details.firm_kind }}</span>
+          </div>
+          <div class="grid grid-cols-[7rem_1fr] items-center gap-2">
+            <span class="text-gray-500">Business</span>
+            <span v-if="details.businesses.length === 1">
+              <b>{{ details.businesses[0].name }}</b>
+              <template v-if="details.businesses[0].gstin"> · GSTIN {{ details.businesses[0].gstin }}</template>
+            </span>
+            <select v-else-if="details.businesses.length > 1" v-model="companyId" class="form-input max-w-sm"
+                    data-testid="consent-business">
+              <option value="" disabled>Choose the business</option>
+              <option v-for="b in details.businesses" :key="b.company_id" :value="b.company_id">
+                {{ b.name }}{{ b.gstin ? ` · ${b.gstin}` : "" }}
+              </option>
+            </select>
+            <span v-else class="text-red-700">
+              Your account is not the owner of a business on {{ brand.product_name }}. Only the owner can give consent.
+            </span>
+          </div>
+          <p v-if="details.message" class="rounded-md bg-gray-50 p-3 italic text-gray-700">"{{ details.message }}"</p>
+        </div>
+
+        <div class="border-b border-gray-200 px-6 py-4">
+          <h2 class="text-xs font-semibold uppercase tracking-wide text-gray-500">Services and access</h2>
+          <p class="mt-1 text-xs text-gray-500">Untick anything you do not want to allow.</p>
+          <label v-for="s in details.services" :key="s.key" class="mt-3 flex items-start gap-3 text-sm">
+            <input type="checkbox" class="mt-1" :checked="chosen.includes(s.key)" :data-testid="`consent-service-${s.key}`"
+                   @change="toggle(s.key)" />
+            <span><b class="text-gray-900">{{ s.label }}</b><br /><span class="text-gray-700">{{ s.access }}</span></span>
+          </label>
+          <p v-if="showSharedNote" class="mt-3 rounded-md bg-amber-50 p-3 text-sm text-amber-900" data-testid="consent-shared-note">
+            {{ details.shared_access_note }}
+          </p>
+          <label v-if="booksChosen && details.include_banking" class="mt-3 flex items-start gap-3 text-sm">
+            <input v-model="banking" type="checkbox" class="mt-1" data-testid="consent-banking" />
+            <span><b class="text-gray-900">Bank statements and payment details</b><br />
+              <span class="text-gray-700">Needed for bank reconciliation. Untick to keep them out.</span></span>
+          </label>
+          <p v-else-if="booksChosen" class="mt-3 text-sm text-gray-700">{{ details.banking_excluded }}</p>
+        </div>
+
+        <div class="space-y-2 border-b border-gray-200 px-6 py-4 text-sm text-gray-700">
+          <div><span class="font-medium text-gray-900">Not included:</span> {{ details.always_excluded.join(" · ") }}</div>
+          <div><span class="font-medium text-gray-900">Period:</span> {{ details.period }}</div>
+          <div>
+            <span class="font-medium text-gray-900">Your data:</span> the firm works on your behalf, keeps your
+            information confidential, and loses access the moment you end it. Every action is logged and visible to you.
+          </div>
+        </div>
+
+        <div class="border-b border-gray-200 px-6 py-4">
+          <h2 class="text-xs font-semibold uppercase tracking-wide text-gray-500">Terms · version {{ details.terms_version }}</h2>
+          <pre class="mt-2 max-h-64 overflow-y-auto whitespace-pre-wrap rounded-md border border-gray-200 bg-gray-50 p-3 font-sans text-xs leading-relaxed text-gray-700"
+               data-testid="consent-terms">{{ details.terms_text }}</pre>
+        </div>
+
+        <div class="space-y-3 px-6 py-4 text-sm">
+          <label class="flex items-start gap-3">
+            <input v-model="declaredAuthority" type="checkbox" class="mt-1" data-testid="consent-authority" />
+            <span>I am authorised to give this consent on behalf of <b>{{ business?.name ?? "the business" }}</b>.</span>
+          </label>
+          <label class="flex items-start gap-3">
+            <input v-model="agreedTerms" type="checkbox" class="mt-1" data-testid="consent-terms-agree" />
+            <span>I have read and agree to the terms above.</span>
+          </label>
+
+          <p v-if="error" class="rounded-md bg-red-50 p-3 text-red-700">{{ error }}</p>
+
+          <div v-if="!declining" class="flex flex-wrap items-center gap-3 pt-2">
+            <button class="btn-primary" :disabled="!canAuthorise" data-testid="consent-authorise" @click="decide('authorise')">
+              {{ busy ? "Recording…" : "I authorise" }}
+            </button>
+            <button class="text-sm text-gray-600 hover:underline" data-testid="consent-decline" @click="declining = true">Decline</button>
+            <span class="text-xs text-gray-500">Open until {{ new Date(details.expires_at).toLocaleDateString("en-IN") }}</span>
+          </div>
+          <div v-else class="rounded-md border border-gray-200 p-3">
+            <label class="block text-sm"><span class="font-medium text-gray-700">Reason (optional, shared with the firm)</span>
+              <textarea v-model="reason" rows="2" class="form-input mt-1" data-testid="consent-reason" /></label>
+            <div class="mt-3 flex gap-3">
+              <button class="rounded-md bg-red-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50" :disabled="busy"
+                      data-testid="consent-decline-confirm" @click="decide('decline')">Decline the request</button>
+              <button class="text-sm text-gray-600 hover:underline" @click="declining = false">Back</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>

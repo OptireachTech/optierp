@@ -114,6 +114,9 @@ class Settings(BaseSettings):
     # directors, who have no login (Module 13) — the link has to be absolute because
     # it is opened from an email client, not from within the app.
     public_base_url: str = "http://localhost:8080"
+    # The product's name in emails and legal text the server writes. The app is white-labelled:
+    # keep this equal to product_name in frontend/public/brand/config.json.
+    product_name: str = "OptiReach ERP"
 
     # --- Email ---
     # MANUAL_REVIEW: email provider — plain SMTP assumed (vs. SendGrid/SES).

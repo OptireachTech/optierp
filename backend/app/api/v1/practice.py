@@ -3,11 +3,12 @@
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.permissions import require_permission
 from app.core.security import CurrentUser, get_tenant_db
+from app.schemas.advisor import AccessRequestIn, AccessRequestOut
 from app.schemas.organisation import ClientTeamIn, ClientTeamMemberOut, ConnectionCodeIn, ConnectionCodeOut
 from app.schemas.practice import (
     ChecklistAnswerIn,
@@ -21,8 +22,9 @@ from app.schemas.practice import (
     TieOutOut,
     TieOutRequest,
 )
-from app.services.practice import assignments
+from app.services.practice import access_requests, assignments
 from app.services.practice import checklist as checklist_service
+from app.services.practice.certificates import consent_for_engagement, pdf_response
 from app.services.practice import connections
 from app.services.practice import clients as client_service
 from app.services.practice import tieout as tieout_service
@@ -152,8 +154,46 @@ async def set_client_team(
 
 
 @router.post("/connections", response_model=ConnectionCodeOut, status_code=201,
-             summary="Get a code to connect a business already on OptiERP",
-             description="Partner only. Give the code to the business; they accept it under "
-             "Advisors and the client appears in your list. Valid for 14 days, single use.")
+             summary="Get a code to connect a business already on OptiERP (deprecated)",
+             description="Deprecated: use POST /practice/access-requests, which emails the business owner a "
+             "consent link. Kept for codes already in use and for the Secretarial module's engagement screens.",
+             deprecated=True)
 async def create_connection(payload: ConnectionCodeIn, user: Reader, db: Db) -> ConnectionCodeOut:
     return await connections.create_code(db, payload, user)
+
+
+# --- access requests by email (docs/CA_CS_ADVISOR_CONSENT_PLAN.md §6.5) ---------------
+
+
+@router.post("/access-requests", response_model=AccessRequestOut, status_code=201,
+             summary="Ask a business owner for access",
+             description="Partner only. Emails the owner a formal request with a consent link. The answer never "
+             "says whether the address belongs to an OptiERP account. The request stays open for 14 days.")
+async def request_access(payload: AccessRequestIn, user: Reader, db: Db) -> AccessRequestOut:
+    return await access_requests.request_access(db, payload, user)
+
+
+@router.get("/access-requests", response_model=list[AccessRequestOut], summary="Access requests you have sent")
+async def list_access_requests(user: Reader, db: Db) -> list[AccessRequestOut]:
+    return await access_requests.list_requests(db, user)
+
+
+@router.post("/access-requests/{request_id}/resend", response_model=AccessRequestOut,
+             summary="Email the request again", description="Sends a new link; earlier links stop working.")
+async def resend_access_request(request_id: uuid.UUID, user: Reader, db: Db) -> AccessRequestOut:
+    return await access_requests.resend(db, request_id, user)
+
+
+@router.post("/access-requests/{request_id}/withdraw", response_model=AccessRequestOut,
+             summary="Withdraw a request that has not been answered")
+async def withdraw_access_request(request_id: uuid.UUID, user: Reader, db: Db) -> AccessRequestOut:
+    return await access_requests.withdraw(db, request_id, user)
+
+
+@router.get("/clients/{client_id}/consent.pdf", summary="Certificate of the client's consent",
+            description="For a connected client whose access was given through a consent link.",
+            response_class=Response)
+async def client_consent_certificate(client_id: uuid.UUID, user: Reader, db: Db) -> Response:
+    client = await client_service.get_client(db, client_id, user)
+    consent = await consent_for_engagement(db, client.engagement_id)
+    return pdf_response(consent)

@@ -475,8 +475,14 @@ async def create_from_invitation(
     firm_company_id: uuid.UUID,
     grant_to_user_ids: list[uuid.UUID],
     user: CurrentUser,
+    terms: dict | None = None,
+    services: list[str] | None = None,
 ) -> Engagement:
     """Create and activate a grant from redeemed invitation terms.
+
+    ``terms`` (scope, secretarial_access, financial_access, include_banking) replaces the
+    invitation's terms when the client narrowed them on the consent page. It is never wider:
+    ``services.practice.access_requests`` derives it from a subset of the proposed services.
 
     Separate from ``create_engagement`` because the two differ in who is acting: here
     the caller may be *either* party, and which one they are has already been worked
@@ -498,6 +504,13 @@ async def create_from_invitation(
 
     client = await db.get(Company, client_company_id)
     firm = await db.get(Company, firm_company_id)
+    agreed = terms or {
+        "scope": invitation.scope,
+        "secretarial_access": invitation.secretarial_access,
+        "financial_access": invitation.financial_access,
+        "include_banking": invitation.include_banking,
+    }
+    check_ledger_write_needs_accounting_scope(agreed["scope"], agreed["financial_access"])
 
     engagement = Engagement(
         client_company_id=client_company_id,
@@ -508,10 +521,11 @@ async def create_from_invitation(
         entity_registration_no=entity.registration_no,
         client_name=client.company_name if client else None,
         firm_name=firm.company_name if firm else None,
-        scope=invitation.scope,
-        secretarial_access=invitation.secretarial_access,
-        financial_access=invitation.financial_access,
-        include_banking=invitation.include_banking,
+        scope=agreed["scope"],
+        secretarial_access=agreed["secretarial_access"],
+        financial_access=agreed["financial_access"],
+        include_banking=agreed["include_banking"],
+        services=services,
         granted_user_ids=[str(u) for u in granted],
         initiated_by=invitation.side,
         status="active",

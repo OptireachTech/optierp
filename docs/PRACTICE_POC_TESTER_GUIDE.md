@@ -79,12 +79,19 @@ password shown. The first time they sign in they must choose their own password.
 **Someone forgot their password?** **Team → Reset password** next to their name gives them a new
 temporary one. They are signed out everywhere, and choose their own password at next sign-in.
 
-### Connect your CA or CS (Advisors)
-1. Ask your CA or CS for their **connection code**.
-2. **Advisors → enter the code → Check code.** You see in plain words exactly what they will be able
-   to do.
-3. **Give access.** Your advisor and the people from their firm working on your records are listed
-   there. **End access** removes it immediately.
+### Give your CA or CS access (Advisors)
+1. Your CA or CS sends the request from their side. You get an email from OptiERP headed
+   **Action required: authorise M/s … to access your business records**.
+2. Open **Review and respond** in the email and sign in. If you are not on OptiERP yet, the same
+   link lets you create your business first.
+3. The page shows the firm, each service with exactly what it allows, what is never included, and
+   the terms. Untick anything you do not want (a service, or bank statements). Tick the two
+   declarations and press **I authorise**, or **Decline** with a reason.
+4. Access starts at once. You get a confirmation email, and the firm appears under **Advisors**,
+   where you can download the **certificate of consent**, see who from the firm has access, and
+   **End access**, which removes it immediately.
+5. Lost the email? **Advisors → Waiting for your answer → Email me the link again.** A new link is
+   sent to your own address, and the old one stops working.
 
 ---
 
@@ -98,11 +105,14 @@ There are two kinds of client, and both appear in **Practice**:
   - For bookkeeping, GST, TDS or income tax we create the client's own books.
   - For secretarial work we create their statutory record in your practice.
   - You hold these records.
-- **Already on OptiERP**: **Connect a business on OptiERP** → choose the services → you get a code
-  (looks like `ABCD-EFGH-JKLM`).
-  - Give the code to the business. When they accept it under **Advisors**, they appear in your list
-    marked *connected*.
-  - The business can end your access at any time.
+- **Running their own books on OptiERP** (or about to): **Request access from a business** →
+  the owner's email, the services, and whether you need bank statements.
+  - We email the owner a formal request with a consent link. They have 14 days to answer, and we
+    remind them after 3. The request appears under **Access requests**, where you can **Resend**
+    or **Withdraw** it.
+  - When they authorise, they appear in your list marked *connected*, and you get the certificate
+    of consent. They may have removed some services; the client shows what they agreed to.
+  - If they decline, you are emailed their reason. The business can end your access at any time.
 
 Each client has the same list as a business: a **Next step** box, the steps, Data migration,
 Tie-out and **Details**.

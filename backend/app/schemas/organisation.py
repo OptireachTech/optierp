@@ -48,6 +48,9 @@ class SignupIn(BaseModel):
     # Where the business's data comes from; "none" = starting fresh (no migration).
     source_system: str | None = Field(default=None, max_length=40)
     signup_code: str | None = Field(default=None, max_length=100)
+    # A practice's emailed consent link (docs/CA_CS_ADVISOR_CONSENT_PLAN.md §6.5). Lets the
+    # owner it was sent to create their business without a sign-up code, and proves the email.
+    consent_token: str | None = Field(default=None, max_length=200)
 
     @field_validator("gstin", "pan", mode="before")
     @classmethod
@@ -126,6 +129,11 @@ class AdvisorOut(BaseModel):
     summary: list[str]
     people: list[str]
     since: datetime | None = None
+    # The services consented to; for a grant made before consent records (or by code),
+    # the services its scope covers, with services_recorded false.
+    services: list[str] = Field(default_factory=list)
+    services_recorded: bool = False
+    consent_reference: str | None = None
 
 
 class AdvisorEndIn(BaseModel):

@@ -47,6 +47,7 @@ async def send_document_email(
     reference_doctype: str | None = None,
     reference_id: uuid.UUID | None = None,
     user_id: uuid.UUID | None = None,
+    text_body: str | None = None,
 ) -> EmailLog:
     """Send an email and record it in ``email_logs``. Returns the EmailLog row.
 
@@ -54,7 +55,7 @@ async def send_document_email(
     outcome). A failure does not raise: the returned row has ``status='Failed'``
     and ``error_message`` set. Caller is responsible for committing.
     """
-    error = await send_email(to, subject, body, html=html, attachments=attachments)
+    error = await send_email(to, subject, body, html=html, attachments=attachments, text_body=text_body)
     log = EmailLog(
         company_id=company_id,
         to_addresses=list(to),
@@ -82,7 +83,9 @@ async def list_email_logs(
 ) -> list[EmailLog]:
     """Read the send log for a company, optionally filtered to one document.
 
-    Filters by ``company_id`` explicitly (the table has no RLS policy).
+    Filters by ``company_id`` explicitly as well as through RLS: ``email_logs`` carries a
+    strict ``company_isolation`` policy, so a row can only be written under its own company's
+    tenant context.
     """
     stmt = (
         select(EmailLog)

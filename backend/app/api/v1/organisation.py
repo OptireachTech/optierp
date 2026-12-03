@@ -7,7 +7,7 @@ docs/CA_CS_CLIENT_ONBOARDING_PLAN.md section 12. Team and advisor changes are fo
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_isolated_db
@@ -25,9 +25,11 @@ from app.schemas.organisation import (
     TeamMemberOut,
     TeamMemberUpdate,
 )
+from app.schemas.advisor import PendingRequestOut
 from app.schemas.practice import PracticeClientOut
 from app.services import organisation as service
-from app.services.practice import connections
+from app.services.practice import access_requests, connections
+from app.services.practice.certificates import consent_for_engagement, pdf_response
 
 router = APIRouter(prefix="/organisation", tags=["organisation"])
 
@@ -125,6 +127,37 @@ async def accept_advisor(
     await _admin(db, user)
     await connections.accept(db, isolated, payload.code, user)
     return await connections.list_advisors(db, user)
+
+
+@router.get("/advisors/pending", response_model=list[PendingRequestOut],
+            summary="Practices asking for access, waiting for your answer",
+            description="Requests emailed to your own address. Respond through the link in the email; "
+                        "use resend if you cannot find it.")
+async def pending_advisors(
+    user: Me, db: Db, isolated: Annotated[AsyncSession, Depends(get_isolated_db)]
+) -> list[PendingRequestOut]:
+    await _admin(db, user)
+    return await access_requests.pending_for(isolated, user)
+
+
+@router.post("/advisors/pending/{request_id}/resend", summary="Email me the consent link again",
+             description="Sends a fresh link to your own address; earlier links stop working.")
+async def resend_pending_advisor(
+    request_id: uuid.UUID, user: Me, db: Db, isolated: Annotated[AsyncSession, Depends(get_isolated_db)]
+) -> dict:
+    await _admin(db, user)
+    sent = await access_requests.resend_to_me(isolated, request_id, user)
+    return {"sent": sent}
+
+
+@router.get("/advisors/{engagement_id}/consent.pdf", summary="Certificate of your consent",
+            response_class=Response)
+async def advisor_consent_certificate(engagement_id: uuid.UUID, user: Me, db: Db) -> Response:
+    await _admin(db, user)
+    found = await consent_for_engagement(db, engagement_id)
+    if found[0].client_company_id != user.company_id:
+        raise PermissionDeniedError("This consent belongs to another business")
+    return pdf_response(found)
 
 
 @router.post("/advisors/{engagement_id}/end", response_model=list[AdvisorOut], summary="End a practice's access")

@@ -124,6 +124,9 @@ class User(Base, DocumentMixin):
     must_change_password: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default=text("false"), nullable=False
     )
+    # Set the first time the person proves they hold this mailbox, by using a link or code
+    # we emailed them (migration 0122). Null means never proved, not "unverified and blocked".
+    email_verified_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
 
     # user_roles also carries owner/modified_by FKs to users — name the join column
     roles: Mapped[list["UserRole"]] = relationship(

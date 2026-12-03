@@ -1,18 +1,19 @@
 <script setup lang="ts">
-// A business's advisors: the CA / CS practices with access to its records. A practice
-// gives the business a connection code; the business previews exactly what it allows,
-// accepts it here, and can end the access at any time.
+// A business's advisors: the CA / CS practices with access to its records.
+// A practice asks by email; the owner answers through the consent link in that email
+// (docs/CA_CS_ADVISOR_CONSENT_PLAN.md §6.3). Requests waiting for an answer are listed
+// here too, so a careful owner never has to trust a link: "Email me the link again"
+// sends a fresh one to their own address. Access can be ended at any time.
 import { onMounted, ref } from "vue";
-import { api } from "@/api/client";
+import { api, downloadFile } from "@/api/client";
 import type { ErrorEnvelope } from "@/types/core";
-import type { Advisor, AdvisorPreview } from "@/types/organisation";
+import type { Advisor, PendingAdvisorRequest } from "@/types/organisation";
+import { SERVICE_LABEL, type Service } from "@/types/practice";
 
 const advisors = ref<Advisor[]>([]);
-const code = ref("");
-const preview = ref<AdvisorPreview | null>(null);
-const busy = ref(false);
+const pending = ref<PendingAdvisorRequest[]>([]);
 const error = ref("");
-const done = ref("");
+const notice = ref("");
 
 const SCOPE: Record<string, string> = {
   accounting: "Accounting, GST, TDS and income tax",
@@ -20,40 +21,47 @@ const SCOPE: Record<string, string> = {
   both: "Accounting and secretarial",
 };
 
+function services(a: Advisor): string {
+  if (!a.services_recorded) return SCOPE[a.scope] ?? a.scope;
+  return a.services.map((s) => SERVICE_LABEL[s as Service] ?? s).join(", ");
+}
+
+function shortDate(iso: string | null): string {
+  return iso ? new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "";
+}
+
 async function load(): Promise<void> {
   try {
-    advisors.value = (await api.get<Advisor[]>("/organisation/advisors")).data;
+    const [a, p] = await Promise.all([
+      api.get<Advisor[]>("/organisation/advisors"),
+      api.get<PendingAdvisorRequest[]>("/organisation/advisors/pending"),
+    ]);
+    advisors.value = a.data;
+    pending.value = p.data;
   } catch (e) {
     error.value = (e as ErrorEnvelope).detail ?? "Could not load advisors";
   }
 }
 
-async function check(): Promise<void> {
-  busy.value = true;
+async function resend(p: PendingAdvisorRequest): Promise<void> {
   error.value = "";
-  done.value = "";
+  notice.value = "";
   try {
-    preview.value = (await api.post<AdvisorPreview>("/organisation/advisors/preview", { code: code.value.trim() })).data;
+    const sent = (await api.post<{ sent: boolean }>(`/organisation/advisors/pending/${p.id}/resend`)).data.sent;
+    notice.value = sent
+      ? "We have emailed you a fresh link. Earlier links for this request no longer work."
+      : "The email could not be sent just now. Please try again in a few minutes.";
   } catch (e) {
-    preview.value = null;
-    error.value = (e as ErrorEnvelope).detail ?? "That code is not valid";
-  } finally {
-    busy.value = false;
+    error.value = (e as ErrorEnvelope).detail ?? "Could not send the link";
   }
 }
 
-async function accept(): Promise<void> {
-  busy.value = true;
+async function certificate(a: Advisor): Promise<void> {
   error.value = "";
   try {
-    advisors.value = (await api.post<Advisor[]>("/organisation/advisors/accept", { code: code.value.trim() })).data;
-    done.value = `${preview.value?.firm_name ?? "The practice"} is now connected.`;
-    preview.value = null;
-    code.value = "";
+    await downloadFile(`/organisation/advisors/${a.engagement_id}/consent.pdf`, `consent-${a.consent_reference}.pdf`);
   } catch (e) {
-    error.value = (e as ErrorEnvelope).detail ?? "Could not accept the code";
-  } finally {
-    busy.value = false;
+    error.value = (e as ErrorEnvelope).detail ?? "The certificate could not be produced";
   }
 }
 
@@ -79,28 +87,33 @@ onMounted(load);
       and you can see everything they do.
     </p>
 
-    <section class="mt-6 rounded-xl border border-gray-200 bg-white p-5">
-      <h2 class="text-sm font-semibold text-gray-900">Connect a practice</h2>
-      <p class="mt-1 text-xs text-gray-500">Ask your CA or CS for their connection code (it looks like ABCD-EFGH-JKLM).</p>
-      <div class="mt-3 flex flex-wrap gap-2">
-        <input v-model="code" placeholder="Connection code" class="form-input max-w-xs font-mono uppercase"
-               data-testid="connection-code" @keyup.enter="check" />
-        <button class="rounded-md border border-gray-300 px-4 py-2 text-sm hover:bg-gray-50" :disabled="!code || busy"
-                data-testid="check-code" @click="check">Check code</button>
-      </div>
-      <div v-if="preview" class="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm" data-testid="code-preview">
-        <div class="font-semibold text-gray-900">{{ preview.firm_name }} is asking for: {{ SCOPE[preview.scope] ?? preview.scope }}</div>
-        <p v-if="preview.message" class="mt-1 italic text-gray-700">"{{ preview.message }}"</p>
-        <ul class="mt-2 list-disc pl-5 text-gray-700">
-          <li v-for="(line, i) in preview.summary" :key="i">{{ line }}</li>
-        </ul>
-        <div class="mt-3 flex gap-2">
-          <button class="btn-primary" :disabled="busy" data-testid="accept-code" @click="accept">Give access</button>
-          <button class="rounded-md px-4 py-2 text-sm text-gray-700 hover:bg-white" @click="preview = null">Not now</button>
+    <p v-if="notice" class="mt-4 rounded-md bg-green-50 p-3 text-sm text-green-800">{{ notice }}</p>
+    <p v-if="error" class="mt-4 rounded-md bg-red-50 p-3 text-sm text-red-700">{{ error }}</p>
+
+    <section class="mt-6" data-testid="pending-advisors">
+      <h2 class="mb-2 text-sm font-semibold uppercase tracking-wide text-gray-500">Waiting for your answer</h2>
+      <p v-if="pending.length === 0" class="rounded-xl border border-dashed border-gray-300 bg-white p-5 text-sm text-gray-500">
+        No practice is asking for access. When your CA or CS asks, we email you a formal request with a link to review
+        it and give or refuse consent.
+      </p>
+      <div v-for="p in pending" :key="p.id" class="mb-3 rounded-xl border border-amber-200 bg-amber-50 p-5"
+           :data-testid="`pending-${p.firm_name}`">
+        <div class="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <div class="font-semibold text-gray-900">{{ p.firm_name }}</div>
+            <div class="text-xs text-gray-600">{{ p.firm_kind }} · {{ p.services.join(", ") }}</div>
+            <div class="mt-1 text-xs text-gray-500">
+              Sent {{ shortDate(p.sent_at) }} · open until {{ shortDate(p.expires_at) }} · {{ p.reference }}
+            </div>
+          </div>
+          <button class="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm hover:bg-gray-50"
+                  :data-testid="`resend-${p.firm_name}`" @click="resend(p)">Email me the link again</button>
         </div>
+        <p class="mt-3 text-sm text-gray-700">
+          Open the email from OptiERP to review exactly what they would be able to do, and give or refuse consent.
+          Nothing is shared until you consent.
+        </p>
       </div>
-      <p v-if="done" class="mt-3 rounded-md bg-green-50 p-3 text-sm text-green-800">{{ done }}</p>
-      <p v-if="error" class="mt-3 rounded-md bg-red-50 p-3 text-sm text-red-700">{{ error }}</p>
     </section>
 
     <section class="mt-6">
@@ -113,15 +126,22 @@ onMounted(load);
         <div class="flex flex-wrap items-start justify-between gap-3">
           <div>
             <div class="font-semibold text-gray-900">{{ a.firm_name }}</div>
-            <div class="text-xs text-gray-500">{{ SCOPE[a.scope] ?? a.scope }} · {{ a.status }}</div>
+            <div class="text-xs text-gray-500">
+              {{ services(a) }} · {{ a.status }}<template v-if="a.since"> · since {{ shortDate(a.since) }}</template>
+            </div>
           </div>
-          <button class="text-sm text-red-600 hover:underline" @click="end(a)">End access</button>
+          <div class="flex gap-4">
+            <button v-if="a.consent_reference" class="text-sm text-primary hover:underline"
+                    data-testid="consent-certificate" @click="certificate(a)">Certificate of consent</button>
+            <button class="text-sm text-red-600 hover:underline" @click="end(a)">End access</button>
+          </div>
         </div>
         <ul class="mt-2 list-disc pl-5 text-sm text-gray-700">
           <li v-for="(line, i) in a.summary" :key="i">{{ line }}</li>
         </ul>
         <div class="mt-3 text-xs text-gray-500">
           People from {{ a.firm_name }} with access: {{ a.people.length ? a.people.join(", ") : "none yet" }}
+          <template v-if="a.consent_reference"> · consent {{ a.consent_reference }}</template>
         </div>
       </div>
     </section>

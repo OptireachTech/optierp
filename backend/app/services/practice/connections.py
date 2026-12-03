@@ -25,7 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.exceptions import NotFoundError, PermissionDeniedError, ValidationError
 from app.core.security import CurrentUser
 from app.models.core import User
-from app.models.practice import PracticeClient
+from app.models.practice import AdvisorConsent, PracticeClient
 from app.models.secretarial import Engagement, SecretarialEntity
 from app.schemas.organisation import AdvisorOut, AdvisorPreviewOut, ConnectionCodeIn, ConnectionCodeOut
 from app.schemas.secretarial import EngagementEndIn, EngagementInvitationCreate, EngagementRedeemIn
@@ -141,7 +141,7 @@ async def preview(isolated_db: AsyncSession, code: str) -> AdvisorPreviewOut:
                              summary=_summary_lines(invitation), message=invitation.message)
 
 
-async def _own_entity(db: AsyncSession, company_id: uuid.UUID, user: CurrentUser) -> uuid.UUID:
+async def own_entity(db: AsyncSession, company_id: uuid.UUID, user: CurrentUser) -> uuid.UUID:
     await entity_service.ensure_bootstrap(db, company_id, user)
     entity_id = await db.scalar(
         select(SecretarialEntity.id).where(
@@ -149,7 +149,7 @@ async def _own_entity(db: AsyncSession, company_id: uuid.UUID, user: CurrentUser
         ).limit(1)
     )
     if entity_id is None:
-        raise ValidationError("Only a business can accept a connection code")
+        raise ValidationError("Only a business can give a practice access")
     return entity_id
 
 
@@ -163,7 +163,7 @@ async def accept(
     invitation = await invitation_service.resolve(isolated_db, code)
     if invitation.side != "firm":
         raise ValidationError("This code is not a connection code from a practice")
-    entity_id = await _own_entity(db, user.company_id, user)
+    entity_id = await own_entity(db, user.company_id, user)
     if invitation.scope in ("secretarial", "both"):
         await module_flags_service.update_module_flags(db, user.company_id, {"secretarial": True})
         await db.commit()
@@ -179,6 +179,13 @@ async def list_advisors(db: AsyncSession, user: CurrentUser) -> list[AdvisorOut]
             .order_by(Engagement.creation.desc())
         )
     ).all()
+    consent_ids = [g.consent_id for g in grants if g.consent_id]
+    references = (
+        dict((await db.execute(
+            select(AdvisorConsent.id, AdvisorConsent.reference).where(AdvisorConsent.id.in_(consent_ids))
+        )).all())
+        if consent_ids else {}
+    )
     out = []
     for g in grants:
         ids = [uuid.UUID(u) for u in (g.granted_user_ids or [])]
@@ -186,14 +193,21 @@ async def list_advisors(db: AsyncSession, user: CurrentUser) -> list[AdvisorOut]
         out.append(AdvisorOut(
             engagement_id=g.id, firm_name=g.firm_name, scope=g.scope, status=g.status,
             summary=_summary_lines(g), people=[f"{p.full_name} <{p.email}>" for p in people],
-            since=g.accepted_at,
+            since=g.accepted_at, services=list(g.services or _SERVICES_FOR_SCOPE.get(g.scope, [])),
+            services_recorded=g.services is not None,
+            consent_reference=references.get(g.consent_id) if g.consent_id else None,
         ))
     return out
 
 
 async def end_advisor(db: AsyncSession, engagement_id: uuid.UUID, reason: str, user: CurrentUser) -> None:
     assert user.company_id is not None
+    from app.services.practice.access_requests import withdraw_consent  # noqa: PLC0415 — avoids a cycle
+
     grant = await db.get(Engagement, engagement_id)
     if grant is None or grant.client_company_id != user.company_id:
         raise NotFoundError("Advisor not found")
     await engagement_service.end_engagement(db, engagement_id, EngagementEndIn(ended_reason=reason), user)
+    grant = await db.get(Engagement, engagement_id)
+    if grant is not None:
+        await withdraw_consent(db, grant, reason)

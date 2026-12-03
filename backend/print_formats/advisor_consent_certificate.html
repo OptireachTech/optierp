@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Certificate of consent {{ c.reference }}</title>
+<style>
+  @page { size: A4; margin: 18mm 16mm; }
+  body { font-family: "DejaVu Sans", Arial, sans-serif; font-size: 10.5pt; color: #1f2937; }
+  h1 { font-size: 15pt; margin: 0 0 2mm; }
+  .sub { color: #6b7280; font-size: 9pt; margin-bottom: 6mm; }
+  table { width: 100%; border-collapse: collapse; margin-bottom: 5mm; }
+  th { text-align: left; width: 34%; color: #4b5563; font-weight: normal; padding: 1.6mm 2mm; vertical-align: top; }
+  td { padding: 1.6mm 2mm; vertical-align: top; }
+  tr + tr th, tr + tr td { border-top: 0.3pt solid #e5e7eb; }
+  h2 { font-size: 11pt; margin: 6mm 0 2mm; }
+  pre { white-space: pre-wrap; font-family: inherit; font-size: 9.5pt; background: #f9fafb;
+        border: 0.3pt solid #e5e7eb; padding: 3mm; margin: 0; }
+  .hash { font-family: "DejaVu Sans Mono", monospace; font-size: 7.5pt; word-break: break-all; color: #4b5563; }
+  .foot { margin-top: 8mm; font-size: 8pt; color: #6b7280; }
+</style>
+</head>
+<body>
+  <h1>Certificate of consent to professional access</h1>
+  <div class="sub">Reference {{ c.reference }} · {{ product }}</div>
+
+  <table>
+    <tr><th>Business</th><td>{{ c.client_name }}</td></tr>
+    <tr><th>Practice</th><td>{{ c.firm_name }}{% if firm_kind %}, {{ firm_kind }}{% endif %}</td></tr>
+    <tr><th>Services</th><td>{{ services }}</td></tr>
+    <tr><th>Consent given by</th><td>{{ c.consented_by_name }} &lt;{{ c.consented_by_email }}&gt;</td></tr>
+    <tr><th>Declarations</th><td>Authorised to act for the business: yes · Agreed to the terms: yes</td></tr>
+    <tr><th>Given on</th><td>{{ consented_at }}</td></tr>
+    <tr><th>How</th><td>{{ method }}</td></tr>
+    <tr><th>Terms</th><td>Version {{ c.terms_version }}<br><span class="hash">SHA-256 {{ c.terms_sha256 }}</span></td></tr>
+    {% if c.withdrawn_at %}
+    <tr><th>Withdrawn</th><td>{{ withdrawn_at }}{% if c.withdrawn_reason %}: {{ c.withdrawn_reason }}{% endif %}</td></tr>
+    {% endif %}
+  </table>
+
+  <h2>Text shown and agreed</h2>
+  <pre>{{ c.rendered_text }}</pre>
+  <div class="hash" style="margin-top:1.5mm">SHA-256 of this text: {{ c.rendered_sha256 }}</div>
+
+  <div class="foot">
+    This certificate is produced from {{ product }}'s record of the consent, which cannot be edited after it is
+    given. Generated {{ generated_on }}.
+  </div>
+</body>
+</html>

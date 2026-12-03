@@ -549,3 +549,10 @@ things they should not. What changed, and why:
 * **Connected business:** its constitution defaults to company until edited.
 * **Tie-out matches by ledger name.** Party ledgers match because they come in as named
   parties; a renamed group needs the mapping.
+
+## 14. Next: consent links and client-chosen advisors (2026-12-03)
+
+The connection code in §12.2 is replaced on the Practice and Advisors screens. A practice now asks
+by email, and the owner consents through the link: Phase 1, built 2026-12-03 (migration 0122).
+Still to come: the business picking the services and the practice (Phase 2), and service-shaped
+access (Phase 3). See [CA_CS_ADVISOR_CONSENT_PLAN.md](CA_CS_ADVISOR_CONSENT_PLAN.md).

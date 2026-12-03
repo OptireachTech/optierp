@@ -16,10 +16,10 @@ exactly what was compared.
 from __future__ import annotations
 
 import uuid
-from datetime import date
+from datetime import date, datetime
 
 from sqlalchemy import Date, ForeignKey, String, Text, UniqueConstraint, text
-from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy.dialects.postgresql import JSONB, TIMESTAMP, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, CompanyScopedMixin, DocumentMixin
@@ -90,6 +90,67 @@ class PracticeChecklistResult(Base, DocumentMixin, CompanyScopedMixin):
     item_key: Mapped[str] = mapped_column(String(80), nullable=False)
     status: Mapped[str] = mapped_column(String(10), nullable=False)
     note: Mapped[str | None] = mapped_column(Text)
+
+
+class AdvisorConsent(Base, DocumentMixin):
+    """A business owner's consent to a practice's access: the record of what was agreed.
+
+    docs/CA_CS_ADVISOR_CONSENT_PLAN.md §8.4. One row says exactly what was agreed, by whom,
+    when and how: the terms version and the SHA-256 of the exact text on the screen.
+
+    **Immutable.** A trigger (migration 0122) refuses any UPDATE except the three closing
+    fields: ``superseded_by``, ``withdrawn_at`` and ``withdrawn_reason``. A change of terms
+    is a new consent, never an edit of the old one.
+
+    It belongs to both parties: the client (who gave it) and the practice (who relies on
+    it). Like ``Engagement`` it has no single ``company_id``. The RLS policy shows it to
+    either side.
+    """
+
+    __tablename__ = "advisor_consents"
+    __table_args__ = (UniqueConstraint("reference", name="uq_advisor_consent_reference"),)
+
+    reference: Mapped[str] = mapped_column(String(30), nullable=False)
+    client_company_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("companies.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    firm_company_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("companies.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    entity_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    client_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    firm_name: Mapped[str] = mapped_column(String(200), nullable=False)
+
+    consented_by: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    consented_by_name: Mapped[str] = mapped_column(String(300), nullable=False)
+    consented_by_email: Mapped[str] = mapped_column(String(255), nullable=False)
+    declared_authority: Mapped[bool] = mapped_column(nullable=False)
+    agreed_terms: Mapped[bool] = mapped_column(nullable=False)
+
+    services: Mapped[list[str]] = mapped_column(JSONB, nullable=False)
+    scope: Mapped[str] = mapped_column(String(20), nullable=False)
+    secretarial_access: Mapped[str] = mapped_column(String(10), nullable=False)
+    financial_access: Mapped[str] = mapped_column(String(20), nullable=False)
+    include_banking: Mapped[bool] = mapped_column(nullable=False)
+    starts_on: Mapped[date | None] = mapped_column(Date)
+    ends_on: Mapped[date | None] = mapped_column(Date)
+
+    terms_version: Mapped[str] = mapped_column(String(20), nullable=False)
+    terms_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    rendered_text: Mapped[str] = mapped_column(Text, nullable=False)
+    rendered_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+
+    method: Mapped[str] = mapped_column(String(20), nullable=False)
+    consented_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), nullable=False)
+    ip_address: Mapped[str | None] = mapped_column(String(64))
+    user_agent: Mapped[str | None] = mapped_column(Text)
+
+    invitation_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    engagement_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), index=True)
+
+    superseded_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    withdrawn_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
+    withdrawn_reason: Mapped[str | None] = mapped_column(Text)
 
 
 class PracticeTieOut(Base, DocumentMixin, CompanyScopedMixin):

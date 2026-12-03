@@ -36,6 +36,9 @@ Archived Cursor `.plan.md` briefs → **[`plans/`](plans/README.md)**.
 |-----|--------|
 | [DATA_PRIVACY_ARCHITECTURE.md](DATA_PRIVACY_ARCHITECTURE.md) | Tenant isolation, data-sensitivity tiers, RBAC/CA-CS delegation, document & OCR/AI governance, machine identity, vendor trust (engineers) |
 | [PRIVACY_IMPLEMENTATION_PLAN.md](PRIVACY_IMPLEMENTATION_PLAN.md) | Execution phases, CI enforcement gates, data-principal-rights workstream, DPDP alignment map |
+| [CA_CS_CLIENT_ONBOARDING_PLAN.md](CA_CS_CLIENT_ONBOARDING_PLAN.md) | CA/CS pilot — where the app stands for onboarding a practice's clients, migration tie-out, guided validation, build phases (design only) |
+| [CA_CS_ADVISOR_CONSENT_PLAN.md](CA_CS_ADVISOR_CONSENT_PLAN.md) | Appointing a CA/CS: business picks services and the practice, owner consents through an emailed link (formal letter, terms, consent record), practice accepts; ICAI/ICSI listing rules, service-shaped access, phases (Phase 1 consent by link built; 2–4 design only) |
+| [PRACTICE_POC_TESTER_GUIDE.md](PRACTICE_POC_TESTER_GUIDE.md) | Guide for testers: businesses, CA firms and CS firms — sign-up, onboarding, data import, tie-out, team, advisors (everyone) |
 | [USP_AND_FUTURE_SCOPE.md](USP_AND_FUTURE_SCOPE.md) | Product differentiators (vision) |
 | [metadata_engine_plan.md](metadata_engine_plan.md) | Metadata / “machine” engine plan |
 | [ENGINE_GUIDE.md](ENGINE_GUIDE.md) | How to use descriptors |

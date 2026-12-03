@@ -20,6 +20,7 @@ from __future__ import annotations
 import secrets
 import uuid
 from dataclasses import dataclass
+from datetime import UTC, datetime
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -81,6 +82,19 @@ PRACTICE_PROFILES: tuple[Profile, ...] = (
     Profile("staff", "Staff", "Works only on the clients a partner assigns.", ("Practice Staff",)),
 )
 _ALL_PROFILE_ROLES = frozenset(r for p in (*BUSINESS_PROFILES, *PRACTICE_PROFILES) for r in p.roles)
+
+
+async def _invited_by_consent_link(db: AsyncSession, raw: str, email: str) -> bool:
+    """True when ``raw`` is a live consent link sent to ``email``. Anything else is simply
+    not an invitation: sign-up then follows its ordinary rules, and says nothing about why."""
+    from app.services import email_tokens  # noqa: PLC0415
+    from app.services.practice.access_requests import PURPOSE  # noqa: PLC0415
+
+    try:
+        token = await email_tokens.find(db, raw, PURPOSE)
+    except email_tokens.EmailLinkInvalid:
+        return False
+    return email_tokens.usable(token) and token.recipient_email == email
 
 
 def profiles_for(org_type: str) -> tuple[Profile, ...]:
@@ -182,11 +196,15 @@ async def signup(db: AsyncSession, payload: SignupIn) -> tuple[User, Company]:
     from app.services.practice import clients as client_service  # noqa: PLC0415 — avoids a cycle
 
     settings = get_settings()
-    if not settings.signup_enabled:
-        raise PermissionDeniedError("Sign-up is closed. Ask us for an account.")
-    if settings.signup_code and (payload.signup_code or "").strip() != settings.signup_code:
-        raise ValidationError("That sign-up code is not valid", field="signup_code")
     email = payload.email.lower()
+    invited = await _invited_by_consent_link(db, payload.consent_token, email) if payload.consent_token else False
+    if invited and payload.org_type != "business":
+        raise ValidationError("A practice's request is answered by a business account", field="org_type")
+    if not invited:
+        if not settings.signup_enabled:
+            raise PermissionDeniedError("Sign-up is closed. Ask us for an account.")
+        if settings.signup_code and (payload.signup_code or "").strip() != settings.signup_code:
+            raise ValidationError("That sign-up code is not valid", field="signup_code")
     if await db.scalar(select(User.id).where(func.lower(User.email) == email)):
         raise DuplicateError("An account with this email already exists. Sign in instead.", field="email")
     if payload.org_type == "business":
@@ -201,6 +219,8 @@ async def signup(db: AsyncSession, payload: SignupIn) -> tuple[User, Company]:
         first_name=payload.first_name,
         last_name=payload.last_name,
         hashed_password=hash_password(payload.password),
+        # Holding a link we emailed to this address is proof of the mailbox.
+        email_verified_at=datetime.now(UTC) if invited else None,
     )
     db.add(user)
     await db.flush()
