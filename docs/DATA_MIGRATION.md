@@ -143,23 +143,24 @@ is visible rather than silent.
 |---|---|---|---|
 | Currency | Currency + Currency Exchange | Full | Matched on ISO code, never invented; a stated rate becomes a Currency Exchange dated from the cut-off. |
 | Payment terms | Payment Terms Template | Full | "Net 30" becomes a template with one 100% term. Split terms need one row per instalment sharing a name. |
-| Unit | UOM | Full | Compound units ("Box of 12 Nos") become a UOM Conversion. |
+| Unit | UOM | Full | Compound units ("Box of 12 Nos") become a UOM Conversion `Box → Nos = 12`. Tally's Excel template writes them as First unit / Conversion / Second unit. |
 | Group | Account (group) | Full | The 28 reserved groups fix each branch's root type. |
 | Ledger | Account (leaf) | Full | Every ledger becomes a COA leaf. |
 | Ledger under Sundry Debtors | **+ Customer** | Full | GSTIN → `tax_id`, plus payment terms, tax category, customer group, territory, credit limit, credit days, registered name, notes and disabled. |
 | Ledger under Sundry Creditors | **+ Supplier** | Full | Same, with supplier group in place of customer group and territory. |
 | Party address (inline, or its own sheet) | Address | Full | A Tally ledger carries it inline; a spreadsheet usually ships an address sheet joined by the party's id. Both land as the same rows. |
-| Party contact person | Contact | Full | Name, email, phone, mobile, designation. |
-| Bank account | Bank + Bank Account | Full | Account number, IFSC, and the ledger account it posts to — which is what reconciliation needs. |
+| Party contact person | Contact | Full | Name, email, phone, mobile, designation. Tally's "Multiple Mobile Nos." become one Contact each; "Multiple Mailing Details" one Address each. |
+| Bank account | Bank + Bank Account | Full | Account number, IFSC, SWIFT, and the ledger account it posts to — which is what reconciliation needs. Bank details on a Customer's or Supplier's ledger become *their* Bank Account (`is_company_account = false`). |
 | Tax rate master | Tax Template | Partial | One template per rate, with CGST/SGST/IGST rows. Imported documents keep their own tax amounts; this is for invoices raised *after* the move. |
 | Fixed asset | Asset (Draft) | Partial | Cost, purchase date and accumulated depreciation to date, so book value is right from day one. Historic depreciation is **not** replayed — it is already inside the opening balances. |
 | Cost Centre | Cost Center | Full | |
 | Cost Category | — | Reference | Tally's second, orthogonal cost dimension; we have one Cost Center tree. |
 | Stock Group | Item Group | Full | |
 | Stock Category | — | Reference | Orthogonal; written to `Item.brand` when the item has none. |
-| Stock Item | Item | Full | HSN/SAC + GST rate + base unit carried over. |
+| Stock Item | Item | Full | HSN/SAC + GST rate + base unit carried over. Dated standard selling price and standard cost become Item Prices with `valid_from`; MRP becomes a price list of its own; reorder level and quantity are kept. |
+| Stock Item's BOM | BOM (Draft) | Partial | Components become BOM items; scrap, by-product and co-product lines become scrap items. |
 | Godown / Location | Warehouse | Full | |
-| Price List (Price Level) | Price List + Item Price | Partial | Quantity slabs collapse to the lowest-slab rate; slabs reported. |
+| Price List (Price Level) | Price List + Item Price | Partial | Dated per level. Quantity slabs collapse to one rate (the first slab, from Tally's Excel template); slabs and discounts are reported. |
 | Voucher Type | Tally Voucher Type Mapping | Reference | User types inherit their reserved parent's mapping. |
 | Budget | Budget + Budget Account | Partial | Rows sharing a budget name fold into one Budget with a line per account. Needs a fiscal year covering the period. |
 
@@ -170,10 +171,11 @@ is visible rather than silent.
 | Ledger opening balance | Journal Entry (opening) | One balanced entry booked on the migration cut-off date. Party rows carry their Customer/Supplier, so the balance reaches the ageing reports. Any difference squares off against Temporary Opening and is logged. |
 | Stock item opening balance | Stock Reconciliation (purpose: Opening Stock) | Qty + value **per godown**, from the item's `BATCHALLOCATIONS.LIST`. Items with no godown need a default warehouse on the import. |
 
-**Not yet:** per-bill opening ageing. Tally's bill-wise opening detail is not
-split into Opening Invoices — a party's opening lands as one balance against the
-party, so the total and the party attribution are right but the invoice-level
-ageing buckets are not.
+**Bill-wise openings:** each bill behind a party's opening balance is a line of
+its own on the opening entry, its name and date in the remark, with anything the
+bills do not cover on an "on account" line. The party ledger shows which bills
+were open. Ageing still runs from the cut-off date, because the lines are journal
+lines, not Opening Invoices.
 
 ### Vouchers
 
@@ -196,7 +198,7 @@ ageing buckets are not.
 | Rejections In | Delivery Note (return) | Full |
 | Rejections Out | Purchase Receipt (return) | Full |
 | Stock Journal | Stock Entry | Full — purpose follows which sides are present. |
-| Manufacturing Journal | Stock Entry (Repack) | Full — Tally's BOM is not carried over. |
+| Manufacturing Journal | Stock Entry (Repack) | Full — also a Stock Journal keyed in Tally's "Use for Manufacturing Journal" mode; the additional cost becomes the operating cost. |
 | Physical Stock | Stock Reconciliation | Full |
 | Memorandum | — | Reference — non-accounting in Tally; staged, never posted. |
 | Payroll / Attendance | — | **Not yet** — no HR module. Remap the voucher type to import the net journal. |
@@ -474,10 +476,8 @@ file to find out why something was skipped.
 
 ### Imported, but less than Tally holds
 
-- **Opening bill-wise ageing** — a party's opening balance imports as one figure
-  against the party. The total and the party attribution are right; the
-  per-invoice ageing buckets are not. Tally's bill-wise opening detail is not
-  split into Opening Invoices.
+- **Opening bill-wise ageing** — each opening bill is its own line on the opening
+  entry (see §2), but ageing runs from the cut-off date, not each bill's date.
 - **Tax ledger rate and head** — `GSTDUTYHEAD` and `RATEOFTAXCALCULATION` are not
   copied onto the account. Voucher tax *amounts* are imported verbatim, so the
   books are right; the ledger master just carries less than Tally's does.
@@ -496,7 +496,8 @@ file to find out why something was skipped.
   `gst_treatment`, a Customer Group behind a party type. These are matched to an
   existing master by name and created when there is none, and every create is
   reported as a warning on the row that caused it.
-- **Price slabs** — quantity-slab pricing collapses to the lowest-slab rate.
+- **Price slabs and discounts** — Item Price has one rate and no discount, so a
+  quantity-slab price keeps one slab and a price-list discount is reported.
 - **Credit/Debit notes without a traceable original** — Tally does not always
   record which invoice a note reverses. When no match is found the note is
   imported as a Journal Entry with the same ledger effect, and flagged.
@@ -524,11 +525,12 @@ file to find out why something was skipped.
   says to set the amount on the ledgers under it.
 - **Batch numbers** — kept only for items that are batch-tracked here (see §4).
 - **TallyPrime Excel template**:
-  - **POS invoices** import as sales once `POS` is placed as Sales on the Voucher types step, with the party's blank amount taken as the balancing figure. The tenders (cash, card, cheque, gift voucher) are not imported, so each POS invoice is left outstanding until its receipt is recorded. The import log says so.
-  - **A ledger split across several cost centres** keeps only the first centre, at the line's full amount.
-  - **Compound units** (`Box of 10 Pcs`) are not imported.
-  - **BOMs and price lists** on the Stock Item sheet are not imported.
-  - **Payroll, employee and attendance sheets** are read and counted, but not imported, because there is no HR module.
+  - **POS invoices** import as sales once `POS` is placed as Sales on the Voucher types step. Each cash, card and cheque tender becomes a Payment Entry against the invoice, so it ends settled as in Tally. A gift-voucher tender naming a non-cash ledger is reported and left outstanding.
+  - **Cost centres**: each item keeps its own centre. A single *ledger* line split across several centres still keeps only the first.
+  - **e-Invoice and e-way bill details** (IRN, Ack, e-way bill number, vehicle, transporter) have no columns, so they are written into the invoice's remarks.
+  - **Not imported, no column for them**: UQC on units, a godown's address, a party's bank branch and account-holder name, the WhatsApp flag, Hindi names' language and alias.
+  - **Payroll, employee and attendance sheets** are read but not imported, because there is no HR module. They are "custom" files: mark the sheet *not imported*.
+  - The full column-by-column map is [migration/TALLY_FIELD_MAPPING.md](migration/TALLY_FIELD_MAPPING.md).
 
 ### Needs something from you
 
@@ -546,9 +548,14 @@ file to find out why something was skipped.
   vouchers are skipped. The parse log names every unplaced type and what its name
   suggests.
 - **A sign-only amount column** — a file with one Amount column and no Dr/Cr
-  marker (Tally's "Amount in Same Column" sample) is read in Tally's convention:
-  negative is a debit. Check one voucher before running if your system writes it
-  the other way round.
+  marker is read with negative as a debit, Tally XML's convention. Tally's own
+  "Amount in Same Column" sample writes it the other way round: tick **Negative
+  amounts are credits** on its ledger lines in the mapping step.
+- **Similar names** — Auto-map binds a Tally name to an existing record only when
+  the names match exactly or differ only by a legal form ("Pvt Ltd", "LLP"). A
+  merely similar name ("Shree Stationers" / "Yash Stationers") is shown as a
+  suggestion with a *Same record* button, and a new record is created unless you
+  press it.
 
 ---
 

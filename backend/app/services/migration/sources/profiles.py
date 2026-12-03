@@ -91,6 +91,52 @@ _DOC_FIELDS: tuple[FieldSpec, ...] = (
     _f("is_optional", "Optional / provisional?", kind="bool"),
 )
 
+#: What a Tally voucher states beyond its double entry. Each has a home in an
+#: existing document field: the buyer's and consignee's addresses become the
+#: invoice's billing and shipping Address, the export shipping bill fills the
+#: invoice's own columns, POS tenders become receipts against the invoice, and a
+#: manufacturing journal's additional cost becomes the Repack's operating cost.
+#: e-invoice and e-way bill details have no column, so they are written into the
+#: document's remarks rather than dropped.
+_VOUCHER_EXTRA_FIELDS: tuple[FieldSpec, ...] = (
+    _f("change_mode", "Tally entry mode (Change Mode)"),
+    _f("party_address", "Buyer/supplier address"),
+    _f("party_state", "Buyer/supplier state"),
+    _f("party_pincode", "Buyer/supplier PIN code"),
+    _f("party_country", "Buyer/supplier country"),
+    _f("party_registration", "Buyer/supplier GST registration type"),
+    _f("consignee_address", "Consignee (ship to) address"),
+    _f("consignee_place", "Consignee place"),
+    _f("consignee_state", "Consignee state"),
+    _f("consignee_pincode", "Consignee PIN code"),
+    _f("shipping_bill_no", "Shipping bill no."),
+    _f("shipping_bill_date", "Shipping bill date", kind="date"),
+    _f("port_code", "Port code"),
+    _f("einvoice_irn", "e-Invoice IRN"),
+    _f("einvoice_ack_no", "e-Invoice Ack no."),
+    _f("einvoice_ack_date", "e-Invoice Ack date", kind="date"),
+    _f("eway_bill_no", "e-Way bill no."),
+    _f("eway_bill_date", "e-Way bill date", kind="date"),
+    _f("transporter_name", "Transporter name"),
+    _f("transporter_id", "Transporter ID"),
+    _f("transport_mode", "Transport mode"),
+    _f("transport_doc_no", "Transport doc / LR no."),
+    _f("vehicle_no", "Vehicle number"),
+    _f("distance", "Distance (km)"),
+    _f("additional_cost_ledger", "Additional cost ledger (manufacturing journal)"),
+    _f("additional_cost_amount", "Additional cost amount", kind="amount"),
+    _f("pos_cash_ledger", "POS cash ledger"),
+    _f("pos_cash_amount", "POS cash amount", kind="amount"),
+    _f("pos_card_ledger", "POS card ledger"),
+    _f("pos_card_amount", "POS card amount", kind="amount"),
+    _f("pos_card_number", "POS card number"),
+    _f("pos_cheque_ledger", "POS cheque ledger"),
+    _f("pos_cheque_amount", "POS cheque amount", kind="amount"),
+    _f("pos_cheque_number", "POS cheque number"),
+    _f("pos_gift_ledger", "POS gift voucher ledger"),
+    _f("pos_gift_amount", "POS gift voucher amount", kind="amount"),
+)
+
 _ITEM_LINE_FIELDS: tuple[FieldSpec, ...] = (
     _f("key", "Document ID", required=True),
     _f("item", "Item name", required=True),
@@ -109,6 +155,11 @@ _ITEM_LINE_FIELDS: tuple[FieldSpec, ...] = (
     _f("godown", "Warehouse / godown"),
     _f("batch", "Batch"),
     _f("expiry", "Expiry", kind="date"),
+    # Tally allocates an invoice's revenue to cost centres item by item, so the
+    # centre sits on the item row, not on the ledger row above it.
+    _f("cost_centre", "Cost centre"),
+    # Orders only: when this line is due. Tally dates each order line on its own.
+    _f("due_date", "Due date (order lines)", kind="date"),
     # Stock journals only: which side of the transfer the line is on. Tally
     # writes "Consumption" (stock going out) or "Production" (stock coming in).
     # Without it every line of a godown transfer reads as an issue.
@@ -221,6 +272,27 @@ KINDS: dict[str, KindSpec] = {
             _f("msme_category", "MSME category (Micro / Small / Medium)"),
             _f("udyam_number", "Udyam registration number"),
             _f("notes", "Notes"),
+            _f("country", "Country"),
+            _f("country_code", "Country dialling code"),
+            _f("contact_person", "Contact person"),
+            _f("bank_name", "Bank name"),
+            _f("swift", "SWIFT code"),
+            _f("iban", "IBAN"),
+            # A party's further contacts and addresses, one per continuation row.
+            _f("contact_name", "Further contact: name"),
+            _f("contact_mobile", "Further contact: mobile"),
+            _f("contact_country_code", "Further contact: dialling code"),
+            _f("extra_address_type", "Further address: type"),
+            _f("extra_address", "Further address"),
+            _f("extra_address_state", "Further address: state"),
+            _f("extra_address_pincode", "Further address: PIN code"),
+            _f("extra_address_country", "Further address: country"),
+            # The bills making up the opening balance, one per continuation row.
+            _f("bill_date", "Opening bill: date", kind="date"),
+            _f("bill_ref", "Opening bill: name"),
+            _f("bill_amount", "Opening bill: amount", kind="amount"),
+            _f("bill_dr_cr", "Opening bill: Dr/Cr", kind="choice"),
+            _f("bill_due_date", "Opening bill: due date", kind="date"),
         ),
         notes="Becomes a Chart of Accounts leaf, plus a Customer or Supplier when "
               "the group or party type says so. The party-only columns (payment "
@@ -255,6 +327,25 @@ KINDS: dict[str, KindSpec] = {
             _f("opening_qty", "Opening quantity", kind="qty"),
             _f("opening_value", "Opening value", kind="amount"),
             _f("is_active", "Active?", kind="bool"),
+            _f("batch_wise", "Maintained in batches?", kind="bool"),
+            _f("reorder_level", "Reorder level", kind="qty"),
+            _f("reorder_qty", "Minimum order quantity", kind="qty"),
+            # Dated price history and price levels: Item Price rows, one per date.
+            _f("standard_rate_from", "Selling rate applicable from", kind="date"),
+            _f("purchase_rate_from", "Purchase rate applicable from", kind="date"),
+            _f("mrp", "MRP", kind="amount"),
+            _f("price_level", "Price level / price list"),
+            _f("price_date", "Price list date", kind="date"),
+            _f("price_from_qty", "Price slab: from quantity", kind="qty"),
+            _f("price_rate", "Price list rate", kind="amount"),
+            _f("price_discount", "Price list discount %", kind="amount"),
+            # Bill of materials, one component per continuation row.
+            _f("bom_name", "BOM name"),
+            _f("bom_quantity", "BOM: quantity it makes", kind="qty"),
+            _f("bom_item", "BOM component"),
+            _f("bom_item_qty", "BOM component quantity", kind="qty"),
+            _f("bom_item_godown", "BOM component godown"),
+            _f("bom_item_type", "BOM component type (Component / Scrap / By-Product)"),
         ),
     ),
     "simple_master": KindSpec(
@@ -271,6 +362,10 @@ KINDS: dict[str, KindSpec] = {
             # Units only: 0 decimal places means the unit cannot be fractional,
             # which is what stops half a box being issued.
             _f("decimals", "Decimal places (units)"),
+            # Units only: a compound unit, "1 Box = 10 Pcs".
+            _f("first_unit", "Compound unit: first unit"),
+            _f("conversion", "Compound unit: conversion", kind="qty"),
+            _f("second_unit", "Compound unit: second unit"),
         ),
     ),
     "opening_ledger": KindSpec(
@@ -301,10 +396,13 @@ KINDS: dict[str, KindSpec] = {
         # carry the double entry, so the total is their sum and the party is
         # whichever line says so (none, on a journal or contra). Tally's Excel
         # template has neither column, and requiring them rejected every voucher.
+        # The number is optional too: Tally's "user-defined uniqueness" files
+        # identify a voucher by its date and type alone, and a voucher spread
+        # over rows is joined by its first row, not by a number.
         fields=tuple(
-            replace(f, required=False) if f.name in ("party", "total") else f
+            replace(f, required=False) if f.name in ("party", "total", "number") else f
             for f in _DOC_FIELDS
-        ) + (_f("voucher_type", "Voucher type", required=True),),
+        ) + (_f("voucher_type", "Voucher type", required=True),) + _VOUCHER_EXTRA_FIELDS,
         child_roles=("ledger_lines", "item_lines", "bill_allocations", "bank_allocations"),
         notes="The faithful shape: the source already holds the double entry, so "
               "amounts are carried across rather than rebuilt.",

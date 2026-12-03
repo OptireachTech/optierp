@@ -150,7 +150,7 @@ export interface MigrationMapping {
   target_doctype: string;
   target_id: string | null;
   target_name: string | null;
-  match_method: "guid" | "exact" | "normalised" | "fuzzy" | "created" | "manual" | "auto";
+  match_method: "guid" | "exact" | "normalised" | "fuzzy" | "suggested" | "created" | "manual" | "auto";
   confidence: number;
   is_locked: boolean;
   attributes: Record<string, unknown> | null;

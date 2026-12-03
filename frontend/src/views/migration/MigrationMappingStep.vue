@@ -265,6 +265,16 @@ function addChild(sheetName: string): void {
   newRole.value[sheetName] = "";
 }
 
+/** A ledger-line constant: which way round a sign-only amount column is written. */
+const NEGATIVE_IS_CREDIT = "negative_is_credit";
+
+function setAmountSign(child: { constants: Record<string, string> }, negativeIsCredit: boolean): void {
+  const constants = { ...(child.constants ?? {}) };
+  if (negativeIsCredit) constants.amount_sign = NEGATIVE_IS_CREDIT;
+  else delete constants.amount_sign;
+  child.constants = constants;
+}
+
 function removeChild(sheetName: string, index: number): void {
   draft.value[sheetName]?.children.splice(index, 1);
 }
@@ -282,6 +292,23 @@ function setTypeConstant(sheetName: string, value: string): void {
   const constants = { ...assigned.constants };
   if (value) constants.voucher_type = value;
   else delete constants.voucher_type;
+  assigned.constants = constants;
+}
+
+/** Tally's reserved groups, offered when a ledger sheet has no group column. */
+const PARTY_GROUPS = [
+  "Sundry Debtors", "Sundry Creditors", "Bank Accounts", "Cash-in-Hand", "Duties & Taxes",
+  "Sales Accounts", "Purchase Accounts", "Direct Expenses", "Indirect Expenses",
+  "Direct Incomes", "Indirect Incomes", "Capital Account", "Loans (Liability)",
+];
+
+/** "Every ledger on this sheet is under …", for files with no group column. */
+function setGroupConstant(sheetName: string, value: string): void {
+  const assigned = draft.value[sheetName];
+  if (!assigned) return;
+  const constants = { ...assigned.constants };
+  if (value.trim()) constants.parent = value.trim();
+  else delete constants.parent;
   assigned.constants = constants;
 }
 
@@ -705,6 +732,25 @@ watch(() => props.importId, load, { immediate: true });
                           </select>
                         </label>
                       </div>
+                      <div
+                        v-if="f.name === 'parent' && draft[sheet.name]!.kind === 'ledger_master' && !draft[sheet.name]!.columns.parent"
+                        class="mt-1"
+                      >
+                        <label class="text-xs text-gray-500">
+                          or every ledger on this sheet is under
+                          <input
+                            class="ml-1 w-40 rounded border border-gray-300 px-1 py-0.5 text-xs"
+                            list="tally-reserved-groups"
+                            :disabled="!editable"
+                            :value="draft[sheet.name]!.constants.parent ?? ''"
+                            data-testid="group-constant"
+                            @change="setGroupConstant(sheet.name, ($event.target as HTMLInputElement).value)"
+                          />
+                          <datalist id="tally-reserved-groups">
+                            <option v-for="g in PARTY_GROUPS" :key="g" :value="g" />
+                          </datalist>
+                        </label>
+                      </div>
                     </td>
                     <td class="py-1 align-top text-xs text-gray-500">
                       {{
@@ -777,6 +823,27 @@ watch(() => props.importId, load, { immediate: true });
                     </tr>
                   </tbody>
                 </table>
+                <label
+                  v-if="child.role === 'ledger_lines' && child.columns.amount && !child.columns.dr_cr"
+                  class="mt-2 flex items-start gap-2 text-sm"
+                >
+                  <input
+                    type="checkbox"
+                    class="mt-0.5"
+                    :checked="child.constants?.amount_sign === NEGATIVE_IS_CREDIT"
+                    :disabled="!editable"
+                    data-testid="negative-is-credit"
+                    @change="setAmountSign(child, ($event.target as HTMLInputElement).checked)"
+                  />
+                  <span>
+                    <span class="font-medium text-gray-900">Negative amounts are credits</span>
+                    <span class="block text-xs text-gray-600">
+                      With no Dr/Cr column the sign says the side. Left unticked, a negative
+                      amount is a debit, as in a Tally XML export. Tick it for sheets written
+                      the other way round, such as Tally's "Amount in Same Column" layout.
+                    </span>
+                  </span>
+                </label>
               </div>
 
               <div

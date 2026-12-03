@@ -185,6 +185,13 @@ ENTITIES: tuple[EntitySpec, ...] = (
         target="Warehouse", module="Stock", stage=STAGE_TREE,
     ),
     EntitySpec(
+        key="bom", label="Bill of Materials", tally_tag="STOCKITEM/MULTICOMPONENTLIST",
+        target="BOM", module="Manufacturing", stage=STAGE_MASTER, support=SUPPORT_PARTIAL,
+        notes="Components become BOM items and scrap, by-product and co-product lines "
+              "become scrap items. Imported as drafts; a BOM whose lines are all "
+              "outputs is reported, not created.",
+    ),
+    EntitySpec(
         key="price_list", label="Price List (Price Level)", tally_tag="PRICELIST",
         target="Price List + Item Price", module="Stock", stage=STAGE_MASTER,
         support=SUPPORT_PARTIAL,

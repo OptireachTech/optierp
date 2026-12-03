@@ -84,6 +84,24 @@ End to end, under row-level security (`backend/tests/rls/test_rls_migration_tall
 
 Unit tests: `backend/tests/unit/test_migration_tally_excel.py` and `test_migration_voucher_types.py`. The first includes the real samples when this folder is present and skips otherwise.
 
+#### Populated copies: `test-data/tally-populated/` (2026-12-03)
+
+Tally's samples hold 3 to 20 rows each. `backend/scripts/gen_tally_test_data.py`
+copies every one of the 48 templates, keeps its headers and Read Me tab exactly,
+and fills it with up to 50 records of one fictional company (Saptarang Office
+Supplies Pvt Ltd): 50 units, godowns, cost centres and items, about 500 parties,
+and 50 vouchers per voucher file. Every voucher's ledgers, items, godowns and
+cost centres exist in the master files, so all 48 import into one company, masters
+first. Regenerate with:
+
+```
+.venv/Scripts/python backend/scripts/gen_tally_test_data.py
+```
+
+The column-by-column mapping, the import order, the wizard settings for the
+free-form files, and the results of importing all 48 are in
+[TALLY_FIELD_MAPPING.md](TALLY_FIELD_MAPPING.md).
+
 ### Busy: `test-data/busy/`
 
 Source: Busy's "Industry Sample Data Templates" on busy.in. Each zip is a

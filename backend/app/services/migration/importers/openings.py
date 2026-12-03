@@ -136,6 +136,64 @@ async def _opening_stock_rows(
     ]
 
 
+def _opening_lines(
+    context: ImportContext,
+    record: MigrationStagingRecord,
+    name: str,
+    debit: Decimal,
+    credit: Decimal,
+    bills: Any,
+) -> list[tuple[Decimal, Decimal, str]]:
+    """``[(debit, credit, remark)]`` for one ledger's opening balance.
+
+    A party's opening balance in Tally is a list of unpaid bills. Each becomes a
+    line of its own, its name and date in the remark, so the party ledger shows
+    which bills were open on the cut-off date instead of one lump. Whatever the
+    bills do not account for stays on a line of its own as "on account". Bills
+    that add up to more than the balance, or sit on the other side, are not
+    guessed between: the balance goes in as one line and the import says why.
+    """
+    lump = [(debit, credit, f"Opening balance from Tally: {name}")]
+    if not bills:
+        return lump
+    total = debit or credit
+    is_debit = debit > ZERO
+    split: list[tuple[Decimal, Decimal, str]] = []
+    covered = ZERO
+    for bill in bills:
+        if not isinstance(bill, dict):
+            continue
+        amount = abs(parse_amount(bill.get("amount")))
+        if not amount:
+            continue
+        if bool(bill.get("is_debit")) != is_debit:
+            context.message(
+                record, "warning",
+                f"Opening bill '{bill.get('ref')}' of {name} is on the other side of its "
+                "balance, so the balance was imported as one line.",
+                "bills",
+            )
+            return lump
+        covered += amount
+        when = f" dated {bill['date']}" if bill.get("date") else ""
+        due = f", due {bill['due_date']}" if bill.get("due_date") else ""
+        remark = f"Opening bill {bill.get('ref')}{when}{due}: {name}"
+        split.append((amount, ZERO, remark) if is_debit else (ZERO, amount, remark))
+    if covered > total:
+        context.message(
+            record, "warning",
+            f"The opening bills of {name} add up to {covered}, more than its opening "
+            f"balance of {total}, so the balance was imported as one line.",
+            "bills",
+        )
+        return lump
+    rest = total - covered
+    if rest:
+        remark = f"Opening balance on account (not bill-wise): {name}"
+        split.append((rest, ZERO, remark) if is_debit else (ZERO, rest, remark))
+    return split or lump
+
+
 async def import_opening_ledgers(
     context: ImportContext, records: list[MigrationStagingRecord]
 ) -> None:
@@ -191,16 +249,19 @@ async def import_opening_ledgers(
             if party_type == "Supplier"
             else None
         )
-        lines.append(
-            JournalEntryAccountIn(
-                account_id=account_id,
-                debit=debit,
-                credit=credit,
-                party_type=party_type if party_id else None,
-                party_id=party_id,
-                user_remark=f"Opening balance from Tally: {name}"[:180],
+        for line_debit, line_credit, remark in _opening_lines(
+            context, record, name, debit, credit, (record.raw or {}).get("bills") if party_id else None
+        ):
+            lines.append(
+                JournalEntryAccountIn(
+                    account_id=account_id,
+                    debit=line_debit,
+                    credit=line_credit,
+                    party_type=party_type if party_id else None,
+                    party_id=party_id,
+                    user_remark=remark[:180],
+                )
             )
-        )
         contributing.append(record)
 
     if not lines:

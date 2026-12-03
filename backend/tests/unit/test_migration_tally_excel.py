@@ -357,7 +357,8 @@ def test_two_party_ledgers_on_one_voucher_are_not_guessed_between():
 DEFAULT_TEMPLATE = {
     "Ledgers-in-Default-Template": {"ledger": 15, "opening_ledger": 4},
     "Ledger-with-opening-balance-and-multiple-bill-wise-details": {"ledger": 4},
-    "Units-Default-Template-Import": {"unit": 4},
+    # Four simple units and Tally's two compound ones ("Box of 10 Pcs", "Box of 40 Nos").
+    "Units-Default-Template-Import": {"unit": 6},
     "Godown-or-Location": {"godown": 5},
     "CostCentre": {"cost_centre": 5},
     "Stock-item-with-price-list": {"stock_item": 4},

@@ -99,6 +99,8 @@ ENTITY_ORDER: tuple[str, ...] = (
     "godown",
     "stock_item",
     "price_list",
+    # A BOM names its item and its components, so every stock item comes first.
+    "bom",
     "voucher_type",
     "budget",
     "asset",
@@ -1151,6 +1153,8 @@ async def _dispatch(
             await opening_importers.import_opening_stock(context, rows)
         case "price_list":
             await master_importers.import_price_lists(context, rows)
+        case "bom":
+            await master_importers.import_boms(context, rows)
         case "payment_terms":
             await setup_importers.import_payment_terms(context, rows)
         case "currency":

@@ -25,6 +25,7 @@ Archived Cursor `.plan.md` briefs → **[`plans/`](plans/README.md)**.
 | [DATA_MIGRATION.md](DATA_MIGRATION.md) | Data migration — sources (Tally XML, Excel from any system), entity/group/voucher mapping reference (engineers) |
 | [DATA_MIGRATION_HOW_IT_WORKS.md](DATA_MIGRATION_HOW_IT_WORKS.md) | Data migration — plain-language walkthrough (everyone) |
 | [migration/TEST_DATA_SOURCES.md](migration/TEST_DATA_SOURCES.md) | Data migration — where to get Tally / Busy / Zoho / Marg sample data, what's downloaded in `migration/test-data/`, and how to turn it into real exports (testers) |
+| [migration/TALLY_FIELD_MAPPING.md](migration/TALLY_FIELD_MAPPING.md) | Data migration — every TallyPrime Excel template column and the OptiERP column it lands in (or why not), wizard settings for Tally's free-form layouts, and the 48-file end-to-end run (engineers, testers) |
 | [SECRETARIAL_GAP_AND_PLAN.md](SECRETARIAL_GAP_AND_PLAN.md) | Company Secretarial & Governance (Phases 0–4 built; 5–6 not started) |
 | [SECRETARIAL_VERIFY.md](SECRETARIAL_VERIFY.md) | Secretarial — hand verification + demo logins |
 | [OCR.md](OCR.md) | OCR line-item extraction (scanned invoice / PO → grid) |

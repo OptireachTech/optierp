@@ -501,6 +501,54 @@ class ImportContext:
         )
         self._identity_added = record.source_guid
 
+    def also_created(
+        self,
+        record: MigrationStagingRecord,
+        doctype: str,
+        target_id: uuid.UUID,
+        target_name: str | None,
+        suffix: str,
+    ) -> None:
+        """A second document one source record produced, tracked so rollback finds it.
+
+        A Tally POS invoice is one voucher but two kinds of document here: the
+        invoice, and a receipt per tender that settled it. The staging row can
+        point at one of them; the others go in the identity ledger under a
+        derived key, which is what rollback reads to know what to cancel.
+        """
+        if self.dry_run or not record.source_guid:
+            return
+        guid = f"{record.source_guid}#{suffix}"
+        if guid in self.imported_guids:
+            return
+        self.db.add(
+            MigrationImportedDocument(
+                id=uuid.uuid4(),
+                company_id=self.company_id,
+                migration_import_id=self.session.id,
+                source_guid=guid,
+                entity_key=record.entity_key,
+                voucher_number=record.voucher_number,
+                posting_date=record.posting_date,
+                target_doctype=doctype,
+                target_id=target_id,
+                target_name=target_name,
+                owner=self.user.id,
+                modified_by=self.user.id,
+            )
+        )
+        self.imported_guids[guid] = ImportedIdentity(
+            source_guid=guid,
+            entity_key=record.entity_key,
+            target_doctype=doctype,
+            target_id=target_id,
+            target_name=target_name,
+            voucher_number=record.voucher_number,
+            alter_id=None,
+            import_id=self.session.id,
+            import_name=self.session.name,
+        )
+
     def reused(
         self,
         record: MigrationStagingRecord,

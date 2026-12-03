@@ -115,6 +115,8 @@ class InventoryRow:
     godown: str | None = None
     batch: str | None = None
     ledger: str | None = None  # the income/expense ledger this line posts to
+    cost_centre: str | None = None
+    due_date: date | None = None  # an order line's own due date
 
 
 def _split_qty(value: str | None) -> tuple[Decimal, str | None]:
@@ -228,9 +230,16 @@ def _inventory_rows(data: dict[str, Any], *, key: str = "ALLINVENTORYENTRIES.LIS
                 if batch_name and batch_name.strip().casefold() != "primary batch":
                     batch = batch_name.strip()
         ledger = None
+        cost_centre = text_of(node, "COSTCENTRENAME")
         for allocation in as_list(node.get("ACCOUNTINGALLOCATIONS.LIST")):
             if isinstance(allocation, dict):
                 ledger = text_of(allocation, "LEDGERNAME") or ledger
+                for category in as_list(allocation.get("CATEGORYALLOCATIONS.LIST")):
+                    if isinstance(category, dict):
+                        for centre in as_list(category.get("COSTCENTREALLOCATIONS.LIST")):
+                            if isinstance(centre, dict):
+                                cost_centre = cost_centre or text_of(centre, "NAME")
+        due = text_of(node, "ORDERDUEDATE")
         rows.append(
             InventoryRow(
                 item=item.strip(),
@@ -241,6 +250,8 @@ def _inventory_rows(data: dict[str, Any], *, key: str = "ALLINVENTORYENTRIES.LIS
                 godown=godown,
                 batch=batch,
                 ledger=ledger,
+                cost_centre=cost_centre,
+                due_date=date.fromisoformat(due) if due else None,
             )
         )
     return rows
@@ -354,7 +365,11 @@ async def import_journals(context: ImportContext, records: list[MigrationStaging
 
 
 def _invoice_lines(
-    context: ImportContext, record: MigrationStagingRecord, rows: list[LedgerRow], inventory: list[InventoryRow]
+    context: ImportContext,
+    record: MigrationStagingRecord,
+    rows: list[LedgerRow],
+    inventory: list[InventoryRow],
+    party_name: str | None = None,
 ) -> list[InvoiceItemIn]:
     """Item lines from Tally's inventory entries, or a service line from the ledger."""
     lines: list[InvoiceItemIn] = []
@@ -376,6 +391,7 @@ def _invoice_lines(
                 uom=row.uom,
                 rate=rate,
                 account_id=context.book.account(row.ledger) if row.ledger else None,
+                cost_center_id=context.book.cost_center(row.cost_centre) if row.cost_centre else None,
             )
         )
     if lines:
@@ -384,7 +400,10 @@ def _invoice_lines(
     # No inventory: an accounting-only invoice (services, expenses). Each
     # non-party, non-tax ledger becomes one line at its own amount.
     for row in rows:
-        if row.is_party or _is_tax_ledger(row.ledger):
+        # The party is not a line of its own invoice. A source with no bill
+        # reference never flags it (Tally's Excel template), so it is also
+        # recognised by name; missing that billed the customer twice.
+        if row.is_party or row.ledger == party_name or _is_tax_ledger(row.ledger):
             continue
         amount = row.amount
         if amount <= ZERO:
@@ -504,7 +523,7 @@ async def import_invoices(
             if not party_name:
                 raise ValidationError("The voucher names no party ledger")
 
-            lines = _invoice_lines(context, record, rows, inventory)
+            lines = _invoice_lines(context, record, rows, inventory, party_name)
             taxes = _invoice_taxes(context, rows, kind=kind, is_return=is_return)
             posting_date = _posting_date(context, record)
             reference = record.voucher_number
@@ -531,6 +550,9 @@ async def import_invoices(
                         )
                         await _credit_note_as_journal(context, record, rows)
                         continue
+                billing_id, shipping_id = await _document_addresses(
+                    context, data, party_type="Customer", party_id=customer_id, party_name=party_name
+                )
                 payload = SalesInvoiceCreate(
                     due_date=_due_date(posting_date, rows),
                     customer_id=customer_id,
@@ -541,6 +563,11 @@ async def import_invoices(
                     is_return=is_return,
                     return_against_id=against.id if against else None,
                     po_no=text_of(data, "BASICPURCHASEORDERNO", "REFERENCE"),
+                    customer_address_id=billing_id,
+                    shipping_address_id=shipping_id,
+                    shipping_bill_no=text_of(data, "SHIPPINGBILLNO"),
+                    shipping_bill_date=_iso(text_of(data, "SHIPPINGBILLDATE")),
+                    port_code=text_of(data, "PORTCODE"),
                 )
                 invoice = await sales_invoice_service.create_sales_invoice(
                     context.db, payload, context.user
@@ -550,6 +577,8 @@ async def import_invoices(
                         context.db, invoice.id, context.user
                     )
                 doctype = "Sales Invoice"
+                if data.get("POSTENDERS.LIST") and not is_return:
+                    await _settle_pos_tenders(context, record, data, invoice, customer_id, posting_date)
             else:
                 supplier_id = context.book.supplier(party_name)
                 if supplier_id is None:
@@ -570,7 +599,11 @@ async def import_invoices(
                         )
                         await _credit_note_as_journal(context, record, rows)
                         continue
+                billing_id, _shipping = await _document_addresses(
+                    context, data, party_type="Supplier", party_id=supplier_id, party_name=party_name
+                )
                 payload = PurchaseInvoiceCreate(
+                    supplier_address_id=billing_id,
                     due_date=_due_date(posting_date, rows),
                     supplier_id=supplier_id,
                     posting_date=posting_date,
@@ -599,6 +632,123 @@ def _reference_date(data: dict[str, Any]) -> date | None:
     from app.services.migration.sources.tally_xml import parse_tally_date
 
     return parse_tally_date(text_of(data, "REFERENCEDATE", "BASICDATE"))
+
+
+def _iso(value: str | None) -> date | None:
+    try:
+        return date.fromisoformat(value) if value else None
+    except ValueError:
+        return None
+
+
+async def _document_addresses(
+    context: ImportContext,
+    data: dict[str, Any],
+    *,
+    party_type: str,
+    party_id: uuid.UUID,
+    party_name: str,
+) -> tuple[uuid.UUID | None, uuid.UUID | None]:
+    """The invoice's billing and shipping Address, from what the voucher printed.
+
+    Tally keeps the buyer's address on the invoice itself (and the consignee's,
+    for an e-way bill), which can differ from the ledger's. Each becomes an
+    Address of the party, matched rather than duplicated when the next invoice
+    prints the same one, and the invoice points at it.
+    """
+    from app.services.migration.importers.contacts import ensure_address
+
+    def lines(node: Any, key: str) -> list[str]:
+        if isinstance(node, dict):
+            return [str(v).strip() for v in as_list(node.get(key)) if str(v or "").strip()]
+        return []
+
+    billing = shipping = None
+    buyer = lines(data.get("ADDRESS.LIST"), "ADDRESS")
+    if buyer:
+        address = await ensure_address(
+            context, party_type=party_type, party_id=party_id, party_name=party_name,
+            lines=buyer, state=text_of(data, "STATENAME"), pincode=text_of(data, "PARTYPINCODE"),
+            country=text_of(data, "COUNTRYOFRESIDENCE"), address_type="Billing",
+        )
+        billing = address.id if address else None
+    consignee = lines(data.get("BASICBUYERADDRESS.LIST"), "BASICBUYERADDRESS")
+    if consignee:
+        address = await ensure_address(
+            context, party_type=party_type, party_id=party_id, party_name=party_name,
+            lines=consignee, city=text_of(data, "CONSIGNEEPLACE"),
+            state=text_of(data, "CONSIGNEESTATENAME"), pincode=text_of(data, "CONSIGNEEPINCODE"),
+            address_type="Shipping",
+        )
+        shipping = address.id if address else None
+    return billing, shipping
+
+
+async def _settle_pos_tenders(
+    context: ImportContext,
+    record: MigrationStagingRecord,
+    data: dict[str, Any],
+    invoice: Any,
+    customer_id: uuid.UUID,
+    posting_date: date,
+) -> None:
+    """A POS invoice's cash, card and cheque tenders, as receipts against it.
+
+    In Tally the tenders are debits on the invoice itself. Here an invoice posts
+    the sale and a Payment Entry posts each tender, which leaves the same ledger
+    balances: the customer settled, the cash and bank ledgers up by what was
+    paid into them. A tender that is not a cash or bank ledger (Tally lets a gift
+    voucher name any ledger) is reported and left outstanding.
+    """
+    if invoice.docstatus != 1:
+        context.warn(
+            "The POS invoice was left in draft, so its tenders were not received against it.",
+            "pos",
+        )
+        return
+    outstanding = parse_amount(invoice.outstanding_amount)
+    for index, tender in enumerate(as_list(data.get("POSTENDERS.LIST")), start=1):
+        if not isinstance(tender, dict):
+            continue
+        ledger = (text_of(tender, "LEDGERNAME") or "").strip()
+        mode = text_of(tender, "MODE") or "Tender"
+        amount = min(parse_amount(text_of(tender, "AMOUNT")), outstanding)
+        if amount <= ZERO:
+            continue
+        account_id = context.book.account(ledger)
+        account_type = await _account_type(context, account_id)
+        if account_id is None or account_type not in ("Cash", "Bank"):
+            context.warn(
+                f"POS {mode.casefold()} tender of {amount} names '{ledger}', which is not a "
+                "cash or bank ledger here, so that part of the invoice is left outstanding.",
+                "pos",
+            )
+            continue
+        reference = text_of(tender, "REFERENCE")
+        payment = await payment_entry_service.create_payment_entry(
+            context.db,
+            PaymentEntryCreate(
+                posting_date=posting_date,
+                payment_type="Receive",
+                party_type="Customer",
+                party_id=customer_id,
+                paid_to_id=account_id,
+                paid_amount=amount,
+                reference_no=f"{record.voucher_number or ''} {mode}{' ' + reference if reference else ''}".strip()[:140],
+                reference_date=posting_date,
+                remarks=f"POS {mode.casefold()} tender {_remarks(record)}"[:500],
+                references=[
+                    PaymentReferenceIn(
+                        reference_doctype="Sales Invoice", reference_id=invoice.id, allocated_amount=amount
+                    )
+                ],
+            ),
+            context.user,
+        )
+        payment = await payment_entry_service.submit_payment_entry(context.db, payment.id, context.user)
+        context.also_created(record, "Payment Entry", payment.id, payment.name, f"pos-{index}")
+        outstanding -= amount
+        context.info(f"POS {mode.casefold()} tender of {amount} received as {payment.name}.")
 
 
 async def _find_return_against(
@@ -781,6 +931,13 @@ async def import_payments(context: ImportContext, records: list[MigrationStaging
             references = await _payment_references(
                 context, party_row, party_id, payment_type, amount
             )
+            # The cheque or UTR number is the payment's reference when Tally's
+            # bank allocation gives one; the voucher number otherwise.
+            instrument = next(
+                (b for b in as_list(data.get("BANKALLOCATIONS.LIST"))
+                 if isinstance(b, dict) and text_of(b, "INSTRUMENTNUMBER")),
+                None,
+            )
             payload = PaymentEntryCreate(
                 posting_date=posting_date,
                 payment_type=payment_type,
@@ -789,8 +946,10 @@ async def import_payments(context: ImportContext, records: list[MigrationStaging
                 paid_from_id=paid_from_id,
                 paid_to_id=paid_to_id,
                 paid_amount=amount,
-                reference_no=record.voucher_number,
-                reference_date=posting_date,
+                reference_no=(text_of(instrument, "INSTRUMENTNUMBER") if instrument else None)
+                or record.voucher_number,
+                reference_date=(_iso(text_of(instrument, "INSTRUMENTDATE")) if instrument else None)
+                or posting_date,
                 remarks=remarks,
                 references=references,
             )
@@ -1019,9 +1178,13 @@ async def import_orders(
                     "has no item lines, and its lines are what it is. Map the "
                     "sheet holding them, or leave that sheet unimported."
                 )
-            party_name = _party_ledger(record, _ledger_rows(data), context.book)
+            ledger_rows = _ledger_rows(data)
+            party_name = _party_ledger(record, ledger_rows, context.book)
             posting_date = _posting_date(context, record)
-            due = posting_date + timedelta(days=int(context.option("order_lead_days", 7)))
+            default_due = posting_date + timedelta(days=int(context.option("order_lead_days", 7)))
+            # Tally dates each order line; the order is due when its last line is.
+            line_dues = [row.due_date for row in inventory if row.due_date]
+            due = max(line_dues) if line_dues else default_due
 
             items = [
                 OrderItemIn(
@@ -1030,12 +1193,20 @@ async def import_orders(
                     qty=row.qty or Decimal("1"),
                     rate=row.rate,
                     uom=row.uom,
-                    warehouse_id=await context.stock_warehouse(row.godown) if row.godown else None,
-                    delivery_date=due if kind in ("Sales", "Quotation") else None,
-                    schedule_date=due if kind == "Purchase" else None,
+                    # A stock line has to come from somewhere: the godown Tally
+                    # named, or the company's default one when it named none.
+                    warehouse_id=await context.stock_warehouse(row.godown),
+                    cost_center_id=context.book.cost_center(row.cost_centre) if row.cost_centre else None,
+                    delivery_date=(row.due_date or default_due) if kind in ("Sales", "Quotation") else None,
+                    schedule_date=(row.due_date or default_due) if kind == "Purchase" else None,
                 )
                 for row in inventory
             ]
+            charges, discount = _order_charges(context, ledger_rows, inventory, party_name, kind=kind)
+            reference = text_of(data, "REFERENCE")
+            # A discount ledger on a sales order or quotation comes off the order's
+            # own total, before tax, as it does on the Tally voucher.
+            discounts = {"discount_amount": discount, "apply_discount_on": "Net Total"} if discount else {}
 
             if kind == "Quotation":
                 customer_id = context.book.customer(party_name)
@@ -1049,6 +1220,8 @@ async def import_orders(
                         valid_till=due,
                         remarks=_remarks(record),
                         items=items,
+                        taxes=charges,
+                        **discounts,
                     ),
                     context.user,
                 )
@@ -1069,8 +1242,11 @@ async def import_orders(
                         customer_id=customer_id,
                         posting_date=posting_date,
                         delivery_date=due,
+                        po_no=reference,
                         remarks=_remarks(record),
                         items=items,
+                        taxes=charges,
+                        **discounts,
                     ),
                     context.user,
                 )
@@ -1091,6 +1267,7 @@ async def import_orders(
                         schedule_date=due,
                         remarks=_remarks(record),
                         items=items,
+                        taxes=charges,
                     ),
                     context.user,
                 )
@@ -1099,6 +1276,77 @@ async def import_orders(
                         context.db, order.id, context.user
                     )
                 context.created(record, "Purchase Order", order.id, order.name)
+
+
+def _transfer_pairs(
+    sources: list[InventoryRow], destinations: list[InventoryRow]
+) -> list[tuple[InventoryRow, InventoryRow]] | None:
+    """Match each line leaving a godown with the same item, same quantity, arriving.
+
+    None when they do not pair off exactly: then the journal turns some items
+    into others, and is not a transfer.
+    """
+    if len(sources) != len(destinations):
+        return None
+    waiting = list(destinations)
+    pairs: list[tuple[InventoryRow, InventoryRow]] = []
+    for source in sources:
+        match = next(
+            (d for d in waiting if d.item.casefold() == source.item.casefold() and d.qty == source.qty),
+            None,
+        )
+        if match is None:
+            return None
+        waiting.remove(match)
+        pairs.append((source, match))
+    return pairs
+
+
+def _order_charges(
+    context: ImportContext,
+    rows: list[LedgerRow],
+    inventory: list[InventoryRow],
+    party_name: str | None,
+    *,
+    kind: str,
+) -> tuple[list[TaxRowIn], Decimal]:
+    """An order's other ledgers (packing, freight, GST, discount): ``(charges, discount)``.
+
+    Tally adds them to the order as ledger lines beside the items; here they are
+    the order's taxes-and-charges, at Tally's own amount, each with the cost
+    centre Tally gave it. A line on the party's own side (a discount) reduces
+    the order. A purchase order deducts it as a charge row; a sales order or
+    quotation cannot (a "Deduct" row only applies to purchases), so it is
+    returned as the order's document discount instead.
+    """
+    item_ledgers = {r.ledger.strip().casefold() for r in inventory if r.ledger}
+    adds_on_credit = kind != "Purchase"
+    charges: list[TaxRowIn] = []
+    discount = ZERO
+    for row in rows:
+        if row.is_party or (party_name and row.ledger == party_name):
+            continue
+        if row.ledger.strip().casefold() in item_ledgers or not row.amount:
+            continue
+        account_id = context.book.account(row.ledger)
+        if account_id is None:
+            context.warn(f"Ledger '{row.ledger}' is not mapped; its amount was left off the order.", "taxes")
+            continue
+        adds = (row.credit > ZERO) == adds_on_credit
+        if not adds and kind != "Purchase":
+            discount += row.amount
+            continue
+        charges.append(
+            TaxRowIn(
+                charge_type="Actual",
+                tax_amount=row.amount,
+                account_head_id=account_id,
+                cost_center_id=context.book.cost_center(row.cost_centre) if row.cost_centre else None,
+                description=row.ledger[:180],
+                add_deduct_tax="Add" if adds else "Deduct",
+            )
+        )
+    return charges, discount
 
 
 # --------------------------------------------------------------------------------------
@@ -1129,11 +1377,61 @@ async def import_stock_journals(context: ImportContext, records: list[MigrationS
             else:
                 purpose = "Material Issue"
 
+            # Out of one godown and into another, item for item, is a transfer:
+            # each pair becomes one row with both warehouses, which is what a
+            # Material Transfer row is. Anything else that leaves one item and
+            # brings in another is a conversion, which is a repack here.
+            pairs = _transfer_pairs(sources, destinations) if purpose == "Material Transfer" else None
+            if purpose == "Material Transfer" and pairs is None:
+                purpose = "Repack"
+
             spec = _voucher_spec(record)
             if spec and spec.stock_purpose == "Repack" and sources and destinations:
                 purpose = "Repack"
+                pairs = None
+            # Tally's own "Use for Manufacturing Journal" mode on a plain Stock
+            # Journal: components consumed, finished goods produced. That is a
+            # repack here, not a transfer.
+            if "manufactur" in (text_of(data, "CHANGEMODE") or "").casefold() and sources and destinations:
+                purpose = "Repack"
+                pairs = None
+            operating_cost = ZERO
+            operating_account = None
+            extra = parse_amount(text_of(data, "ADDITIONALCOSTAMOUNT"))
+            if extra:
+                if purpose == "Repack":
+                    operating_cost = abs(extra)
+                    ledger = text_of(data, "ADDITIONALCOSTLEDGER")
+                    operating_account = context.book.account(ledger) if ledger else None
+                    if ledger and operating_account is None:
+                        context.warn(f"Additional cost ledger '{ledger}' is not mapped; the cost "
+                                     "was booked to the company default.", "operating_cost_account_id")
+                else:
+                    context.warn(
+                        f"An additional cost of {abs(extra)} only applies to a manufacturing "
+                        "journal here, so it was left off this stock journal.",
+                        "operating_cost",
+                    )
 
             items: list[StockEntryItemIn] = []
+            for source, destination in pairs or ():
+                item_id = context.book.item(source.item)
+                if item_id is None:
+                    raise ValidationError(f"Stock item '{source.item}' is not mapped")
+                items.append(
+                    StockEntryItemIn(
+                        item_id=item_id,
+                        qty=source.qty or Decimal("1"),
+                        basic_rate=source.rate,
+                        uom=source.uom,
+                        batch_no=await context.batch_for(item_id, source.batch, source.item),
+                        source_warehouse_id=await context.stock_warehouse(source.godown),
+                        target_warehouse_id=await context.stock_warehouse(destination.godown),
+                        is_finished_item=False,
+                    )
+                )
+            if pairs:
+                sources, destinations = [], []
             for row in sources:
                 item_id = context.book.item(row.item)
                 if item_id is None:
@@ -1172,6 +1470,8 @@ async def import_stock_journals(context: ImportContext, records: list[MigrationS
                     posting_date=_posting_date(context, record),
                     remarks=_remarks(record),
                     items=items,
+                    operating_cost=operating_cost,
+                    operating_cost_account_id=operating_account,
                 ),
                 context.user,
             )

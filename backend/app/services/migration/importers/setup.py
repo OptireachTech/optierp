@@ -569,6 +569,18 @@ async def import_bank_accounts(
                 context.skip(record, "The bank account has no name")
                 continue
             data = _raw(record)
+            source_name = name
+            bank_name = text_of(data, "BANKNAME")
+            # The ledger side. Falling back to the account's own name is right far
+            # more often than not: a source that calls the bank account "HDFC Bank"
+            # almost always calls its ledger that too.
+            ledger_name = text_of(data, "LEDGERNAME") or name
+            # Bank details on a Customer's or Supplier's ledger are where to pay
+            # them, not an account of the company's: no book side, and named
+            # after the party so the list says whose it is.
+            party = context.book.party_type_of(ledger_name)
+            if party:
+                name = f"{ledger_name} - {bank_name or 'Bank'}"[:140]
             existing = (
                 await context.db.execute(
                     select(BankAccount).where(
@@ -578,24 +590,22 @@ async def import_bank_accounts(
                 )
             ).scalars().first()
             if existing is not None:
-                await context.book.bind(context.db, "bank_account", name, existing.id, name)
+                await context.book.bind(context.db, "bank_account", source_name, existing.id, name)
                 context.reused(record, "Bank Account", existing.id, name)
                 continue
 
-            bank_id = await _ensure_bank(context, text_of(data, "BANKNAME"))
-            # The ledger side. Falling back to the account's own name is right far
-            # more often than not: a source that calls the bank account "HDFC Bank"
-            # almost always calls its ledger that too.
-            ledger_name = text_of(data, "LEDGERNAME") or name
-            gl_account = context.book.resolve("ledger", ledger_name) or await _account_named(
-                context, ledger_name
-            )
-            if gl_account is None:
-                context.warn(
-                    f"No ledger account called '{ledger_name}' was found, so this "
-                    "bank account has no book side yet. Set it before reconciling.",
-                    "gl_account",
+            bank_id = await _ensure_bank(context, bank_name, swift=text_of(data, "SWIFTCODE"))
+            gl_account = None
+            if not party:
+                gl_account = context.book.resolve("ledger", ledger_name) or await _account_named(
+                    context, ledger_name
                 )
+                if gl_account is None:
+                    context.warn(
+                        f"No ledger account called '{ledger_name}' was found, so this "
+                        "bank account has no book side yet. Set it before reconciling.",
+                        "gl_account",
+                    )
 
             account = BankAccount(
                 id=uuid.uuid4(),
@@ -604,19 +614,25 @@ async def import_bank_accounts(
                 bank_id=bank_id,
                 gl_account_id=gl_account,
                 account_number=(text_of(data, "BANKACCOUNTNO") or None),
-                iban=(text_of(data, "IFSCODE") or None),
-                is_company_account=True,
+                # The one routing-code column: an Indian account's IFSC, or the
+                # IBAN when that is what the source gives.
+                iban=(text_of(data, "IFSCODE", "IBAN") or None),
+                is_company_account=not party,
                 is_default=bool(text_of(data, "ISDEFAULT")),
                 owner=context.user.id,
                 modified_by=context.user.id,
             )
             context.db.add(account)
             await context.db.flush()
-            await context.book.bind(context.db, "bank_account", name, account.id, name)
+            # Bound under the name the file used, which is what the mapping
+            # screen lists; a party's account is filed under "<party> - <bank>".
+            await context.book.bind(context.db, "bank_account", source_name, account.id, name)
             context.created(record, "Bank Account", account.id, name)
 
 
-async def _ensure_bank(context: ImportContext, bank_name: str | None) -> uuid.UUID | None:
+async def _ensure_bank(
+    context: ImportContext, bank_name: str | None, *, swift: str | None = None
+) -> uuid.UUID | None:
     label = (bank_name or "").strip()
     if not label:
         return None
@@ -628,11 +644,14 @@ async def _ensure_bank(context: ImportContext, bank_name: str | None) -> uuid.UU
         )
     ).scalars().first()
     if existing is not None:
+        if swift and not existing.swift_number:
+            existing.swift_number = swift.strip()[:40]
         return existing.id
     bank = Bank(
         id=uuid.uuid4(),
         company_id=context.company_id,
         bank_name=label[:140],
+        swift_number=(swift or "").strip()[:40] or None,
         owner=context.user.id,
         modified_by=context.user.id,
     )
