@@ -342,3 +342,37 @@ async def test_three_reports_in_a_month_pause_sending_until_reviewed(app_client,
                           json={"action": "dismiss"})
     assert (await client.post(f"{API}/practice/access-requests", headers=partner,
                               json={"email": "target9@nowhere.in", "services": ["books"]})).status_code == 201
+
+
+# --- access ends at once, not when a token expires -----------------------------------------
+
+
+async def test_a_removed_member_and_an_ended_advisor_lose_access_mid_session(app_client, mail):
+    client = app_client
+    owner, biz = await _signup(client, "business", "B Retail Pvt Ltd", "owner@bretail.in", services=["books", "gst"])
+    member_id, member = await _add_member(client, owner, "accounts@bretail.in", "accountant")
+    assert (await client.get(f"{API}/journal-entries", headers=member)).status_code == 200
+    assert (await client.delete(f"{API}/organisation/team/{member_id}", headers=owner)).status_code == 204
+    gone = await client.get(f"{API}/journal-entries", headers=member)
+    assert gone.status_code == 401 and gone.json()["code"] == "ERR_COMPANY_ACCESS_ENDED"
+
+    # A narrowed advisor loses the removed service at once too, on the same token.
+    partner, firm = await _signup(client, "ca", "Mehta and Co", "partner@mehta.in")
+    req = await _request(client, partner, "owner@bretail.in", ["books", "gst"])
+    await client.post(f"{API}/consent/app/{req['id']}/code", headers=owner)
+    given = await client.post(f"{API}/consent/app/{req['id']}/decide", headers=owner, json={
+        **AUTHORISE, "company_id": biz["company_id"], "services": ["books", "gst"],
+        "code": _code(mail, "owner@bretail.in")})
+    assert given.status_code == 200, given.text
+    inside = _h(await client.post(f"{API}/auth/switch-company", headers=partner,
+                                  json={"company_id": biz["company_id"]}))
+    body = {"posting_date": "2026-04-01", "accounts": []}
+    assert (await client.post(f"{API}/journal-entries", headers=inside, json=body)).status_code != 403
+    advisor = (await client.get(f"{API}/organisation/advisors", headers=owner)).json()[0]
+    narrowed = await client.patch(f"{API}/organisation/advisors/{advisor['engagement_id']}", headers=owner,
+                                  json={"services": ["gst"], "include_banking": False})
+    assert narrowed.status_code == 200, narrowed.text
+    refused = await client.post(f"{API}/journal-entries", headers=inside, json=body)
+    assert refused.status_code == 403, refused.text
+    assert (await client.get(f"{API}/journal-entries", headers=inside)).status_code == 200  # still reads
+    assert firm

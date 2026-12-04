@@ -8,7 +8,7 @@
 >   invitations by link, and reporting an unexpected request.
 >
 > Design: [CA_CS_ADVISOR_CONSENT_PLAN.md](CA_CS_ADVISOR_CONSENT_PLAN.md). Kept up to date as the
-> feature changes. Last updated 2026-12-03 (Phase 4).
+> feature changes. Last updated 2026-12-04 (access ends mid-session).
 
 ---
 
@@ -267,6 +267,9 @@ Run them in this order the first time; each lists what it needs. To repeat one, 
    shows an error, and the "Access is live" emails have no attachment. Everything else works.
 2. **End access** removes the practice immediately: its people can no longer open the books. The
    consent record is stamped as withdrawn.
+   *Show it live:* keep the practice signed in to the client's books in a second browser. After
+   **End access**, its next click takes it back to **Practice** with *"Your access to that business has
+   ended"*. (Fixed 2026-12-04: before, an open session kept working for up to 15 minutes.)
 
 ### J. Reminders and expiry
 

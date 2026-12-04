@@ -196,6 +196,10 @@ async def test_the_owner_consents_through_the_emailed_link(app_client, outbox):
         await db.close()
     assert (await client.post(f"{API}/auth/switch-company", headers=partner,
                               json={"company_id": biz["company_id"]})).status_code == 403
+    # And the session already inside the client's books stops at once, not when its token
+    # expires: the roles are re-read on every request (found in a demo, 2026-12-04).
+    stale = await client.get(f"{API}/journal-entries", headers=inside)
+    assert stale.status_code == 401 and stale.json()["code"] == "ERR_COMPANY_ACCESS_ENDED"
 
 
 async def test_declining_privacy_and_who_may_act(app_client, outbox):

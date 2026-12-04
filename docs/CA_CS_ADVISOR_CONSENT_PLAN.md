@@ -892,6 +892,25 @@ Migration `0125_account_links`.
   the business's own team, and its owner declines it instead.
 * The verification banner reads `/auth/me` (`email_verified_at`).
 
+### 17.3a Fix: access ends mid-session (2026-12-04)
+
+Found in a demo of scenario C: after the owner pressed **End access**, the practice's open session
+kept working inside the client's books.
+* **Cause.** Permission checks used the roles inside the access token, a snapshot that lives 15
+  minutes. The grant's roles were removed from the database, but the token still carried them. The
+  same gap let a removed team member, or an advisor whose service was removed, keep working until
+  the token expired.
+* **Fix.** `get_tenant_db` re-reads the user's roles for the token's company on every request
+  (`user_roles`, one indexed query) and uses them for every permission check. A token for a
+  company where the user holds no role is refused with 401 `ERR_COMPANY_ACCESS_ENDED`.
+* **In the browser.** That 401 makes the client refresh. The refresh finds the visit's grant gone
+  and steps back into the user's own company. The request that triggered it is **not** retried
+  there: a save meant for the client must never land in the firm's own books. The shell then shows
+  *"Your access to that business has ended"* on Practice.
+* **Tests.** `test_rls_advisor_consent` now checks the stale session after **End access**.
+  `test_rls_advisor_hardening` checks a removed member and a narrowed advisor on the same token.
+  Both failed before the fix.
+
 ### 17.4 Production email checklist (D9)
 
 The code side is done; these are deployment steps, for whoever owns the sending domain:

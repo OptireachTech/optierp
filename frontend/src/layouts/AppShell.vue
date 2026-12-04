@@ -45,10 +45,21 @@ onUnmounted(() => {
 // paused or revoked), so the session is now in the user's own company. Say so: end the
 // visit and reload what the module shows, instead of leaving the client's records on
 // screen under a token that can no longer read them.
+// Set when the server ended a client visit under us (the business ended the access, or the
+// partner took this person off the client): say so, rather than leave a stale client on screen.
+const accessEnded = ref(false);
+
 function onCompanyChanged(e: Event): void {
-  auth.applyToken((e as CustomEvent<TokenResponse>).detail);
+  const token = (e as CustomEvent<TokenResponse>).detail;
+  const visitEnded = !!practice.visit && token.company_id !== practice.visit.companyId;
+  auth.applyToken(token);
   secretarial.clearDelegated();
   void secretarial.load(true);
+  if (visitEnded) {
+    practice.forgetVisit();
+    accessEnded.value = true;
+    void router.push("/practice");
+  }
 }
 
 function toggleSidebar(): void {
@@ -314,6 +325,11 @@ async function logout(): Promise<void> {
            tenant's data until something happens to refetch it — which, on a page whose
            whole job is "whose company am I looking at", is the one stale state that is
            genuinely unsafe. -->
+      <div v-if="accessEnded" class="mb-4 flex items-center justify-between gap-3 rounded-md border border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-900"
+           data-testid="access-ended-banner">
+        <span>Your access to that business has ended, so you are back in your own practice.</span>
+        <button class="text-xs font-medium underline" @click="accessEnded = false">Dismiss</button>
+      </div>
       <VerifyEmailBanner />
       <PracticeBanner />
       <p v-if="secretarial.switchingTenant || practice.switching" class="p-6 text-sm text-gray-500">Switching company…</p>

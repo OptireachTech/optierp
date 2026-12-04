@@ -171,7 +171,22 @@ async def get_tenant_db(
     models, and ``core.security`` is imported early enough that doing it at module
     scope would be a cycle.
     """
+    from app.core.permissions import get_user_roles
     from app.services.audit import acting_company_var
+
+    # The token's roles are a snapshot from when it was issued (it lives 15 minutes).
+    # Access can end sooner: a business ends a practice's access, a partner removes a
+    # staff member, an end date passes. So the roles every permission check uses are
+    # re-read here, once per request, and a token for a company the user no longer holds
+    # any role in stops working at once. 401 rather than 403: the client then refreshes,
+    # finds the visit's grant gone, and steps back into the user's own company.
+    # ``user_roles`` carries no RLS, so this read needs no tenant context.
+    roles = await get_user_roles(db, current_user.id, current_user.company_id)
+    if current_user.company_id is not None and not roles:
+        raise AuthenticationError(
+            "Your access to this organisation has ended.", code="ERR_COMPANY_ACCESS_ENDED"
+        )
+    current_user.roles = roles
 
     current_user_var.set(current_user)
     acting_company_var.set(current_user.acting_company_id)
