@@ -117,6 +117,15 @@ api.interceptors.response.use(
         window.dispatchEvent(new CustomEvent("auth:expired"));
       }
     }
+    // A request made for a binary (a PDF) gets its JSON error body as a Blob too.
+    const body: unknown = error.response?.data;
+    if (body instanceof Blob && body.type.includes("json")) {
+      try {
+        error.response!.data = JSON.parse(await body.text()) as ErrorEnvelope;
+      } catch {
+        /* not JSON after all: fall back to the HTTP message below */
+      }
+    }
     const rawDetail = error.response?.data?.detail;
     // FastAPI request-validation failures send detail as an array of objects
     const detail = Array.isArray(rawDetail)

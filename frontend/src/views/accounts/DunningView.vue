@@ -78,7 +78,12 @@ async function view(): Promise<void> {
 
 async function downloadPdf(): Promise<void> {
   if (!customerId.value) return;
-  await openPdf(`/reports/dunning/${customerId.value}/print?as_of=${asOf.value}&format=pdf`);
+  error.value = null;
+  try {
+    await openPdf(`/reports/dunning/${customerId.value}/print?as_of=${asOf.value}&format=pdf`);
+  } catch (e) {
+    error.value = e as ErrorEnvelope;
+  }
 }
 
 async function emailOne(): Promise<void> {
