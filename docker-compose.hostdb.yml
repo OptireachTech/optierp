@@ -1,0 +1,24 @@
+# Run the Docker stack against this machine's own Postgres (the `erp` database the local
+# dev stack uses) instead of the compose `postgres` volume. Use it to demo in Docker with
+# exactly the data, logins and demo companies the docs/ guides describe.
+#
+# Start it with scripts/docker-local-db.ps1, which reads backend/.env and fills in the
+# variables below (127.0.0.1 → host.docker.internal). Nothing secret lives in this file.
+#
+# Differences from the plain stack:
+#   - no seeding at start: only `alembic upgrade head`, so the demo data is never touched;
+#   - the backend uses the local SECRET_KEY, so email links (consent, invites) and
+#     sessions agree with the local stack;
+#   - links in emails open the Docker frontend on 127.0.0.1:8080.
+# The compose `postgres` volume is left as it is (the service still runs; nothing uses it).
+services:
+  backend:
+    environment:
+      SECRET_KEY: "${HOSTDB_SECRET_KEY:?run scripts/docker-local-db.ps1}"
+      DATABASE_URL: "${HOSTDB_DATABASE_URL:?run scripts/docker-local-db.ps1}"
+      MIGRATIONS_DATABASE_URL: "${HOSTDB_MIGRATIONS_URL:?run scripts/docker-local-db.ps1}"
+      PUBLIC_BASE_URL: "http://127.0.0.1:8080"
+      ALLOWED_ORIGINS: "http://127.0.0.1:8080,http://localhost:8080,http://127.0.0.1:5173"
+    command: >
+      sh -c "alembic upgrade head &&
+             uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"
