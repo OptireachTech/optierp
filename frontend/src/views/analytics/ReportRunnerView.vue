@@ -28,13 +28,22 @@ const notTrackedSelected = computed(() =>
   catalogue.value.not_tracked.find((t) => t.id === selectedId.value),
 );
 
+// The menu search matches a report's title, its one-line description and its category, so
+// "overdue" or "GST" finds reports whose titles don't say so.
+const menuSearch = ref("");
+const matches = (...texts: string[]): boolean => {
+  const q = menuSearch.value.trim().toLowerCase();
+  return !q || texts.some((t) => t.toLowerCase().includes(q));
+};
 const groups = computed(() => {
   const byCategory = new Map<string, ReportInfo[]>();
   for (const r of catalogue.value.reports) {
+    if (!matches(r.title, r.description, r.category)) continue;
     byCategory.set(r.category, [...(byCategory.get(r.category) ?? []), r]);
   }
   return [...byCategory.entries()];
 });
+const notTracked = computed(() => catalogue.value.not_tracked.filter((t) => matches(t.title, t.reason)));
 
 function resetValues(report: ReportInfo | undefined): void {
   for (const k of Object.keys(values)) delete values[k];
@@ -138,17 +147,33 @@ function exportCsv(): void {
 
 <template>
   <div>
-    <h1 class="mb-1 text-xl font-semibold text-gray-900">Business Reports</h1>
-    <p class="mb-4 text-sm text-gray-500">
-      Owner-level numbers, each calculated by a fixed formula you can read under the table.
-    </p>
+    <div class="mb-4 flex flex-wrap items-end justify-between gap-2">
+      <div>
+        <h1 class="text-xl font-semibold text-gray-900">Business Reports</h1>
+        <p class="text-sm text-gray-500">
+          Owner-level numbers, each calculated by a fixed formula you can read under the table.
+          {{ catalogue.reports.length }} reports; click a column heading to sort.
+        </p>
+      </div>
+      <router-link to="/reports" class="text-sm text-primary hover:underline">Statements &amp; ledgers → Financial Reports</router-link>
+    </div>
 
     <p v-if="error" class="mb-3 rounded bg-red-50 px-3 py-2 text-sm text-red-600">{{ error.detail }}</p>
 
     <div class="flex gap-6">
-      <nav class="w-64 shrink-0 space-y-4 text-sm">
+      <aside class="sticky top-4 w-64 shrink-0 self-start">
+      <input
+        v-model="menuSearch"
+        type="search"
+        placeholder="Find a report…"
+        aria-label="Find a report"
+        class="form-input mb-3 w-full py-1.5 text-sm"
+      />
+      <nav class="max-h-[calc(100vh-10rem)] space-y-4 overflow-y-auto pr-1 text-sm">
         <div v-for="[category, reports] in groups" :key="category">
-          <div class="mb-1 text-xs font-semibold uppercase text-gray-400">{{ category }}</div>
+          <div class="mb-1 flex items-center justify-between px-2 text-[11px] font-semibold uppercase tracking-wide text-gray-400">
+            <span>{{ category }}</span><span class="font-normal">{{ reports.length }}</span>
+          </div>
           <button
             v-for="r in reports"
             :key="r.id"
@@ -159,10 +184,10 @@ function exportCsv(): void {
             {{ r.title }}
           </button>
         </div>
-        <div v-if="catalogue.not_tracked.length">
-          <div class="mb-1 text-xs font-semibold uppercase text-gray-400">Not tracked yet</div>
+        <div v-if="notTracked.length">
+          <div class="mb-1 px-2 text-[11px] font-semibold uppercase tracking-wide text-gray-400">Not tracked yet</div>
           <button
-            v-for="t in catalogue.not_tracked"
+            v-for="t in notTracked"
             :key="t.id"
             class="block w-full rounded px-2 py-1 text-left"
             :class="t.id === selectedId ? 'bg-amber-50 font-medium text-amber-800' : 'text-gray-400 hover:bg-gray-100'"
@@ -171,16 +196,19 @@ function exportCsv(): void {
             {{ t.title }}
           </button>
         </div>
+        <p v-if="!groups.length && !notTracked.length" class="px-2 text-xs text-gray-400">No report matches “{{ menuSearch }}”.</p>
       </nav>
+      </aside>
 
       <section class="min-w-0 flex-1">
         <template v-if="selected || notTrackedSelected">
+          <div v-if="selected" class="text-[11px] font-semibold uppercase tracking-wide text-gray-400">{{ selected.category }}</div>
           <h2 class="text-lg font-semibold text-gray-900">{{ selected?.title ?? notTrackedSelected?.title }}</h2>
-          <p v-if="selected" class="mb-3 text-sm text-gray-500">{{ selected.description }}</p>
+          <p v-if="selected" class="mb-3 text-sm text-gray-600" data-testid="report-summary">{{ selected.description }}</p>
 
           <form
             v-if="selected && selected.params.length"
-            class="mb-4 flex flex-wrap items-end gap-4"
+            class="mb-4 flex flex-wrap items-end gap-4 rounded-lg border border-gray-200 bg-white p-3 shadow-sm"
             @submit.prevent="run"
           >
             <div v-for="p in selected.params" :key="p.name">
@@ -209,18 +237,22 @@ function exportCsv(): void {
             <button type="submit" class="btn-primary" :disabled="loading">Run</button>
           </form>
 
-          <p v-if="loading" class="text-sm text-gray-500">Running…</p>
+          <div v-if="loading" class="space-y-2" aria-busy="true">
+            <p class="text-sm text-gray-500">Running…</p>
+            <div v-for="i in 5" :key="i" class="h-8 animate-pulse rounded bg-gray-100" />
+          </div>
           <template v-else-if="result">
-            <div v-if="result.status === 'ok' && result.rows.length" class="mb-2 flex justify-end gap-4 text-sm">
-              <button class="text-primary hover:underline" @click="exportCsv">Export CSV</button>
-              <button class="text-primary hover:underline disabled:opacity-50" :disabled="downloading" @click="download('xlsx')">
-                Export Excel
-              </button>
-              <button class="text-primary hover:underline disabled:opacity-50" :disabled="downloading" @click="download('pdf')">
-                Export PDF
-              </button>
-            </div>
-            <ReportTable :report="result" />
+            <ReportTable :report="result">
+              <template v-if="result.status === 'ok' && result.rows.length" #toolbar>
+                <button class="text-primary hover:underline" @click="exportCsv">Export CSV</button>
+                <button class="text-primary hover:underline disabled:opacity-50" :disabled="downloading" @click="download('xlsx')">
+                  Export Excel
+                </button>
+                <button class="text-primary hover:underline disabled:opacity-50" :disabled="downloading" @click="download('pdf')">
+                  Export PDF
+                </button>
+              </template>
+            </ReportTable>
           </template>
         </template>
         <p v-else-if="!error" class="text-sm text-gray-500">Choose a report from the list.</p>

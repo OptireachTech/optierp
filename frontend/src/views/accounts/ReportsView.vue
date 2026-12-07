@@ -1,22 +1,31 @@
 <script setup lang="ts">
-// Financial reports: General Ledger / Trial Balance / P&L / Balance Sheet / AR / AP / Bank Reconciliation.
+// Financial Reports: the books' own reports — statements, ledgers, receivables/payables, registers,
+// performance, banking and share capital. The menu, the one-line summary under each title and the
+// info icon on every column come from financialReportCatalog.ts.
+//
+// The URL is the source of truth: ?tab= picks the report, and drill-downs add account / party /
+// voucher / from / to / as_of / q (row search), so Back returns to where you were and any view can
+// be shared as a link. Tabular reports render through the shared ReportTable (sort, search, totals).
 
 import { computed, onMounted, ref, watch } from "vue";
-import { useRoute } from "vue-router";
+import { useRoute, useRouter, type LocationQueryRaw } from "vue-router";
 import { api } from "@/api/client";
+import InfoTip from "@/components/shared/InfoTip.vue";
+import ReportTable from "@/components/shared/ReportTable.vue";
 import { useAccountsStore } from "@/stores/accounts";
 import { useCompanyCurrency } from "@/composables/useCompanyCurrency";
-import { formatCurrency, formatDate, formatNumber } from "@/utils/format";
+import { formatCurrency, formatNumber } from "@/utils/format";
 import type { AccountNode, ErrorEnvelope, ListResponse } from "@/types/core";
+import type { ReportResult } from "@/types/analytics";
 import type {
   AgingRow,
   BankReconciliationReport,
   BudgetVarianceRow,
+  CollectionSummaryRow,
+  ContributionMarginReport,
   FiscalYearInfo,
   GeneralLedgerReport,
-  CollectionSummaryRow,
   GrossProfitReport,
-  ContributionMarginReport,
   PartyLedgerSummaryRow,
   PartyOutstandingSummaryRow,
   RegisterReport,
@@ -25,242 +34,629 @@ import type {
   StatementRow,
   TrialBalanceRow,
 } from "@/types/accounts";
+import { FIN_BY_KEY, FIN_GROUPS, FIN_REPORTS, type FinTab } from "./financialReportCatalog";
 
-type Tab =
-  | "general-ledger"
-  | "trial-balance"
-  | "profit-loss"
-  | "balance-sheet"
-  | "receivable"
-  | "payable"
-  | "bank-recon"
-  | "sales-register"
-  | "purchase-register"
-  | "customer-ledger"
-  | "supplier-ledger"
-  | "ar-summary"
-  | "ap-summary"
-  | "collection"
-  | "gross-profit"
-  | "contribution-margin"
-  | "budget-variance"
-  | "share-balance"
-  | "share-ledger";
+type Row = Record<string, unknown>;
+
 const route = useRoute();
-const DEFAULT_TAB: Tab = "trial-balance";
-const tab = ref<Tab>(DEFAULT_TAB);
+const router = useRouter();
+const store = useAccountsStore();
+const companyCurrency = useCompanyCurrency();
 
-const today = new Date().toISOString().slice(0, 10);
-const yearStart = `${new Date().getFullYear()}-01-01`;
-const fromDate = ref(yearStart);
+// Local calendar dates (toISOString() would hand an Indian user yesterday's date before 05:30).
+const iso = (d: Date): string =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const today = iso(new Date());
+const str = (v: unknown): string => (typeof v === "string" ? v : "");
+
+const DEFAULT_TAB: FinTab = "trial-balance";
+const tab = ref<FinTab>(DEFAULT_TAB);
+const meta = computed(() => FIN_BY_KEY[tab.value]);
+
+// --- filters ---------------------------------------------------------------------------------
+const fromDate = ref(`${new Date().getFullYear()}-01-01`);
 const toDate = ref(today);
 const asOf = ref(today);
 
 const fiscalYears = ref<FiscalYearInfo[]>([]);
 const fiscalYearId = ref("");
+const fiscalYear = computed(() => fiscalYears.value.find((f) => f.id === fiscalYearId.value));
+const fyContaining = (d: string): FiscalYearInfo | undefined =>
+  fiscalYears.value.find((f) => f.year_start_date <= d && d <= f.year_end_date);
+const currentFy = computed(() => fyContaining(today) ?? fiscalYears.value[0]);
 
-const store = useAccountsStore();
-const companyCurrency = useCompanyCurrency();
 const bankAccountId = ref("");
 const bankAccounts = computed(() =>
-  store.leafAccounts.filter(
-    (a: AccountNode) => a.account_type === "Bank" || a.account_type === "Cash",
-  ),
+  store.leafAccounts.filter((a: AccountNode) => a.account_type === "Bank" || a.account_type === "Cash"),
 );
-const bankRecon = ref<BankReconciliationReport | null>(null);
-
-// General Ledger
-const glAccountId = ref("");
-const gl = ref<GeneralLedgerReport | null>(null);
 const accountName = (id: string): string =>
   store.leafAccounts.find((a: AccountNode) => a.id === id)?.account_name ?? "—";
-// running balance per row (opening + cumulative debit - credit)
-const glRows = computed(() => {
-  if (!gl.value) return [];
-  let bal = Number(gl.value.opening_balance);
-  return gl.value.entries.map((e) => {
-    bal += Number(e.debit) - Number(e.credit);
-    return { ...e, balance: bal };
-  });
-});
 
-const tbRows = ref<TrialBalanceRow[]>([]);
-const pl = ref<{ income: StatementRow[]; expenses: StatementRow[]; net_profit: string } | null>(null);
-const bs = ref<{
-  assets: StatementRow[]; liabilities: StatementRow[]; equity: StatementRow[];
-  total_assets: string; total_liabilities: string; total_equity: string;
-  provisional_profit_loss: string;
-} | null>(null);
-const aging = ref<AgingRow[]>([]);
-const register = ref<RegisterReport | null>(null);
-const ledger = ref<PartyLedgerSummaryRow[]>([]);
-const grossProfit = ref<GrossProfitReport | null>(null);
-const contributionMargin = ref<ContributionMarginReport | null>(null);
+// General Ledger narrowing, all carried in the URL.
+const glAccountId = ref("");
+const glParty = ref<{ type: string; id: string; name: string } | null>(null);
+const glVoucher = ref("");
+
 const cmCostCenterId = ref("");
 const cmTemplates = ref<Array<{ id: string; label: string; description: string | null }>>([]);
 const cmTemplateId = ref("manufacturing");
 const cmApplying = ref(false);
-const budgetVariance = ref<BudgetVarianceRow[]>([]);
-const arSummary = ref<PartyOutstandingSummaryRow[]>([]);
-const apSummary = ref<PartyOutstandingSummaryRow[]>([]);
-const collection = ref<CollectionSummaryRow[]>([]);
-const shareBalance = ref<ShareBalanceRow[]>([]);
-const shareLedger = ref<ShareLedgerRow[]>([]);
-const error = ref<ErrorEnvelope | null>(null);
-const loading = ref(false);
 
-async function run(): Promise<void> {
-  // explicit per-tab branching: never fire a report the tab doesn't show
-  if ((tab.value === "trial-balance" || tab.value === "budget-variance") && !fiscalYearId.value) return;
-  if (tab.value === "bank-recon" && !bankAccountId.value) return;
-  loading.value = true;
-  error.value = null;
-  try {
-    if (tab.value === "general-ledger") {
-      gl.value = (
-        await api.get<GeneralLedgerReport>("/reports/general-ledger", {
-          params: {
-            from_date: fromDate.value,
-            to_date: toDate.value,
-            ...(glAccountId.value ? { account_id: glAccountId.value } : {}),
-          },
-        })
-      ).data;
-    } else if (tab.value === "trial-balance") {
-      tbRows.value = (
-        await api.get<TrialBalanceRow[]>("/reports/trial-balance", {
-          params: { fiscal_year_id: fiscalYearId.value },
-        })
-      ).data;
-    } else if (tab.value === "profit-loss") {
-      pl.value = (
-        await api.get("/reports/profit-loss", {
-          params: { from_date: fromDate.value, to_date: toDate.value },
-        })
-      ).data;
-    } else if (tab.value === "balance-sheet") {
-      bs.value = (await api.get("/reports/balance-sheet", { params: { as_of: asOf.value } })).data;
-    } else if (tab.value === "bank-recon") {
-      bankRecon.value = (
-        await api.get<BankReconciliationReport>("/reports/bank-reconciliation", {
-          params: { gl_account_id: bankAccountId.value, as_of: asOf.value },
-        })
-      ).data;
-    } else if (tab.value === "receivable" || tab.value === "payable") {
-      const endpoint = tab.value === "receivable" ? "accounts-receivable" : "accounts-payable";
-      aging.value = (
-        await api.get<AgingRow[]>(`/reports/${endpoint}`, { params: { as_of: asOf.value } })
-      ).data;
-    } else if (tab.value === "sales-register" || tab.value === "purchase-register") {
-      const endpoint = tab.value === "sales-register" ? "sales-register" : "purchase-register";
-      register.value = (
-        await api.get<RegisterReport>(`/reports/${endpoint}`, {
-          params: { from_date: fromDate.value, to_date: toDate.value },
-        })
-      ).data;
-    } else if (tab.value === "customer-ledger" || tab.value === "supplier-ledger") {
-      const endpoint = tab.value === "customer-ledger" ? "customer-ledger-summary" : "supplier-ledger-summary";
-      ledger.value = (
-        await api.get<PartyLedgerSummaryRow[]>(`/reports/${endpoint}`, {
-          params: { from_date: fromDate.value, to_date: toDate.value },
-        })
-      ).data;
-    } else if (tab.value === "gross-profit") {
-      grossProfit.value = (
-        await api.get<GrossProfitReport>("/reports/gross-profit", {
-          params: { from_date: fromDate.value, to_date: toDate.value },
-        })
-      ).data;
-    } else if (tab.value === "contribution-margin") {
-      contributionMargin.value = (
-        await api.get<ContributionMarginReport>("/reports/contribution-margin", {
-          params: {
-            from_date: fromDate.value,
-            to_date: toDate.value,
-            ...(cmCostCenterId.value ? { cost_center_id: cmCostCenterId.value } : {}),
-          },
-        })
-      ).data;
-    } else if (tab.value === "budget-variance") {
-      budgetVariance.value = (
-        await api.get<BudgetVarianceRow[]>("/reports/budget-variance", {
-          params: { fiscal_year_id: fiscalYearId.value },
-        })
-      ).data;
-    } else if (tab.value === "ar-summary" || tab.value === "ap-summary") {
-      const endpoint =
-        tab.value === "ar-summary" ? "accounts-receivable-summary" : "accounts-payable-summary";
-      const data = (
-        await api.get<PartyOutstandingSummaryRow[]>(`/reports/${endpoint}`, {
-          params: { as_of: asOf.value },
-        })
-      ).data;
-      if (tab.value === "ar-summary") arSummary.value = data;
-      else apSummary.value = data;
-    } else if (tab.value === "collection") {
-      collection.value = (
-        await api.get<CollectionSummaryRow[]>("/reports/collection-summary", {
-          params: { from_date: fromDate.value, to_date: toDate.value },
-        })
-      ).data;
-    } else if (tab.value === "share-balance") {
-      shareBalance.value = (
-        await api.get<ShareBalanceRow[]>("/reports/share-balance", { params: { as_of: asOf.value } })
-      ).data;
-    } else if (tab.value === "share-ledger") {
-      shareLedger.value = (
-        await api.get<ShareLedgerRow[]>("/reports/share-ledger", {
-          params: { from_date: fromDate.value, to_date: toDate.value },
-        })
-      ).data;
-    }
-  } catch (e) {
-    error.value = e as ErrorEnvelope;
-  } finally {
-    loading.value = false;
+// View options
+const tableSearch = ref("");
+const menuSearch = ref("");
+const groupsOnly = ref(false); // statements: show only group totals
+const hideZero = ref(false); // trial balance: hide accounts with nothing in them
+const collapsed = ref<Set<string>>(new Set()); // trial balance: folded group paths
+
+// Quick period buttons for the reports that take a date range.
+const presets = computed(() => {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = now.getMonth();
+  const list = [
+    { label: "This month", from: iso(new Date(y, m, 1)), to: today },
+    { label: "Last month", from: iso(new Date(y, m - 1, 1)), to: iso(new Date(y, m, 0)) },
+    { label: "This quarter", from: iso(new Date(y, Math.floor(m / 3) * 3, 1)), to: today },
+  ];
+  const cur = currentFy.value;
+  if (cur) {
+    list.push({ label: "This FY", from: cur.year_start_date, to: today < cur.year_end_date ? today : cur.year_end_date });
+    const prev = [...fiscalYears.value]
+      .filter((f) => f.year_end_date < cur.year_start_date)
+      .sort((a, b) => b.year_end_date.localeCompare(a.year_end_date))[0];
+    if (prev) list.push({ label: "Last FY", from: prev.year_start_date, to: prev.year_end_date });
   }
-}
-
-function switchTab(t: Tab): void {
-  tab.value = t;
+  return list;
+});
+const activePreset = computed(
+  () => presets.value.find((p) => p.from === fromDate.value && p.to === toDate.value)?.label ?? null,
+);
+function applyPreset(p: { from: string; to: string }): void {
+  fromDate.value = p.from;
+  toDate.value = p.to;
   void run();
 }
 
-watch(bankAccountId, () => {
-  bankRecon.value = null;
-  if (tab.value === "bank-recon") void run();
-});
-watch(glAccountId, () => {
-  if (tab.value === "general-ledger") void run();
-});
-// Honour nav clicks to ?tab=... even when this view is already mounted. The
-// sidebar offers the bare /reports link alongside the ?tab= deep links and the
-// route is not remounted between them, so an absent tab must fall back to the
-// default rather than leave the previous report on screen.
-watch(
-  () => route.query.tab,
-  (t) => {
-    const next: Tab =
-      typeof t === "string" && tabs.some((x) => x.key === t) ? (t as Tab) : DEFAULT_TAB;
-    if (next !== tab.value) switchTab(next);
-  },
+// --- running a report ------------------------------------------------------------------------
+const data = ref<unknown>(null);
+const dataTab = ref<FinTab | null>(null);
+const ran = ref<Record<string, string>>({}); // the parameters the data on screen was run with
+const error = ref<ErrorEnvelope | null>(null);
+const loading = ref(false);
+const needsInput = ref<string | null>(null);
+
+function request(): { url: string; params: Record<string, string> } | { missing: string } {
+  const period = { from_date: fromDate.value, to_date: toDate.value };
+  const asOn = { as_of: asOf.value };
+  switch (tab.value) {
+    case "general-ledger": {
+      const params: Record<string, string> = { ...period };
+      if (glAccountId.value) params.account_id = glAccountId.value;
+      if (glParty.value) {
+        params.party_type = glParty.value.type;
+        params.party_id = glParty.value.id;
+      }
+      if (glVoucher.value) params.voucher_no = glVoucher.value;
+      return { url: "/reports/general-ledger", params };
+    }
+    case "trial-balance":
+    case "budget-variance":
+      if (!fiscalYearId.value) return { missing: "Pick a fiscal year to run this report." };
+      return { url: `/reports/${tab.value}`, params: { fiscal_year_id: fiscalYearId.value } };
+    case "bank-recon":
+      if (!bankAccountId.value) return { missing: "Pick a bank or cash account to see what is still uncleared." };
+      return { url: "/reports/bank-reconciliation", params: { gl_account_id: bankAccountId.value, ...asOn } };
+    case "profit-loss":
+      return { url: "/reports/profit-loss", params: period };
+    case "balance-sheet":
+      return { url: "/reports/balance-sheet", params: asOn };
+    case "receivable":
+      return { url: "/reports/accounts-receivable", params: asOn };
+    case "payable":
+      return { url: "/reports/accounts-payable", params: asOn };
+    case "ar-summary":
+      return { url: "/reports/accounts-receivable-summary", params: asOn };
+    case "ap-summary":
+      return { url: "/reports/accounts-payable-summary", params: asOn };
+    case "sales-register":
+    case "purchase-register":
+      return { url: `/reports/${tab.value}`, params: period };
+    case "customer-ledger":
+      return { url: "/reports/customer-ledger-summary", params: period };
+    case "supplier-ledger":
+      return { url: "/reports/supplier-ledger-summary", params: period };
+    case "collection":
+      return { url: "/reports/collection-summary", params: period };
+    case "gross-profit":
+      return { url: "/reports/gross-profit", params: period };
+    case "contribution-margin":
+      return {
+        url: "/reports/contribution-margin",
+        params: { ...period, ...(cmCostCenterId.value ? { cost_center_id: cmCostCenterId.value } : {}) },
+      };
+    case "share-balance":
+      return { url: "/reports/share-balance", params: asOn };
+    case "share-ledger":
+      return { url: "/reports/share-ledger", params: period };
+  }
+}
+
+let seq = 0; // only the latest request may paint the screen (fast tab switching)
+async function run(): Promise<void> {
+  const forTab = tab.value;
+  const req = request();
+  const mine = ++seq;
+  error.value = null;
+  if ("missing" in req) {
+    needsInput.value = req.missing;
+    data.value = null;
+    dataTab.value = forTab;
+    loading.value = false;
+    return;
+  }
+  needsInput.value = null;
+  loading.value = true;
+  try {
+    const resp = (await api.get(req.url, { params: req.params })).data;
+    if (mine !== seq) return;
+    data.value = resp;
+    dataTab.value = forTab;
+    ran.value = req.params;
+  } catch (e) {
+    if (mine !== seq) return;
+    data.value = null;
+    error.value = e as ErrorEnvelope;
+  } finally {
+    if (mine === seq) loading.value = false;
+  }
+}
+
+const current = computed<unknown>(() => (dataTab.value === tab.value ? data.value : null));
+
+// --- navigation & drill-downs ----------------------------------------------------------------
+function choose(key: FinTab): void {
+  if (key === tab.value && !glAccountId.value && !glParty.value && !glVoucher.value) return;
+  void router.push({ query: { tab: key } });
+}
+function go(key: FinTab, q: LocationQueryRaw = {}): void {
+  void router.push({ query: { tab: key, ...q } });
+}
+// Change one URL parameter of the report on screen (undefined removes it).
+function patchQuery(q: LocationQueryRaw): void {
+  void router.replace({ query: { ...route.query, ...q } });
+}
+
+function openLedger(q: LocationQueryRaw): void {
+  go("general-ledger", q);
+}
+function ledgerForAccount(accountId: string, from: string, to: string): void {
+  openLedger({ account: accountId, from, to });
+}
+// A balance-sheet figure is everything up to the date; open from the start of that date's year so
+// the ledger's opening + movements land on the same closing balance.
+function ledgerAsOf(accountId: string, asOn: string): void {
+  const fy = fyContaining(asOn);
+  ledgerForAccount(accountId, fy?.year_start_date ?? `${asOn.slice(0, 4)}-01-01`, asOn);
+}
+
+function onRowClick(row: Row): void {
+  const r = ran.value;
+  switch (tab.value) {
+    case "trial-balance": {
+      if (row.is_group) {
+        const path = String(row.path);
+        const next = new Set(collapsed.value);
+        if (next.has(path)) next.delete(path);
+        else next.add(path);
+        collapsed.value = next;
+      } else if (fiscalYear.value) {
+        ledgerForAccount(String(row.account_id), fiscalYear.value.year_start_date, fiscalYear.value.year_end_date);
+      }
+      return;
+    }
+    case "budget-variance":
+      if (fiscalYear.value)
+        ledgerForAccount(String(row.account_id), fiscalYear.value.year_start_date, fiscalYear.value.year_end_date);
+      return;
+    case "general-ledger":
+      patchQuery({ voucher: String(row.voucher_no), account: undefined, party_type: undefined, party_id: undefined, party: undefined });
+      return;
+    case "customer-ledger":
+    case "supplier-ledger":
+    case "collection":
+      openLedger({
+        party_type: tab.value === "supplier-ledger" ? "Supplier" : "Customer",
+        party_id: String(row.party_id),
+        party: String(row.party_name),
+        from: r.from_date,
+        to: r.to_date,
+      });
+      return;
+    case "ar-summary":
+    case "ap-summary":
+      go(tab.value === "ar-summary" ? "receivable" : "payable", { as_of: r.as_of, q: String(row.party_name) });
+      return;
+    case "sales-register":
+      void router.push(`/sales-invoices/${row.voucher_id}`);
+      return;
+    case "purchase-register":
+      void router.push(`/purchase-invoices/${row.voucher_id}`);
+      return;
+  }
+}
+
+const DRILLABLE: FinTab[] = [
+  "trial-balance", "budget-variance", "general-ledger", "customer-ledger", "supplier-ledger",
+  "collection", "ar-summary", "ap-summary", "sales-register", "purchase-register",
+];
+const rowClickable = computed(() =>
+  DRILLABLE.includes(tab.value) ? (row: Row) => tab.value !== "general-ledger" || Boolean(row.voucher_no) : undefined,
 );
-watch(fiscalYearId, () => {
-  if (tab.value === "trial-balance" || tab.value === "budget-variance") void run();
+const drillHint = computed<string | null>(() => {
+  switch (tab.value) {
+    case "trial-balance": return "Click a group to fold it, or an account to open its ledger.";
+    case "budget-variance": return "Click an account to see what was spent.";
+    case "general-ledger": return "Click a line to see every line of that voucher.";
+    case "customer-ledger": case "supplier-ledger": case "collection": return "Click a row to see that party's entries.";
+    case "ar-summary": return "Click a customer to see their unpaid invoices.";
+    case "ap-summary": return "Click a supplier to see their unpaid bills.";
+    case "sales-register": case "purchase-register": return "Click a row to open the invoice.";
+    default: return null;
+  }
+});
+
+// --- tabular reports → the shared envelope ---------------------------------------------------
+function envelope(rows: Row[], extra: Partial<ReportResult> = {}): ReportResult {
+  const m = meta.value;
+  const r = ran.value;
+  return {
+    id: m.key,
+    title: m.label,
+    status: "ok",
+    as_of: r.as_of ?? null,
+    from_date: r.from_date ?? null,
+    to_date: r.to_date ?? null,
+    filters: {},
+    columns: (m.columns ?? []).map((c) => ({ ...c })),
+    rows,
+    totals: {},
+    total_types: {},
+    notes: [],
+    drill: [],
+    ...extra,
+  };
+}
+
+const depth = (path: string): number => path.split(".").length - 1;
+
+const table = computed<ReportResult | null>(() => {
+  const d = current.value;
+  if (!d || !meta.value.columns) return null;
+  switch (tab.value) {
+    case "general-ledger": {
+      const gl = d as GeneralLedgerReport;
+      let paise = Math.round(Number(gl.opening_balance) * 100);
+      const rows = gl.entries.map((e) => {
+        paise += Math.round(Number(e.debit) * 100) - Math.round(Number(e.credit) * 100);
+        return {
+          ...e,
+          account: accountName(e.account_id),
+          voucher: `${e.voucher_type} ${e.voucher_no}`,
+          debit: Number(e.debit) ? e.debit : null,
+          credit: Number(e.credit) ? e.credit : null,
+          balance: paise / 100,
+        };
+      });
+      return envelope(rows, {
+        totals: { opening: gl.opening_balance, debit: gl.total_debit, credit: gl.total_credit, closing: gl.closing_balance },
+        total_types: { opening: "money", debit: "money", credit: "money", closing: "money" },
+      });
+    }
+    case "trial-balance":
+      return envelope(
+        (d as TrialBalanceRow[]).map((r) => ({
+          ...r,
+          account_name: r.is_group ? `${collapsed.value.has(r.path) ? "▸" : "▾"} ${r.account_name}` : r.account_name,
+        })),
+      );
+    case "receivable":
+    case "payable":
+      return envelope((d as AgingRow[]).map((r) => ({ ...r, due: r.due_date ?? r.posting_date })));
+    case "bank-recon": {
+      const b = d as BankReconciliationReport;
+      return envelope(b.uncleared_entries as unknown as Row[], {
+        totals: { balance_per_books: b.balance_per_books, uncleared: b.uncleared_amount, balance_per_bank: b.balance_per_bank },
+        total_types: { balance_per_books: "money", uncleared: "money", balance_per_bank: "money" },
+      });
+    }
+    case "sales-register":
+    case "purchase-register":
+      return envelope((d as RegisterReport).rows as unknown as Row[]);
+    case "gross-profit":
+      return envelope((d as GrossProfitReport).rows as unknown as Row[]);
+    case "share-ledger":
+      return envelope(
+        (d as ShareLedgerRow[]).map((r) => ({
+          ...r,
+          parties: `${r.from_shareholder_name ?? "—"} → ${r.to_shareholder_name ?? "—"}`,
+        })),
+      );
+    default:
+      // ar/ap summary, collection, ledgers, budget variance, share balance: rows as they come
+      return envelope(
+        d as (PartyOutstandingSummaryRow | CollectionSummaryRow | PartyLedgerSummaryRow | BudgetVarianceRow | ShareBalanceRow)[] as unknown as Row[],
+      );
+  }
+});
+
+// Per-report table behaviour.
+const BUCKET_KEYS = ["outstanding_amount", "bucket_0_30", "bucket_31_60", "bucket_61_90", "bucket_90_plus"];
+const pct = (num: number, den: number): number | null => (den ? Math.round((num / den) * 10000) / 100 : null);
+
+const tableOpts = computed(() => {
+  const t = tab.value;
+  const isZero = (r: Row): boolean =>
+    ["opening_debit", "opening_credit", "debit", "credit", "closing_debit", "closing_credit"].every((k) => !Number(r[k]));
+  switch (t) {
+    case "trial-balance":
+      return {
+        sortable: false, // sorting would scramble the account tree
+        indent: (r: Row) => depth(String(r.path)),
+        rowClass: (r: Row) => (r.is_group ? "font-semibold text-gray-900" : ""),
+        rowFilter: (r: Row) => {
+          if (hideZero.value && isZero(r)) return false;
+          const path = String(r.path);
+          for (const c of collapsed.value) if (path !== c && path.startsWith(`${c}.`)) return false;
+          return true;
+        },
+        totalKeys: ["opening_debit", "opening_credit", "debit", "credit", "closing_debit", "closing_credit"],
+        totalFilter: (r: Row) => !r.is_group,
+      };
+    case "general-ledger":
+      return {
+        rowClass: (r: Row) => (r.is_cancellation ? "text-gray-400 line-through" : ""),
+        totalKeys: ["debit", "credit"],
+      };
+    case "receivable":
+    case "payable":
+      return {
+        totalKeys: BUCKET_KEYS,
+        cellClass: (k: string, r: Row) => (k === "age_days" && Number(r.age_days) > 90 ? "font-medium text-red-700" : ""),
+      };
+    case "ar-summary":
+    case "ap-summary":
+      return {
+        totalKeys: BUCKET_KEYS,
+        cellClass: (k: string, r: Row) =>
+          k === "bucket_90_plus" && Number(r.bucket_90_plus) > 0 ? "font-medium text-red-700" : k === "outstanding_amount" ? "font-medium" : "",
+      };
+    case "collection":
+      return {
+        totalKeys: ["paid_invoices", "total_collected"],
+        cellClass: (k: string) => (k === "avg_days_to_pay" ? "font-medium" : ""),
+      };
+    case "sales-register":
+    case "purchase-register":
+      return { totalKeys: ["net_total", "total_taxes_and_charges", "grand_total", "outstanding_amount"] };
+    case "customer-ledger":
+    case "supplier-ledger":
+      return {
+        totalKeys: ["opening", "debit", "credit", "closing"],
+        cellClass: (k: string) => (k === "closing" ? "font-medium" : ""),
+      };
+    case "gross-profit":
+      return {
+        totalKeys: ["selling", "cogs", "gross_profit"],
+        totalDerive: (s: Record<string, number>) => ({ margin_pct: pct(s.gross_profit, s.selling) }),
+        cellClass: (k: string, r: Row) =>
+          k === "cogs" && !Number(r.cogs) ? "text-gray-400" : k === "gross_profit" ? "font-medium" : k === "margin_pct" && Number(r.margin_pct) < 0 ? "text-red-700" : "",
+      };
+    case "budget-variance":
+      return {
+        totalKeys: ["budget", "actual", "variance"],
+        totalDerive: (s: Record<string, number>) => ({ variance_pct: pct(s.variance, s.budget) }),
+        cellClass: (k: string, r: Row) =>
+          k === "variance" || k === "variance_pct" ? (Number(r.variance) < 0 ? "font-medium text-red-700" : "text-green-700") : "",
+      };
+    case "bank-recon":
+      return { totalKeys: ["amount"] };
+    case "share-balance":
+      return {
+        totalKeys: ["no_of_shares", "nominal_value"],
+        cellClass: (k: string) => (k === "shareholder_name" ? "font-medium text-gray-900" : ""),
+      };
+    case "share-ledger":
+      return { totalKeys: ["no_of_shares", "amount"] };
+    default:
+      return {};
+  }
+});
+
+const emptyText = computed(() => {
+  switch (tab.value) {
+    case "receivable": case "payable": case "ar-summary": case "ap-summary": return "Nothing outstanding on this date.";
+    case "bank-recon": return "Everything is cleared — books and bank agree.";
+    case "budget-variance": return "No submitted budgets for this fiscal year.";
+    case "share-balance": return "No shareholdings yet. Issue shares under Share Transfer to build the cap table.";
+    case "collection": return "No invoices were fully paid in this period.";
+    default: return "Nothing in this period. Try a wider date range.";
+  }
+});
+
+// Trial balance arithmetic check over leaf accounts.
+const tbCheck = computed(() => {
+  if (tab.value !== "trial-balance" || !current.value) return null;
+  const leaves = (current.value as TrialBalanceRow[]).filter((r) => !r.is_group);
+  const sum = (k: keyof TrialBalanceRow) => leaves.reduce((a, r) => a + Math.round(Number(r[k]) * 100), 0) / 100;
+  const diff = sum("closing_debit") - sum("closing_credit");
+  return { balanced: Math.abs(diff) < 0.005, diff };
+});
+const tbGroupPaths = computed(() =>
+  tab.value === "trial-balance" && current.value
+    ? (current.value as TrialBalanceRow[]).filter((r) => r.is_group).map((r) => r.path)
+    : [],
+);
+function collapseToTop(): void {
+  collapsed.value = new Set(tbGroupPaths.value.filter((p) => depth(p) === 0));
+}
+
+// --- statements (P&L, Balance Sheet) ---------------------------------------------------------
+interface Kpi { label: string; value: string; help?: string; tone?: "good" | "bad" }
+interface Section { name: string; rows: StatementRow[]; total: string }
+
+const statement = computed<{ kpis: Kpi[]; sections: Section[]; asOf: boolean } | null>(() => {
+  const d = current.value as Record<string, unknown> | null;
+  if (!d) return null;
+  const s = meta.value.sections ?? {};
+  const money = (v: unknown) => formatCurrency(v as string, companyCurrency.value);
+  if (tab.value === "profit-loss") {
+    const income = Number(d.total_income ?? 0);
+    const net = Number(d.net_profit ?? 0);
+    const margin = pct(net, income);
+    return {
+      asOf: false,
+      sections: [
+        { name: "Income", rows: d.income as StatementRow[], total: String(d.total_income ?? "") },
+        { name: "Expenses", rows: d.expenses as StatementRow[], total: String(d.total_expense ?? "") },
+      ],
+      kpis: [
+        { label: "Income", value: money(d.total_income), help: s.Income },
+        { label: "Expenses", value: money(d.total_expense), help: s.Expenses },
+        { label: "Net Profit", value: money(d.net_profit), help: s["Net Profit"], tone: net >= 0 ? "good" : "bad" },
+        { label: "Net margin", value: margin === null ? "—" : `${formatNumber(margin)}%`, help: s["Net margin"], tone: net >= 0 ? "good" : "bad" },
+      ],
+    };
+  }
+  if (tab.value === "balance-sheet") {
+    return {
+      asOf: true,
+      sections: [
+        { name: "Assets", rows: d.assets as StatementRow[], total: String(d.total_assets) },
+        { name: "Liabilities", rows: d.liabilities as StatementRow[], total: String(d.total_liabilities) },
+        { name: "Equity", rows: d.equity as StatementRow[], total: String(d.total_equity) },
+      ],
+      kpis: [
+        { label: "Assets", value: money(d.total_assets), help: s.Assets },
+        { label: "Liabilities", value: money(d.total_liabilities), help: s.Liabilities },
+        { label: "Equity", value: money(d.total_equity), help: s.Equity },
+        { label: "Provisional P&L", value: money(d.provisional_profit_loss), help: s["Provisional P&L"], tone: Number(d.provisional_profit_loss) >= 0 ? "good" : "bad" },
+      ],
+    };
+  }
+  return null;
+});
+
+function visibleStatementRows(rows: StatementRow[]): StatementRow[] {
+  return groupsOnly.value ? rows.filter((r) => r.is_group) : rows;
+}
+function openStatementRow(row: StatementRow): void {
+  if (row.is_group || !row.account_id) return;
+  if (tab.value === "balance-sheet") ledgerAsOf(row.account_id, ran.value.as_of);
+  else ledgerForAccount(row.account_id, ran.value.from_date, ran.value.to_date);
+}
+
+// --- contribution margin ---------------------------------------------------------------------
+const cm = computed(() => (tab.value === "contribution-margin" ? (current.value as ContributionMarginReport | null) : null));
+const cmWaterfall = computed(() => {
+  const c = cm.value;
+  if (!c) return [];
+  const s = meta.value.sections ?? {};
+  const line = (label: string, value: string, strong = false, p?: string | null) => ({ label, value, strong, pct: p ?? null, help: s[label] });
+  return [
+    line("Revenue", c.revenue),
+    line("− Variable", c.variable_cost),
+    line("CM1", c.cm1, true, c.cm1_pct),
+    line("− Product / Channel fixed", c.product_channel_fixed),
+    line("CM2", c.cm2, true, c.cm2_pct),
+    line("− Segment / BU fixed", c.segment_bu_fixed),
+    line("CM3", c.cm3, true, c.cm3_pct),
+    line("− Corporate overhead", c.corporate_overhead),
+    line("Operating profit", c.operating_profit, true),
+  ];
+});
+
+async function applyCmTemplate(): Promise<void> {
+  if (!cmTemplateId.value) return;
+  cmApplying.value = true;
+  error.value = null;
+  try {
+    await api.post("/contribution-margin/apply-template", { template_id: cmTemplateId.value, overwrite: false });
+    if (tab.value === "contribution-margin") await run();
+  } catch (e) {
+    error.value = e as ErrorEnvelope;
+  } finally {
+    cmApplying.value = false;
+  }
+}
+
+// --- CSV of the table on screen --------------------------------------------------------------
+function exportCsv(): void {
+  const r = table.value;
+  if (!r) return;
+  const esc = (v: unknown): string => {
+    const s = v === null || v === undefined ? "" : String(v).replace(/^[▸▾] /, "");
+    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const lines = [
+    r.columns.map((c) => esc(c.label)).join(","),
+    ...r.rows.map((row) => r.columns.map((c) => esc(row[c.key])).join(",")),
+  ];
+  const url = URL.createObjectURL(new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8" }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `${r.id}-${r.to_date ?? r.as_of ?? today}.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+// --- menu ------------------------------------------------------------------------------------
+const menu = computed(() => {
+  const q = menuSearch.value.trim().toLowerCase();
+  const match = (r: (typeof FIN_REPORTS)[number]) =>
+    !q || r.label.toLowerCase().includes(q) || r.summary.toLowerCase().includes(q) || r.group.toLowerCase().includes(q);
+  return FIN_GROUPS.map((g) => ({ group: g, reports: FIN_REPORTS.filter((r) => r.group === g && match(r)) })).filter(
+    (g) => g.reports.length,
+  );
+});
+
+// --- wiring ----------------------------------------------------------------------------------
+let ready = false;
+
+function applyRoute(): void {
+  if (route.name !== "reports") return; // leaving the page — don't fire a report on the way out
+  const q = route.query;
+  const t = str(q.tab);
+  const next: FinTab = t in FIN_BY_KEY ? (t as FinTab) : DEFAULT_TAB;
+  if (next !== tab.value) {
+    collapsed.value = new Set();
+    groupsOnly.value = false;
+  }
+  tab.value = next;
+  if (str(q.from)) fromDate.value = str(q.from);
+  if (str(q.to)) toDate.value = str(q.to);
+  if (str(q.as_of)) asOf.value = str(q.as_of);
+  glAccountId.value = str(q.account);
+  glParty.value = q.party_id ? { type: str(q.party_type), id: str(q.party_id), name: str(q.party) } : null;
+  glVoucher.value = str(q.voucher);
+  tableSearch.value = str(q.q);
+  void run();
+}
+
+watch(() => route.query, applyRoute);
+watch([fiscalYearId, bankAccountId, cmCostCenterId], () => {
+  if (!ready) return;
+  const f = meta.value.filter;
+  if (f === "fiscal-year" || f === "bank" || tab.value === "contribution-margin") void run();
 });
 
 onMounted(async () => {
-  // allow deep links like /reports?tab=general-ledger
-  const wanted = route.query.tab as string | undefined;
-  if (wanted && tabs.some((t) => t.key === wanted)) tab.value = wanted as Tab;
   try {
-    const resp = await api.get<ListResponse<FiscalYearInfo>>("/fiscal-years", { params: {} });
-    fiscalYears.value = resp.data.items;
-    // default the Trial Balance to the current FY and P&L to its start date
-    const current = fiscalYears.value[0];
-    if (current) {
-      fiscalYearId.value = current.id;
-      fromDate.value = current.year_start_date;
+    fiscalYears.value = (await api.get<ListResponse<FiscalYearInfo>>("/fiscal-years", { params: {} })).data.items;
+    const fy = currentFy.value;
+    if (fy) {
+      fiscalYearId.value = fy.id;
+      fromDate.value = fy.year_start_date;
     }
   } catch {
     fiscalYears.value = [];
@@ -273,609 +669,339 @@ onMounted(async () => {
     cmTemplates.value = [];
   }
   if (bankAccounts.value.length === 1) bankAccountId.value = bankAccounts.value[0].id;
-  void run();
+  ready = true;
+  applyRoute();
 });
-
-const tabs: Array<{ key: Tab; label: string }> = [
-  { key: "general-ledger", label: "General Ledger" },
-  { key: "trial-balance", label: "Trial Balance" },
-  { key: "profit-loss", label: "Profit & Loss" },
-  { key: "contribution-margin", label: "Contribution Margin" },
-  { key: "balance-sheet", label: "Balance Sheet" },
-  { key: "receivable", label: "Receivable" },
-  { key: "payable", label: "Payable" },
-  { key: "ar-summary", label: "AR Summary" },
-  { key: "ap-summary", label: "AP Summary" },
-  { key: "collection", label: "Collection Period" },
-  { key: "bank-recon", label: "Uncleared Items" },
-  { key: "sales-register", label: "Sales Register" },
-  { key: "purchase-register", label: "Purchase Register" },
-  { key: "customer-ledger", label: "Customer Ledger" },
-  { key: "supplier-ledger", label: "Supplier Ledger" },
-  { key: "gross-profit", label: "Gross Profit" },
-  { key: "budget-variance", label: "Budget Variance" },
-  { key: "share-balance", label: "Share Balance" },
-  { key: "share-ledger", label: "Share Ledger" },
-];
-
-async function applyCmTemplate(): Promise<void> {
-  if (!cmTemplateId.value) return;
-  cmApplying.value = true;
-  error.value = null;
-  try {
-    await api.post("/contribution-margin/apply-template", {
-      template_id: cmTemplateId.value,
-      overwrite: false,
-    });
-    if (tab.value === "contribution-margin") await run();
-  } catch (e) {
-    error.value = e as ErrorEnvelope;
-  } finally {
-    cmApplying.value = false;
-  }
-}
 </script>
 
 <template>
   <div>
-    <h1 class="mb-4 text-xl font-semibold text-gray-900">Financial Reports</h1>
-
-    <div class="mb-4 flex gap-1 rounded-lg bg-gray-100 p-1">
-      <button
-        v-for="t in tabs"
-        :key="t.key"
-        class="flex-1 rounded-md px-3 py-1.5 text-sm font-medium"
-        :class="tab === t.key ? 'bg-white text-primary shadow-sm' : 'text-gray-600'"
-        @click="switchTab(t.key)"
-      >
-        {{ t.label }}
-      </button>
+    <div class="mb-4 flex flex-wrap items-end justify-between gap-2">
+      <div>
+        <h1 class="text-xl font-semibold text-gray-900">Financial Reports</h1>
+        <p class="text-sm text-gray-500">
+          The books' own reports. Every column has an
+          <span class="inline-flex h-4 w-4 items-center justify-center rounded-full border border-gray-300 text-[10px] font-semibold text-gray-500">i</span>
+          explaining what it means; click headings to sort.
+        </p>
+      </div>
+      <router-link to="/analytics-reports" class="text-sm text-primary hover:underline">
+        Owner-level analysis → Business Reports
+      </router-link>
     </div>
 
-    <div class="mb-4 flex items-end gap-3 rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
-      <template v-if="tab === 'general-ledger'">
-        <div><label class="form-label">From</label><input v-model="fromDate" type="date" class="form-input" /></div>
-        <div><label class="form-label">To</label><input v-model="toDate" type="date" class="form-input" /></div>
-        <div>
-          <label class="form-label">Account</label>
-          <select v-model="glAccountId" class="form-input w-64">
-            <option value="">All accounts</option>
-            <option v-for="a in store.leafAccounts" :key="a.id" :value="a.id">{{ a.account_name }}</option>
-          </select>
+    <div class="flex gap-6">
+      <!-- Menu -->
+      <aside class="sticky top-4 w-60 shrink-0 self-start">
+        <input
+          v-model="menuSearch"
+          type="search"
+          placeholder="Find a report…"
+          aria-label="Find a report"
+          class="form-input mb-3 w-full py-1.5 text-sm"
+        />
+        <nav aria-label="Financial reports" class="max-h-[calc(100vh-10rem)] space-y-4 overflow-y-auto pr-1 text-sm">
+          <div v-for="g in menu" :key="g.group">
+            <div class="mb-1 px-2 text-[11px] font-semibold uppercase tracking-wide text-gray-400">{{ g.group }}</div>
+            <button
+              v-for="r in g.reports"
+              :key="r.key"
+              type="button"
+              class="block w-full rounded px-2 py-1 text-left"
+              :class="r.key === tab ? 'bg-primary/10 font-medium text-primary' : 'text-gray-700 hover:bg-gray-100'"
+              :aria-current="r.key === tab ? 'page' : undefined"
+              @click="choose(r.key)"
+            >
+              {{ r.label }}
+            </button>
+          </div>
+          <p v-if="!menu.length" class="px-2 text-xs text-gray-400">No report matches “{{ menuSearch }}”.</p>
+        </nav>
+      </aside>
+
+      <!-- Report -->
+      <section class="min-w-0 flex-1">
+        <div class="mb-3">
+          <div class="flex items-center gap-2">
+            <span class="text-[11px] font-semibold uppercase tracking-wide text-gray-400">{{ meta.group }}</span>
+          </div>
+          <h2 class="flex items-center gap-2 text-lg font-semibold text-gray-900">
+            {{ meta.label }}
+            <InfoTip :text="meta.purpose" :title="`About ${meta.label}`" size="md" />
+          </h2>
+          <p class="text-sm text-gray-600" data-testid="report-summary">{{ meta.summary }}</p>
         </div>
-      </template>
-      <template v-else-if="tab === 'trial-balance' || tab === 'budget-variance'">
-        <div>
-          <label class="form-label">Fiscal Year</label>
-          <select v-model="fiscalYearId" class="form-input w-56">
-            <option value="" disabled>Select…</option>
-            <option v-for="fy in fiscalYears" :key="fy.id" :value="fy.id">{{ fy.year }}</option>
-          </select>
-        </div>
-      </template>
-      <template v-else-if="['profit-loss', 'contribution-margin', 'sales-register', 'purchase-register', 'customer-ledger', 'supplier-ledger', 'gross-profit', 'collection', 'share-ledger'].includes(tab)">
-        <div><label class="form-label">From</label><input v-model="fromDate" type="date" class="form-input" /></div>
-        <div><label class="form-label">To</label><input v-model="toDate" type="date" class="form-input" /></div>
-        <template v-if="tab === 'contribution-margin'">
-          <div>
-            <label class="form-label">Cost Center</label>
-            <select v-model="cmCostCenterId" class="form-input w-56">
+
+        <!-- Filters -->
+        <form
+          class="mb-4 flex flex-wrap items-end gap-3 rounded-lg border border-gray-200 bg-white p-3 shadow-sm"
+          @submit.prevent="run"
+        >
+          <template v-if="meta.filter === 'period' || meta.filter === 'ledger'">
+            <div><label class="form-label" for="fr-from">From</label><input id="fr-from" v-model="fromDate" type="date" class="form-input" /></div>
+            <div><label class="form-label" for="fr-to">To</label><input id="fr-to" v-model="toDate" type="date" class="form-input" /></div>
+          </template>
+          <template v-if="meta.filter === 'ledger'">
+            <div>
+              <label class="form-label" for="fr-account">Account</label>
+              <select
+                id="fr-account"
+                :value="glAccountId"
+                class="form-input w-64"
+                @change="patchQuery({ account: ($event.target as HTMLSelectElement).value || undefined })"
+              >
+                <option value="">All accounts</option>
+                <option v-for="a in store.leafAccounts" :key="a.id" :value="a.id">{{ a.account_name }}</option>
+              </select>
+            </div>
+          </template>
+          <div v-if="meta.filter === 'fiscal-year'">
+            <label class="form-label" for="fr-fy">Fiscal year</label>
+            <select id="fr-fy" v-model="fiscalYearId" class="form-input w-56">
+              <option value="" disabled>Select…</option>
+              <option v-for="fy in fiscalYears" :key="fy.id" :value="fy.id">{{ fy.year }}</option>
+            </select>
+          </div>
+          <div v-if="meta.filter === 'bank'">
+            <label class="form-label" for="fr-bank">Bank / cash account</label>
+            <select id="fr-bank" v-model="bankAccountId" class="form-input w-56">
+              <option value="" disabled>Select…</option>
+              <option v-for="a in bankAccounts" :key="a.id" :value="a.id">{{ a.account_name }}</option>
+            </select>
+          </div>
+          <div v-if="meta.filter === 'as-of' || meta.filter === 'bank'">
+            <label class="form-label" for="fr-asof">As on</label>
+            <input id="fr-asof" v-model="asOf" type="date" class="form-input" />
+          </div>
+          <div v-if="tab === 'contribution-margin'">
+            <label class="form-label" for="fr-cc">Cost center</label>
+            <select id="fr-cc" v-model="cmCostCenterId" class="form-input w-56">
               <option value="">All (company)</option>
               <option v-for="opt in store.costCenterOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
             </select>
           </div>
-        </template>
-      </template>
-      <template v-else-if="tab === 'bank-recon'">
-        <div>
-          <label class="form-label">Bank/Cash Account</label>
-          <select v-model="bankAccountId" class="form-input w-56">
-            <option value="" disabled>Select…</option>
-            <option v-for="a in bankAccounts" :key="a.id" :value="a.id">{{ a.account_name }}</option>
-          </select>
-        </div>
-        <div><label class="form-label">As of</label><input v-model="asOf" type="date" class="form-input" /></div>
-      </template>
-      <template v-else>
-        <div><label class="form-label">As of</label><input v-model="asOf" type="date" class="form-input" /></div>
-      </template>
-      <button class="btn-primary" :disabled="loading" @click="run">Run</button>
-      <p v-if="error" class="text-sm text-red-600">{{ error.detail }}</p>
-    </div>
+          <button type="submit" class="btn-primary" :disabled="loading">{{ loading ? "Running…" : "Run" }}</button>
 
-    <!-- General Ledger -->
-    <div v-if="tab === 'general-ledger'">
-      <div v-if="gl" class="mb-4 rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
-        <div class="flex justify-end gap-8 text-sm">
-          <span>Opening: <strong>{{ formatCurrency(gl.opening_balance, companyCurrency) }}</strong></span>
-          <span>Debit: <strong>{{ formatCurrency(gl.total_debit, companyCurrency) }}</strong></span>
-          <span>Credit: <strong>{{ formatCurrency(gl.total_credit, companyCurrency) }}</strong></span>
-          <span>Closing: <strong>{{ formatCurrency(gl.closing_balance, companyCurrency) }}</strong></span>
-        </div>
-      </div>
-      <div class="overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm">
-        <table class="min-w-full text-sm">
-          <thead class="bg-gray-50 text-left text-xs uppercase text-gray-500">
-            <tr>
-              <th class="px-4 py-2">Date</th><th class="px-4 py-2">Account</th>
-              <th class="px-4 py-2">Voucher</th><th class="px-4 py-2">Against</th>
-              <th class="px-4 py-2 text-right">Debit</th><th class="px-4 py-2 text-right">Credit</th>
-              <th class="px-4 py-2 text-right">Balance</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="row in glRows" :key="row.id" class="border-t border-gray-100"
-                :class="row.is_cancellation ? 'text-gray-400 line-through' : ''">
-              <td class="px-4 py-1.5 text-gray-500">{{ formatDate(row.posting_date) }}</td>
-              <td class="px-4 py-1.5">{{ accountName(row.account_id) }}</td>
-              <td class="px-4 py-1.5">
-                <span class="text-gray-500">{{ row.voucher_type }}</span> {{ row.voucher_no }}
-              </td>
-              <td class="px-4 py-1.5 text-gray-500">{{ row.against ?? "—" }}</td>
-              <td class="px-4 py-1.5 text-right">{{ Number(row.debit) ? formatNumber(row.debit) : "" }}</td>
-              <td class="px-4 py-1.5 text-right">{{ Number(row.credit) ? formatNumber(row.credit) : "" }}</td>
-              <td class="px-4 py-1.5 text-right">{{ formatNumber(row.balance) }}</td>
-            </tr>
-            <tr v-if="!glRows.length"><td colspan="7" class="px-4 py-8 text-center text-gray-400">
-              No ledger entries for this period. Pick a date range (and optionally an account) and Run.
-            </td></tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-
-    <!-- Trial Balance -->
-    <div v-else-if="tab === 'trial-balance'" class="overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm">
-      <table class="min-w-full text-sm">
-        <thead class="bg-gray-50 text-left text-xs uppercase text-gray-500">
-          <tr>
-            <th class="px-4 py-2">Account</th>
-            <th class="px-4 py-2 text-right">Opening Dr</th><th class="px-4 py-2 text-right">Opening Cr</th>
-            <th class="px-4 py-2 text-right">Debit</th><th class="px-4 py-2 text-right">Credit</th>
-            <th class="px-4 py-2 text-right">Closing Dr</th><th class="px-4 py-2 text-right">Closing Cr</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="row in tbRows" :key="row.account_id" class="border-t border-gray-100">
-            <td class="px-4 py-1.5" :style="{ paddingLeft: `${16 + (row.path.split('.').length - 1) * 14}px` }"
-                :class="row.is_group ? 'font-semibold' : ''">{{ row.account_name }}</td>
-            <td class="px-4 py-1.5 text-right">{{ formatNumber(row.opening_debit) }}</td>
-            <td class="px-4 py-1.5 text-right">{{ formatNumber(row.opening_credit) }}</td>
-            <td class="px-4 py-1.5 text-right">{{ formatNumber(row.debit) }}</td>
-            <td class="px-4 py-1.5 text-right">{{ formatNumber(row.credit) }}</td>
-            <td class="px-4 py-1.5 text-right">{{ formatNumber(row.closing_debit) }}</td>
-            <td class="px-4 py-1.5 text-right">{{ formatNumber(row.closing_credit) }}</td>
-          </tr>
-          <tr v-if="!tbRows.length"><td colspan="7" class="px-4 py-8 text-center text-gray-400">
-            Select a fiscal year and run.
-          </td></tr>
-        </tbody>
-      </table>
-    </div>
-
-    <!-- P&L -->
-    <div v-else-if="tab === 'profit-loss' && pl" class="grid grid-cols-2 gap-4">
-      <div v-for="(rows, section) in { Income: pl.income, Expenses: pl.expenses }" :key="section"
-           class="rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
-        <h2 class="mb-2 text-sm font-semibold text-gray-900">{{ section }}</h2>
-        <div v-for="row in rows" :key="row.account_id ?? row.account_name"
-             class="flex justify-between py-0.5 text-sm"
-             :style="{ paddingLeft: `${row.indent * 12}px` }"
-             :class="row.is_group ? 'font-semibold' : ''">
-          <span>{{ row.account_name }}</span><span>{{ formatNumber(row.amount) }}</span>
-        </div>
-      </div>
-      <div class="col-span-2 rounded-lg border border-gray-200 bg-white p-4 text-right shadow-sm">
-        <span class="text-sm text-gray-500">Net Profit:</span>
-        <span class="ml-2 text-lg font-semibold text-gray-900">{{ formatNumber(pl.net_profit) }}</span>
-      </div>
-    </div>
-
-    <!-- Contribution Margin -->
-    <div v-else-if="tab === 'contribution-margin'" class="space-y-4">
-      <div class="flex flex-wrap items-end gap-3 rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
-        <div>
-          <label class="form-label">Industry template</label>
-          <select v-model="cmTemplateId" class="form-input w-56">
-            <option v-for="t in cmTemplates" :key="t.id" :value="t.id">{{ t.label }}</option>
-          </select>
-        </div>
-        <button type="button" class="btn-secondary" :disabled="cmApplying || !cmTemplateId" @click="applyCmTemplate">
-          {{ cmApplying ? "Applying…" : "Apply template" }}
-        </button>
-        <p class="text-xs text-gray-500">
-          Tags P&amp;L leaf accounts with CM classes. Does not overwrite existing tags.
-          Refine under <router-link class="text-primary underline" to="/chart-of-accounts">Chart of Accounts</router-link>.
-        </p>
-      </div>
-      <div v-if="contributionMargin?.warnings?.length" class="rounded-md border border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-800">
-        <p v-for="(w, i) in contributionMargin.warnings" :key="i">{{ w }}</p>
-      </div>
-      <div v-if="contributionMargin" class="grid gap-4 lg:grid-cols-3">
-        <div class="space-y-3 lg:col-span-2">
-          <div
-            v-for="section in contributionMargin.sections"
-            :key="section.cm_class ?? 'unclassified'"
-            class="rounded-lg border border-gray-200 bg-white p-4 shadow-sm"
-          >
-            <div class="mb-2 flex items-baseline justify-between">
-              <h2 class="text-sm font-semibold text-gray-900">{{ section.label }}</h2>
-              <span class="text-sm font-medium tabular-nums">
-                {{ formatNumber(section.total) }}
-                <span v-if="section.pct_of_revenue != null" class="ml-2 text-xs text-gray-500">
-                  {{ section.pct_of_revenue }}% of rev
-                </span>
-              </span>
-            </div>
-            <div
-              v-for="row in section.rows"
-              :key="row.account_id ?? row.account_name"
-              class="flex justify-between py-0.5 text-sm text-gray-700"
-              :style="{ paddingLeft: `${row.indent * 12}px` }"
+          <div v-if="meta.filter === 'period' || meta.filter === 'ledger'" class="flex flex-wrap gap-1 self-center">
+            <button
+              v-for="p in presets"
+              :key="p.label"
+              type="button"
+              class="rounded-full border px-2.5 py-0.5 text-xs"
+              :class="activePreset === p.label ? 'border-primary bg-primary/10 text-primary' : 'border-gray-200 text-gray-600 hover:border-gray-400'"
+              @click="applyPreset(p)"
             >
-              <span>{{ row.account_name }}</span>
-              <span class="tabular-nums">{{ formatNumber(row.amount) }}</span>
-            </div>
-            <p v-if="!section.rows.length" class="text-xs text-gray-400">No activity in this class.</p>
+              {{ p.label }}
+            </button>
           </div>
+          <div v-if="meta.filter === 'as-of' || meta.filter === 'bank'" class="flex gap-1 self-center">
+            <button
+              type="button"
+              class="rounded-full border px-2.5 py-0.5 text-xs"
+              :class="asOf === today ? 'border-primary bg-primary/10 text-primary' : 'border-gray-200 text-gray-600 hover:border-gray-400'"
+              @click="asOf = today; run()"
+            >
+              Today
+            </button>
+            <button
+              v-if="currentFy && currentFy.year_end_date < today"
+              type="button"
+              class="rounded-full border border-gray-200 px-2.5 py-0.5 text-xs text-gray-600 hover:border-gray-400"
+              @click="asOf = currentFy.year_end_date; run()"
+            >
+              Year end
+            </button>
+          </div>
+        </form>
+
+        <!-- Active drill-down filters on the ledger -->
+        <div v-if="tab === 'general-ledger' && (glAccountId || glParty || glVoucher)" class="mb-3 flex flex-wrap items-center gap-2 text-xs">
+          <span class="text-gray-500">Showing only:</span>
+          <span v-if="glAccountId" class="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2.5 py-0.5 text-primary">
+            Account: {{ accountName(glAccountId) }}
+            <button type="button" aria-label="Remove account filter" class="hover:text-gray-900" @click="patchQuery({ account: undefined })">✕</button>
+          </span>
+          <span v-if="glParty" class="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2.5 py-0.5 text-primary">
+            {{ glParty.type }}: {{ glParty.name || glParty.id }}
+            <button type="button" aria-label="Remove party filter" class="hover:text-gray-900" @click="patchQuery({ party_type: undefined, party_id: undefined, party: undefined })">✕</button>
+          </span>
+          <span v-if="glVoucher" class="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2.5 py-0.5 text-primary">
+            Voucher: {{ glVoucher }}
+            <button type="button" aria-label="Remove voucher filter" class="hover:text-gray-900" @click="patchQuery({ voucher: undefined })">✕</button>
+          </span>
+          <button type="button" class="text-gray-500 underline hover:text-gray-900" @click="router.back()">← Back</button>
         </div>
-        <div class="rounded-lg border border-gray-200 bg-white p-4 shadow-sm h-fit">
-          <h2 class="mb-3 text-sm font-semibold text-gray-900">Waterfall</h2>
-          <dl class="space-y-2 text-sm">
-            <div class="flex justify-between"><dt class="text-gray-500">Revenue</dt><dd class="font-medium tabular-nums">{{ formatNumber(contributionMargin.revenue) }}</dd></div>
-            <div class="flex justify-between"><dt class="text-gray-500">− Variable</dt><dd class="tabular-nums">{{ formatNumber(contributionMargin.variable_cost) }}</dd></div>
-            <div class="flex justify-between border-t border-gray-100 pt-2"><dt class="font-semibold">CM1</dt><dd class="font-semibold tabular-nums">{{ formatNumber(contributionMargin.cm1) }} <span v-if="contributionMargin.cm1_pct" class="text-xs text-gray-500">({{ contributionMargin.cm1_pct }}%)</span></dd></div>
-            <div class="flex justify-between"><dt class="text-gray-500">− Product / Channel fixed</dt><dd class="tabular-nums">{{ formatNumber(contributionMargin.product_channel_fixed) }}</dd></div>
-            <div class="flex justify-between border-t border-gray-100 pt-2"><dt class="font-semibold">CM2</dt><dd class="font-semibold tabular-nums">{{ formatNumber(contributionMargin.cm2) }} <span v-if="contributionMargin.cm2_pct" class="text-xs text-gray-500">({{ contributionMargin.cm2_pct }}%)</span></dd></div>
-            <div class="flex justify-between"><dt class="text-gray-500">− Segment / BU fixed</dt><dd class="tabular-nums">{{ formatNumber(contributionMargin.segment_bu_fixed) }}</dd></div>
-            <div class="flex justify-between border-t border-gray-100 pt-2"><dt class="font-semibold">CM3</dt><dd class="font-semibold tabular-nums">{{ formatNumber(contributionMargin.cm3) }} <span v-if="contributionMargin.cm3_pct" class="text-xs text-gray-500">({{ contributionMargin.cm3_pct }}%)</span></dd></div>
-            <div class="flex justify-between"><dt class="text-gray-500">− Corporate overhead</dt><dd class="tabular-nums">{{ formatNumber(contributionMargin.corporate_overhead) }}</dd></div>
-            <div class="flex justify-between border-t border-gray-200 pt-2"><dt class="font-semibold text-gray-900">Operating profit</dt><dd class="font-semibold tabular-nums text-gray-900">{{ formatNumber(contributionMargin.operating_profit) }}</dd></div>
-          </dl>
+
+        <p v-if="error" class="mb-3 rounded bg-red-50 px-3 py-2 text-sm text-red-600">{{ error.detail }}</p>
+        <p v-if="needsInput" class="rounded-lg border border-dashed border-gray-300 bg-white px-4 py-8 text-center text-sm text-gray-500">
+          {{ needsInput }}
+        </p>
+
+        <div v-if="loading && !current" class="space-y-2" aria-busy="true">
+          <div v-for="i in 6" :key="i" class="h-8 animate-pulse rounded bg-gray-100" />
         </div>
-      </div>
-      <p v-else-if="!loading" class="text-sm text-gray-400">Select a period and run the report.</p>
-    </div>
 
-    <!-- Balance Sheet -->
-    <div v-else-if="tab === 'balance-sheet' && bs" class="grid grid-cols-3 gap-4">
-      <div v-for="(rows, section) in { Assets: bs.assets, Liabilities: bs.liabilities, Equity: bs.equity }"
-           :key="section" class="rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
-        <h2 class="mb-2 text-sm font-semibold text-gray-900">{{ section }}</h2>
-        <div v-for="row in rows" :key="row.account_id ?? row.account_name"
-             class="flex justify-between py-0.5 text-sm"
-             :style="{ paddingLeft: `${row.indent * 12}px` }"
-             :class="row.is_group ? 'font-semibold' : ''">
-          <span>{{ row.account_name }}</span><span>{{ formatNumber(row.amount) }}</span>
+        <div v-else :class="{ 'pointer-events-none opacity-60 transition-opacity': loading }">
+          <!-- Tabular reports -->
+          <template v-if="table">
+            <div v-if="tab === 'trial-balance'" class="mb-2 flex flex-wrap items-center gap-3 text-xs">
+              <span
+                v-if="tbCheck"
+                class="rounded-full px-2.5 py-0.5 font-medium"
+                :class="tbCheck.balanced ? 'bg-green-50 text-green-700' : 'bg-amber-50 text-amber-800'"
+              >
+                {{ tbCheck.balanced ? "✓ Balanced — closing debits equal closing credits" : `Out of balance by ${formatCurrency(tbCheck.diff, companyCurrency)}` }}
+              </span>
+              <button type="button" class="text-primary hover:underline" @click="collapsed = new Set()">Expand all</button>
+              <button type="button" class="text-primary hover:underline" @click="collapseToTop">Top level only</button>
+              <label class="inline-flex items-center gap-1 text-gray-600">
+                <input v-model="hideZero" type="checkbox" class="rounded border-gray-300" /> Hide zero balances
+              </label>
+            </div>
+            <p v-if="drillHint" class="mb-1 text-xs text-gray-400">{{ drillHint }}</p>
+            <ReportTable
+              v-model:search="tableSearch"
+              :report="table"
+              :currency="companyCurrency"
+              :row-clickable="rowClickable"
+              :empty-text="emptyText"
+              v-bind="tableOpts"
+              @row-click="onRowClick"
+            >
+              <template #toolbar>
+                <button v-if="table.rows.length" type="button" class="text-primary hover:underline" @click="exportCsv">Export CSV</button>
+              </template>
+            </ReportTable>
+          </template>
+
+          <!-- P&L / Balance Sheet -->
+          <template v-else-if="statement">
+            <div class="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+              <div v-for="k in statement.kpis" :key="k.label" class="rounded-lg border border-gray-200 bg-white px-4 py-3 shadow-sm">
+                <div class="flex items-center gap-1 text-xs uppercase text-gray-500">
+                  {{ k.label }} <InfoTip v-if="k.help" :text="k.help" :title="k.label" />
+                </div>
+                <div
+                  class="mt-0.5 text-lg font-semibold tabular-nums"
+                  :class="k.tone === 'bad' ? 'text-red-700' : k.tone === 'good' ? 'text-green-700' : 'text-gray-900'"
+                >
+                  {{ k.value }}
+                </div>
+              </div>
+            </div>
+            <div class="mb-2 flex items-center gap-4 text-xs">
+              <label class="inline-flex items-center gap-1 text-gray-600">
+                <input v-model="groupsOnly" type="checkbox" class="rounded border-gray-300" /> Group totals only
+              </label>
+              <span class="text-gray-400">Click an account to open its ledger.</span>
+            </div>
+            <div class="grid gap-4" :class="statement.sections.length === 3 ? 'lg:grid-cols-3' : 'lg:grid-cols-2'">
+              <div
+                v-for="sec in statement.sections"
+                :key="sec.name"
+                class="flex flex-col rounded-lg border border-gray-200 bg-white shadow-sm"
+              >
+                <h3 class="flex items-center gap-1 border-b border-gray-100 px-4 py-2 text-sm font-semibold text-gray-900">
+                  {{ sec.name }}
+                  <InfoTip v-if="meta.sections?.[sec.name]" :text="meta.sections?.[sec.name] ?? ''" :title="sec.name" />
+                </h3>
+                <div class="flex-1 px-2 py-1">
+                  <component
+                    :is="!row.is_group && row.account_id ? 'button' : 'div'"
+                    v-for="row in visibleStatementRows(sec.rows)"
+                    :key="row.account_id ?? row.account_name"
+                    type="button"
+                    class="flex w-full justify-between rounded px-2 py-0.5 text-left text-sm"
+                    :class="row.is_group ? 'font-semibold text-gray-900' : 'text-gray-700 hover:bg-primary/5 hover:text-primary'"
+                    :style="{ paddingLeft: `${8 + row.indent * 12}px` }"
+                    @click="openStatementRow(row)"
+                  >
+                    <span>{{ row.account_name }}</span>
+                    <span class="tabular-nums">{{ formatNumber(row.amount) }}</span>
+                  </component>
+                  <p v-if="!sec.rows.length" class="px-2 py-3 text-xs text-gray-400">Nothing posted.</p>
+                </div>
+                <div class="flex justify-between border-t border-gray-200 bg-gray-50 px-4 py-2 text-sm font-semibold">
+                  <span>Total {{ sec.name.toLowerCase() }}</span>
+                  <span class="tabular-nums">{{ formatNumber(sec.total) }}</span>
+                </div>
+              </div>
+            </div>
+          </template>
+
+          <!-- Contribution Margin -->
+          <template v-else-if="tab === 'contribution-margin' && cm">
+            <div class="mb-4 flex flex-wrap items-end gap-3 rounded-lg border border-gray-200 bg-white p-3 shadow-sm">
+              <div>
+                <label class="form-label" for="fr-cmt">Industry template</label>
+                <select id="fr-cmt" v-model="cmTemplateId" class="form-input w-56">
+                  <option v-for="t in cmTemplates" :key="t.id" :value="t.id">{{ t.label }}</option>
+                </select>
+              </div>
+              <button type="button" class="btn-secondary" :disabled="cmApplying || !cmTemplateId" @click="applyCmTemplate">
+                {{ cmApplying ? "Applying…" : "Apply template" }}
+              </button>
+              <p class="text-xs text-gray-500">
+                Tags P&amp;L leaf accounts with CM classes. Does not overwrite existing tags.
+                Refine under <router-link class="text-primary underline" to="/chart-of-accounts">Chart of Accounts</router-link>.
+              </p>
+            </div>
+            <div v-if="cm.warnings?.length" class="mb-4 rounded-md border border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-800">
+              <p v-for="(w, i) in cm.warnings" :key="i">{{ w }}</p>
+            </div>
+            <div class="grid gap-4 lg:grid-cols-3">
+              <div class="space-y-3 lg:col-span-2">
+                <div
+                  v-for="section in cm.sections"
+                  :key="section.cm_class ?? 'unclassified'"
+                  class="rounded-lg border border-gray-200 bg-white p-4 shadow-sm"
+                >
+                  <div class="mb-2 flex items-baseline justify-between">
+                    <h3 class="text-sm font-semibold text-gray-900">{{ section.label }}</h3>
+                    <span class="text-sm font-medium tabular-nums">
+                      {{ formatNumber(section.total) }}
+                      <span v-if="section.pct_of_revenue != null" class="ml-2 text-xs text-gray-500">{{ section.pct_of_revenue }}% of rev</span>
+                    </span>
+                  </div>
+                  <component
+                    :is="row.account_id ? 'button' : 'div'"
+                    v-for="row in section.rows"
+                    :key="row.account_id ?? row.account_name"
+                    type="button"
+                    class="flex w-full justify-between rounded px-1 py-0.5 text-left text-sm text-gray-700"
+                    :class="row.account_id ? 'hover:bg-primary/5 hover:text-primary' : ''"
+                    :style="{ paddingLeft: `${4 + row.indent * 12}px` }"
+                    @click="row.account_id && ledgerForAccount(row.account_id, ran.from_date, ran.to_date)"
+                  >
+                    <span>{{ row.account_name }}</span>
+                    <span class="tabular-nums">{{ formatNumber(row.amount) }}</span>
+                  </component>
+                  <p v-if="!section.rows.length" class="text-xs text-gray-400">No activity in this class.</p>
+                </div>
+              </div>
+              <div class="h-fit rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
+                <h3 class="mb-3 text-sm font-semibold text-gray-900">Waterfall</h3>
+                <dl class="space-y-2 text-sm">
+                  <div
+                    v-for="l in cmWaterfall"
+                    :key="l.label"
+                    class="flex items-center justify-between"
+                    :class="{ 'border-t border-gray-100 pt-2': l.strong }"
+                  >
+                    <dt class="flex items-center gap-1" :class="l.strong ? 'font-semibold text-gray-900' : 'text-gray-500'">
+                      {{ l.label }} <InfoTip v-if="l.help" :text="l.help" :title="l.label" />
+                    </dt>
+                    <dd class="tabular-nums" :class="{ 'font-semibold': l.strong, 'text-red-700': Number(l.value) < 0 && l.strong }">
+                      {{ formatNumber(l.value) }}
+                      <span v-if="l.pct" class="text-xs font-normal text-gray-500">({{ l.pct }}%)</span>
+                    </dd>
+                  </div>
+                </dl>
+              </div>
+            </div>
+          </template>
         </div>
-      </div>
-      <div class="col-span-3 rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
-        <div class="flex justify-end gap-8 text-sm">
-          <span>Assets: <strong>{{ formatNumber(bs.total_assets) }}</strong></span>
-          <span>Liabilities: <strong>{{ formatNumber(bs.total_liabilities) }}</strong></span>
-          <span>Equity: <strong>{{ formatNumber(bs.total_equity) }}</strong></span>
-          <span>Provisional P&amp;L: <strong>{{ formatNumber(bs.provisional_profit_loss) }}</strong></span>
-        </div>
-      </div>
-    </div>
-
-    <!-- Uncleared / outstanding items -->
-    <div v-else-if="tab === 'bank-recon'">
-      <p class="mb-3 text-xs text-gray-500">
-        Vouchers posted to this account that the bank hasn't cleared yet (outstanding items). Matching a
-        line in
-        <router-link to="/bank-reconciliation" class="text-primary underline">Bank Reconciliation</router-link>
-        clears its voucher, so it drops off this list. <strong>Balance per bank</strong> = books − uncleared.
-      </p>
-      <div v-if="bankRecon" class="mb-4 rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
-        <div class="flex justify-end gap-8 text-sm">
-          <span>Balance per books: <strong>{{ formatNumber(bankRecon.balance_per_books) }}</strong></span>
-          <span>Uncleared: <strong>{{ formatNumber(bankRecon.uncleared_amount) }}</strong></span>
-          <span>Balance per bank: <strong>{{ formatNumber(bankRecon.balance_per_bank) }}</strong></span>
-        </div>
-      </div>
-      <div class="overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm">
-        <table class="min-w-full text-sm">
-          <thead class="bg-gray-50 text-left text-xs uppercase text-gray-500">
-            <tr>
-              <th class="px-4 py-2">Voucher</th><th class="px-4 py-2">Type</th>
-              <th class="px-4 py-2">Date</th><th class="px-4 py-2">Reference</th>
-              <th class="px-4 py-2 text-right">Amount</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="row in bankRecon?.uncleared_entries ?? []" :key="row.voucher_id"
-                class="border-t border-gray-100">
-              <td class="px-4 py-1.5">{{ row.voucher_no }}</td>
-              <td class="px-4 py-1.5">{{ row.voucher_type }}</td>
-              <td class="px-4 py-1.5">{{ formatDate(row.posting_date) }}</td>
-              <td class="px-4 py-1.5">{{ row.reference_no ?? "—" }}</td>
-              <td class="px-4 py-1.5 text-right">{{ formatNumber(row.amount) }}</td>
-            </tr>
-            <tr v-if="!bankRecon || !bankRecon.uncleared_entries.length">
-              <td colspan="5" class="px-4 py-8 text-center text-gray-400">
-                {{ bankRecon ? "Everything is cleared. 🎉" : "Pick a bank account and run." }}
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-
-    <!-- AR / AP aging -->
-    <div v-else-if="tab === 'receivable' || tab === 'payable'"
-         class="overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm">
-      <table class="min-w-full text-sm">
-        <thead class="bg-gray-50 text-left text-xs uppercase text-gray-500">
-          <tr>
-            <th class="px-4 py-2">Party</th><th class="px-4 py-2">Voucher</th>
-            <th class="px-4 py-2">Due</th><th class="px-4 py-2 text-right">Outstanding</th>
-            <th class="px-4 py-2 text-right">0-30</th><th class="px-4 py-2 text-right">31-60</th>
-            <th class="px-4 py-2 text-right">61-90</th><th class="px-4 py-2 text-right">90+</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="row in aging" :key="row.voucher_no" class="border-t border-gray-100">
-            <td class="px-4 py-1.5">{{ row.party_name }}</td>
-            <td class="px-4 py-1.5">{{ row.voucher_no }}</td>
-            <td class="px-4 py-1.5">{{ formatDate(row.due_date ?? row.posting_date) }}</td>
-            <td class="px-4 py-1.5 text-right">{{ formatNumber(row.outstanding_amount) }}</td>
-            <td class="px-4 py-1.5 text-right">{{ formatNumber(row.bucket_0_30) }}</td>
-            <td class="px-4 py-1.5 text-right">{{ formatNumber(row.bucket_31_60) }}</td>
-            <td class="px-4 py-1.5 text-right">{{ formatNumber(row.bucket_61_90) }}</td>
-            <td class="px-4 py-1.5 text-right">{{ formatNumber(row.bucket_90_plus) }}</td>
-          </tr>
-          <tr v-if="!aging.length"><td colspan="8" class="px-4 py-8 text-center text-gray-400">
-            Nothing outstanding. 🎉
-          </td></tr>
-        </tbody>
-      </table>
-    </div>
-
-    <!-- AR / AP Summary (per party) -->
-    <div v-else-if="tab === 'ar-summary' || tab === 'ap-summary'"
-         class="overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm">
-      <table class="min-w-full text-sm">
-        <thead class="bg-gray-50 text-left text-xs uppercase text-gray-500">
-          <tr>
-            <th class="px-4 py-2">{{ tab === 'ar-summary' ? 'Customer' : 'Supplier' }}</th>
-            <th class="px-4 py-2 text-right">Outstanding</th>
-            <th class="px-4 py-2 text-right">0-30</th><th class="px-4 py-2 text-right">31-60</th>
-            <th class="px-4 py-2 text-right">61-90</th><th class="px-4 py-2 text-right">90+</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="row in (tab === 'ar-summary' ? arSummary : apSummary)" :key="row.party_id"
-              class="border-t border-gray-100">
-            <td class="px-4 py-1.5">{{ row.party_name }}</td>
-            <td class="px-4 py-1.5 text-right font-medium">{{ formatNumber(row.outstanding_amount) }}</td>
-            <td class="px-4 py-1.5 text-right">{{ formatNumber(row.bucket_0_30) }}</td>
-            <td class="px-4 py-1.5 text-right">{{ formatNumber(row.bucket_31_60) }}</td>
-            <td class="px-4 py-1.5 text-right">{{ formatNumber(row.bucket_61_90) }}</td>
-            <td class="px-4 py-1.5 text-right">{{ formatNumber(row.bucket_90_plus) }}</td>
-          </tr>
-          <tr v-if="!(tab === 'ar-summary' ? arSummary : apSummary).length">
-            <td colspan="6" class="px-4 py-8 text-center text-gray-400">Nothing outstanding. 🎉</td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-
-    <!-- Collection period (per customer) -->
-    <div v-else-if="tab === 'collection'"
-         class="overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm">
-      <table class="min-w-full text-sm">
-        <thead class="bg-gray-50 text-left text-xs uppercase text-gray-500">
-          <tr>
-            <th class="px-4 py-2">Customer</th>
-            <th class="px-4 py-2 text-right">Invoices Paid</th>
-            <th class="px-4 py-2 text-right">Avg Days to Pay</th>
-            <th class="px-4 py-2 text-right">Collected</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="row in collection" :key="row.party_id" class="border-t border-gray-100">
-            <td class="px-4 py-1.5">{{ row.party_name }}</td>
-            <td class="px-4 py-1.5 text-right">{{ row.paid_invoices }}</td>
-            <td class="px-4 py-1.5 text-right font-medium">{{ row.avg_days_to_pay }}</td>
-            <td class="px-4 py-1.5 text-right">{{ formatNumber(row.total_collected) }}</td>
-          </tr>
-          <tr v-if="!collection.length">
-            <td colspan="4" class="px-4 py-8 text-center text-gray-400">No invoices were paid in this period.</td>
-          </tr>
-        </tbody>
-      </table>
-      <p v-if="collection.length" class="border-t border-gray-100 px-4 py-2 text-xs text-gray-400">
-        "Avg days to pay" = invoice date → final payment date, for invoices fully paid in this window. Lower is better.
-      </p>
-    </div>
-
-    <!-- Sales / Purchase Register -->
-    <div v-else-if="tab === 'sales-register' || tab === 'purchase-register'"
-         class="overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm">
-      <table class="min-w-full text-sm">
-        <thead class="bg-gray-50 text-left text-xs uppercase text-gray-500">
-          <tr>
-            <th class="px-4 py-2">Date</th><th class="px-4 py-2">Invoice</th>
-            <th class="px-4 py-2">{{ tab === 'sales-register' ? 'Customer' : 'Supplier' }}</th>
-            <th class="px-4 py-2 text-right">Net</th><th class="px-4 py-2 text-right">Tax</th>
-            <th class="px-4 py-2 text-right">Grand Total</th><th class="px-4 py-2 text-right">Outstanding</th>
-            <th class="px-4 py-2">Status</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="row in register?.rows ?? []" :key="row.voucher_id" class="border-t border-gray-100">
-            <td class="px-4 py-1.5">{{ formatDate(row.posting_date) }}</td>
-            <td class="px-4 py-1.5">{{ row.name }}</td>
-            <td class="px-4 py-1.5">{{ row.party_name }}</td>
-            <td class="px-4 py-1.5 text-right">{{ formatNumber(row.net_total) }}</td>
-            <td class="px-4 py-1.5 text-right">{{ formatNumber(row.total_taxes_and_charges) }}</td>
-            <td class="px-4 py-1.5 text-right">{{ formatNumber(row.grand_total) }}</td>
-            <td class="px-4 py-1.5 text-right">{{ formatNumber(row.outstanding_amount) }}</td>
-            <td class="px-4 py-1.5">{{ row.status }}</td>
-          </tr>
-          <tr v-if="register && register.rows.length" class="border-t-2 border-gray-300 bg-gray-50 font-semibold">
-            <td class="px-4 py-2" colspan="3">Total ({{ register.rows.length }})</td>
-            <td class="px-4 py-2 text-right">{{ formatNumber(register.total_net) }}</td>
-            <td class="px-4 py-2 text-right">{{ formatNumber(register.total_tax) }}</td>
-            <td class="px-4 py-2 text-right">{{ formatNumber(register.total_grand) }}</td>
-            <td class="px-4 py-2 text-right">{{ formatNumber(register.total_outstanding) }}</td>
-            <td></td>
-          </tr>
-          <tr v-if="!register || !register.rows.length"><td colspan="8" class="px-4 py-8 text-center text-gray-400">
-            {{ register ? "No invoices in this period." : "Pick a date range and run." }}
-          </td></tr>
-        </tbody>
-      </table>
-    </div>
-
-    <!-- Customer / Supplier Ledger Summary -->
-    <div v-else-if="tab === 'customer-ledger' || tab === 'supplier-ledger'"
-         class="overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm">
-      <table class="min-w-full text-sm">
-        <thead class="bg-gray-50 text-left text-xs uppercase text-gray-500">
-          <tr>
-            <th class="px-4 py-2">{{ tab === 'customer-ledger' ? 'Customer' : 'Supplier' }}</th>
-            <th class="px-4 py-2 text-right">Opening</th><th class="px-4 py-2 text-right">Debit</th>
-            <th class="px-4 py-2 text-right">Credit</th><th class="px-4 py-2 text-right">Closing</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="row in ledger" :key="row.party_id" class="border-t border-gray-100">
-            <td class="px-4 py-1.5">{{ row.party_name }}</td>
-            <td class="px-4 py-1.5 text-right">{{ formatNumber(row.opening) }}</td>
-            <td class="px-4 py-1.5 text-right">{{ formatNumber(row.debit) }}</td>
-            <td class="px-4 py-1.5 text-right">{{ formatNumber(row.credit) }}</td>
-            <td class="px-4 py-1.5 text-right font-medium">{{ formatNumber(row.closing) }}</td>
-          </tr>
-          <tr v-if="!ledger.length"><td colspan="5" class="px-4 py-8 text-center text-gray-400">
-            No ledger activity in this period.
-          </td></tr>
-        </tbody>
-      </table>
-    </div>
-
-    <!-- Gross Profit (by item) -->
-    <div v-else-if="tab === 'gross-profit'"
-         class="overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm">
-      <table class="min-w-full text-sm">
-        <thead class="bg-gray-50 text-left text-xs uppercase text-gray-500">
-          <tr>
-            <th class="px-4 py-2">Item</th><th class="px-4 py-2 text-right">Qty</th>
-            <th class="px-4 py-2 text-right">Selling</th><th class="px-4 py-2 text-right">COGS</th>
-            <th class="px-4 py-2 text-right">Gross Profit</th><th class="px-4 py-2 text-right">Margin %</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="row in grossProfit?.rows ?? []" :key="row.item_name" class="border-t border-gray-100">
-            <td class="px-4 py-1.5">{{ row.item_name }}</td>
-            <td class="px-4 py-1.5 text-right">{{ formatNumber(row.qty) }}</td>
-            <td class="px-4 py-1.5 text-right">{{ formatNumber(row.selling) }}</td>
-            <td class="px-4 py-1.5 text-right" :class="Number(row.cogs) === 0 ? 'text-gray-400' : ''">{{ formatNumber(row.cogs) }}</td>
-            <td class="px-4 py-1.5 text-right font-medium">{{ formatNumber(row.gross_profit) }}</td>
-            <td class="px-4 py-1.5 text-right">{{ Number(row.margin_pct).toFixed(1) }}%</td>
-          </tr>
-          <tr v-if="grossProfit && grossProfit.rows.length" class="border-t-2 border-gray-300 bg-gray-50 font-semibold">
-            <td class="px-4 py-2">Total</td><td></td>
-            <td class="px-4 py-2 text-right">{{ formatNumber(grossProfit.total_selling) }}</td>
-            <td class="px-4 py-2 text-right">{{ formatNumber(grossProfit.total_cogs) }}</td>
-            <td class="px-4 py-2 text-right">{{ formatNumber(grossProfit.total_gross_profit) }}</td>
-            <td class="px-4 py-2 text-right">{{ Number(grossProfit.margin_pct).toFixed(1) }}%</td>
-          </tr>
-          <tr v-if="!grossProfit || !grossProfit.rows.length"><td colspan="6" class="px-4 py-8 text-center text-gray-400">
-            {{ grossProfit ? "No sales in this period." : "Pick a date range and run." }}
-          </td></tr>
-        </tbody>
-      </table>
-      <p v-if="grossProfit && grossProfit.rows.length" class="border-t border-gray-100 px-4 py-2 text-xs text-gray-400">
-        COGS uses each item's latest stock valuation. Items sold without a recorded stock cost show 0 (100% margin).
-      </p>
-    </div>
-
-    <!-- Budget Variance -->
-    <div v-else-if="tab === 'budget-variance'"
-         class="overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm">
-      <table class="min-w-full text-sm">
-        <thead class="bg-gray-50 text-left text-xs uppercase text-gray-500">
-          <tr>
-            <th class="px-4 py-2">Account</th><th class="px-4 py-2 text-right">Budget</th>
-            <th class="px-4 py-2 text-right">Actual</th><th class="px-4 py-2 text-right">Variance</th>
-            <th class="px-4 py-2 text-right">Variance %</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="row in budgetVariance" :key="row.account_id" class="border-t border-gray-100">
-            <td class="px-4 py-1.5">{{ row.account_name }}</td>
-            <td class="px-4 py-1.5 text-right">{{ formatNumber(row.budget) }}</td>
-            <td class="px-4 py-1.5 text-right">{{ formatNumber(row.actual) }}</td>
-            <td class="px-4 py-1.5 text-right" :class="Number(row.variance) < 0 ? 'font-medium text-red-700' : 'text-green-700'">
-              {{ formatNumber(row.variance) }}
-            </td>
-            <td class="px-4 py-1.5 text-right">{{ Number(row.variance_pct).toFixed(1) }}%</td>
-          </tr>
-          <tr v-if="!budgetVariance.length"><td colspan="5" class="px-4 py-8 text-center text-gray-400">
-            No submitted budgets for this fiscal year.
-          </td></tr>
-        </tbody>
-      </table>
-      <p v-if="budgetVariance.length" class="border-t border-gray-100 px-4 py-2 text-xs text-gray-400">
-        Positive variance (green) = under budget. Negative (red) = over budget.
-      </p>
-    </div>
-
-    <!-- Share Balance (cap table) -->
-    <div v-else-if="tab === 'share-balance'"
-         class="overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm">
-      <table class="min-w-full text-sm">
-        <thead class="bg-gray-50 text-left text-xs uppercase text-gray-500">
-          <tr>
-            <th class="px-4 py-2">Shareholder</th><th class="px-4 py-2">Share Type</th>
-            <th class="px-4 py-2 text-right">Shares</th><th class="px-4 py-2 text-right">% Held</th>
-            <th class="px-4 py-2 text-right">Nominal Value</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="row in shareBalance" :key="row.shareholder_id + row.share_type_id" class="border-t border-gray-100">
-            <td class="px-4 py-1.5 font-medium text-gray-900">{{ row.shareholder_name }}</td>
-            <td class="px-4 py-1.5">{{ row.share_type_name }}</td>
-            <td class="px-4 py-1.5 text-right">{{ row.no_of_shares }}</td>
-            <td class="px-4 py-1.5 text-right">{{ Number(row.percent_of_type).toFixed(2) }}%</td>
-            <td class="px-4 py-1.5 text-right">{{ formatCurrency(row.nominal_value, companyCurrency) }}</td>
-          </tr>
-          <tr v-if="!shareBalance.length"><td colspan="5" class="px-4 py-8 text-center text-gray-400">
-            No shareholdings yet. Issue shares under Share Transfer to populate the cap table.
-          </td></tr>
-        </tbody>
-      </table>
-    </div>
-
-    <!-- Share Ledger -->
-    <div v-else-if="tab === 'share-ledger'"
-         class="overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm">
-      <table class="min-w-full text-sm">
-        <thead class="bg-gray-50 text-left text-xs uppercase text-gray-500">
-          <tr>
-            <th class="px-4 py-2">Date</th><th class="px-4 py-2">Transfer</th>
-            <th class="px-4 py-2">Type</th><th class="px-4 py-2">Share Type</th>
-            <th class="px-4 py-2">From → To</th><th class="px-4 py-2 text-right">Shares</th>
-            <th class="px-4 py-2 text-right">Amount</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="row in shareLedger" :key="row.id" class="border-t border-gray-100">
-            <td class="px-4 py-1.5 text-gray-500">{{ formatDate(row.transfer_date) }}</td>
-            <td class="px-4 py-1.5">{{ row.name }}</td>
-            <td class="px-4 py-1.5">{{ row.transfer_type }}</td>
-            <td class="px-4 py-1.5">{{ row.share_type_name ?? "—" }}</td>
-            <td class="px-4 py-1.5 text-gray-500">{{ row.from_shareholder_name ?? "—" }} → {{ row.to_shareholder_name ?? "—" }}</td>
-            <td class="px-4 py-1.5 text-right">{{ row.no_of_shares }}</td>
-            <td class="px-4 py-1.5 text-right">{{ formatCurrency(row.amount, companyCurrency) }}</td>
-          </tr>
-          <tr v-if="!shareLedger.length"><td colspan="7" class="px-4 py-8 text-center text-gray-400">
-            No submitted share transfers in this period.
-          </td></tr>
-        </tbody>
-      </table>
+      </section>
     </div>
   </div>
 </template>
