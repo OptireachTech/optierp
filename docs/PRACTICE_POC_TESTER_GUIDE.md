@@ -41,7 +41,7 @@ only partner forgets, write to us.
 
 ### Get set up and bring your data across
 **Getting started** is your list. The **Next step** box at the top always shows the one thing to
-do now. Press **Go →** and you are taken to the right screen. A green bar there shows which step you
+do now. Press **Setup →** and you are taken to the right screen. A green bar there shows which step you
 are on, with **← Back to Getting started**.
 
 - Steps marked **checked automatically** turn green on their own when the work is done.
@@ -121,7 +121,7 @@ There are two kinds of client, and both appear in **Practice**:
 
 Each client has the same list as a business: a **Next step** box, the steps, Data migration,
 Tie-out and **Details**.
-- **Open books**, **Open secretarial** and **Go →** take you into that client's records.
+- **Open books**, **Open secretarial** and **Setup →** take you into that client's records.
 - A blue bar at the top always shows whose records you are in and which step you are on, with
   **← Back to client checklist**.
 - When everything is done, mark the client **Live** on the Details tab.

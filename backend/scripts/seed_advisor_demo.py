@@ -65,6 +65,8 @@ BUSINESSES = [
     {
         "org_name": "Bharat Retail Pvt Ltd", "first": "Anita", "last": "Desai", "email": f"owner@bharatretail.{DOMAIN}",
         "constitution": "company", "gstin": "27AABCB1234K1Z5", "services": ["books", "gst", "tds", "secretarial"],
+        # Moving from Tally, so its Getting started shows the import steps (Tally demo guide).
+        "source": "tally",
         "team": [{"first": "Priya", "last": "Nair", "email": f"accounts@bharatretail.{DOMAIN}", "profile": "accountant"}],
     },
     {
@@ -197,7 +199,7 @@ async def main() -> None:
             headers, _company_id, state = await _org(client, {
                 "org_type": "business", "org_name": b["org_name"], "first_name": b["first"], "last_name": b["last"],
                 "email": b["email"], "constitution": b["constitution"], "gstin": b["gstin"],
-                "services": b["services"], "source_system": "none"}, code)
+                "services": b["services"], "source_system": b.get("source", "none")}, code)
             report.append((b["org_name"], "Owner", b["email"], state))
             for m in b["team"]:
                 report.append((b["org_name"], m["profile"].capitalize(), m["email"], await _team(client, headers, m)))

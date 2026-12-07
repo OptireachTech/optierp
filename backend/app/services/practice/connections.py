@@ -12,7 +12,7 @@ and a business use:
 Consent is unchanged: nothing goes live until the business accepts, and only the
 business can end or re-scope a grant. On acceptance the practice's list gains a
 ``connected`` client automatically (``sync_connected``), which works exactly like a
-managed one: checklist, tie-out, "Go" into the books, team assignment.
+managed one: checklist, tie-out, "Setup" into the books, team assignment.
 """
 
 from __future__ import annotations

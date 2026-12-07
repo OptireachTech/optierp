@@ -61,6 +61,23 @@ Sales,,50,,900
     assert rows == [SourceRow("Cash", Decimal("250")), SourceRow("Sales", Decimal("-900"))]
 
 
+def test_tally_excel_header_with_company_name_above_closing_balance():
+    # Tally's Excel export: title rows, then "Particulars | <company>", "Closing Balance",
+    # "Debit | Credit" stacked over the same two columns.
+    rows = parse_trial_balance("tb.csv", _csv("""
+Bharat Retail Pvt Ltd
+Trial Balance
+1-Apr-25 to 31-Mar-26
+Particulars,Bharat Retail Pvt Ltd,
+,Closing Balance,
+,Debit,Credit
+Cash,"40,610.00",
+Share Capital,,"10,00,000.00"
+Grand Total,"40,610.00","10,00,000.00"
+"""))
+    assert rows == [SourceRow("Cash", Decimal("40610.00")), SourceRow("Share Capital", Decimal("-1000000.00"))]
+
+
 def test_single_balance_column_with_dr_cr_suffix():
     rows = parse_trial_balance("tb.csv", _csv("""
 Ledger Name,Closing Balance

@@ -1,6 +1,6 @@
 """The onboarding & testing checklist for one practice client.
 
-The items are **data** (``ITEMS``): which services they apply to, where "Go" leads, and
+The items are **data** (``ITEMS``): which services they apply to, where "Setup" leads, and
 either a probe (checked against the client's records, so it turns green by itself) or
 nothing (the tester answers Pass / Fail / N/A). Only manual answers are stored.
 

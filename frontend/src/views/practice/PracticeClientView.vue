@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // One practice client: the onboarding & testing checklist, the trial-balance tie-out, and
-// the client's details. "Go" on any item opens the right screen in the right place —
+// the client's details. "Setup" on any item opens the right screen in the right place —
 // the client's books (switching company) or the client's secretarial record.
 import { computed, onMounted, reactive, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
@@ -130,6 +130,27 @@ async function openSecretarial(): Promise<void> {
   if (!client.value) return;
   await store.enterSecretarial(client.value);
   void router.push("/secretarial");
+}
+
+// A business that signed up as "starting fresh" but does have old books: switch the
+// checklist to the import steps, or just open the import screen.
+const importFrom = ref("tally");
+const switching = ref(false);
+async function switchToImport(): Promise<void> {
+  if (!client.value) return;
+  switching.value = true;
+  try {
+    client.value = await store.updateClient(clientId, { source_system: importFrom.value } as Partial<PracticeClient>);
+    checklist.value = await store.checklist(clientId);
+  } catch (e) {
+    error.value = (e as ErrorEnvelope).detail ?? "Could not switch to importing";
+  } finally {
+    switching.value = false;
+  }
+}
+async function openImport(): Promise<void> {
+  await go({ key: "import_done", title: "Data imported from the old system", context: "books",
+             route: "/data-migration/imports" } as ChecklistItem);
 }
 
 async function setClientStatus(status: string): Promise<void> {
@@ -279,7 +300,7 @@ function onFile(e: Event): void {
 
 onMounted(async () => {
   // The router guard returns the session to the firm before this page opens. If we are
-  // in a client's books here, a "Go" just switched company and the page is about to be
+  // in a client's books here, a "Setup" just switched company and the page is about to be
   // navigated away from: loading now would read the firm's data in the client's tenant.
   if (store.inClientBooks) return;
   store.clearGuide(); // back on the checklist: the banner's job is done
@@ -351,7 +372,7 @@ onMounted(async () => {
             </template>
             <button v-if="canGo(nextItem)" class="rounded-md bg-primary px-4 py-2 text-sm font-medium text-white hover:opacity-90"
                     data-testid="next-go" @click="go(nextItem)">
-              {{ nextItem.context === "details" ? "Fill in →" : nextItem.context === "practice" ? "Open tie-out →" : "Go →" }}
+              {{ nextItem.context === "details" ? "Fill in →" : nextItem.context === "practice" ? "Open tie-out →" : "Setup →" }}
             </button>
           </div>
         </div>
@@ -376,6 +397,27 @@ onMounted(async () => {
 
       <!-- Checklist -->
       <div v-if="tab === 'checklist' && checklist" class="mt-6 space-y-6">
+        <!-- Starting fresh hides the import steps; this keeps import one click away. -->
+        <section v-if="client.books_company_id && (!client.source_system || client.source_system === 'none')"
+                 class="flex flex-wrap items-end gap-4 rounded-xl border border-sky-200 bg-sky-50 p-4"
+                 data-testid="switch-to-import">
+          <div class="min-w-0 flex-1">
+            <div class="text-sm font-semibold text-gray-900">Have records in Tally, Busy or other software?</div>
+            <p class="mt-0.5 text-xs text-gray-600">
+              Import them instead of typing them in. Pick the system and the checklist changes to the import
+              steps: import, check for failed rows, tie out the trial balance.
+            </p>
+          </div>
+          <select v-model="importFrom" class="form-input w-48" data-testid="import-source">
+            <option v-for="src in SOURCE_SYSTEMS.filter((s) => s.value !== 'none')" :key="src.value" :value="src.value">
+              {{ src.label }}</option>
+          </select>
+          <button class="rounded-md bg-primary px-4 py-2 text-sm font-medium text-white hover:opacity-90 disabled:opacity-50"
+                  :disabled="switching" data-testid="switch-import" @click="switchToImport">
+            {{ switching ? "Switching…" : "Import from it" }}</button>
+          <button class="text-sm text-primary hover:underline" data-testid="open-import" @click="openImport">
+            Just open Data import</button>
+        </section>
         <section v-for="sec in sections" :key="sec.name">
           <div class="mb-2 flex items-baseline justify-between">
             <h2 class="text-sm font-semibold uppercase tracking-wide text-gray-500">{{ sec.name }}</h2>
@@ -410,7 +452,7 @@ onMounted(async () => {
                 <button v-if="canGo(item)"
                         class="ml-2 rounded bg-gray-900 px-2.5 py-1 text-xs font-medium text-white hover:bg-gray-700"
                         :data-testid="`go-${item.key}`"
-                        @click="go(item)">Go →</button>
+                        @click="go(item)">Setup →</button>
               </div>
             </div>
           </div>
