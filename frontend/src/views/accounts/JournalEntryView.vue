@@ -18,7 +18,7 @@ const router = useRouter();
 const store = useAccountsStore();
 const openDetail = (row: JournalEntryListItem): void => void router.push(`/journal-entries/${row.id}`);
 const companyCurrency = useCompanyCurrency();
-const { items, total, page, pageSize, loading, fetchList, goToPage } = useList<JournalEntryListItem>("/journal-entries");
+const { error: listError, items, total, page, pageSize, loading, fetchList, goToPage } = useList<JournalEntryListItem>("/journal-entries");
 
 const showForm = ref(false);
 const postingDate = ref(new Date().toISOString().slice(0, 10));
@@ -130,7 +130,7 @@ onMounted(async () => {
       </div>
     </form>
 
-    <DataTable :columns="columns" :rows="items" :loading="loading" @row-click="openDetail">
+    <DataTable :error="listError" :columns="columns" :rows="items" :loading="loading" @row-click="openDetail">
       <template #cell-name="{ row }">
         <span class="font-medium text-primary">{{ row.name }}</span>
       </template>

@@ -3,6 +3,7 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request, Response
+from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
@@ -21,6 +22,7 @@ from app.core.security import (
     create_access_token,
     get_current_user,
     get_refresh_token_from_cookie,
+    get_tenant_db,
     hash_password,
     verify_password,
 )
@@ -353,3 +355,26 @@ async def invite_accept(
     token = await auth_sessions.issue_refresh_token(db, user.id)
     _set_refresh_cookie(response, token)
     return await _token_response(db, user, company_id)
+
+
+class DoctypePermissionsOut(BaseModel):
+    doctype: str
+    actions: list[str]
+
+
+@router.get(
+    "/permissions/{doctype}",
+    response_model=DoctypePermissionsOut,
+    summary="What I may do with a document type",
+    description="The actions (read, write, create, submit, cancel, …) the signed-in user holds on "
+    "a document type, so a screen can show only the buttons that will work.",
+)
+async def my_permissions(
+    doctype: str,
+    current_user: Annotated[CurrentUser, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_tenant_db)],
+) -> DoctypePermissionsOut:
+    from app.core.permissions import ACTIONS, has_permission  # noqa: PLC0415
+
+    allowed = [a for a in sorted(ACTIONS) if await has_permission(db, current_user, doctype, a)]
+    return DoctypePermissionsOut(doctype=doctype, actions=allowed)

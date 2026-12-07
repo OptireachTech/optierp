@@ -13,7 +13,7 @@ import ImportDataButton from "@/components/shared/ImportDataButton.vue";
 
 const router = useRouter();
 const companyCurrency = useCompanyCurrency();
-const { items, total, page, pageSize, loading, filters, fetchList, goToPage } =
+const { error: listError, items, total, page, pageSize, loading, filters, fetchList, goToPage } =
   useList<ItemListItem>("/items");
 
 const search = ref("");
@@ -55,7 +55,7 @@ onMounted(fetchList);
       </div>
     </div>
 
-    <DataTable :columns="columns" :rows="items" :loading="loading">
+    <DataTable :error="listError" :columns="columns" :rows="items" :loading="loading">
       <template #cell-item_code="{ row }">
         <button class="font-medium text-primary hover:underline" @click="open(row)">
           {{ row.item_code }}

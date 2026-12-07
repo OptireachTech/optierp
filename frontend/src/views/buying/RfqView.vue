@@ -292,7 +292,7 @@ onMounted(async () => {
           </div>
         </div>
       </div>
-      <DataTable :columns="rfqColumns" :rows="rfqList.items.value" :loading="rfqList.loading.value"
+      <DataTable :columns="rfqColumns" :rows="rfqList.items.value" :loading="rfqList.loading.value" :error="rfqList.error.value"
                  @row-click="openRfq">
         <template #cell-name="{ row }">
           <span class="font-medium text-gray-900">{{ row.name }}</span>
@@ -309,7 +309,7 @@ onMounted(async () => {
     </template>
 
     <template v-else>
-      <DataTable :columns="sqColumns" :rows="sqList.items.value" :loading="sqList.loading.value">
+      <DataTable :columns="sqColumns" :rows="sqList.items.value" :loading="sqList.loading.value" :error="sqList.error.value">
         <template #cell-name="{ row }">
           <span class="font-medium text-gray-900">{{ row.name }}</span>
         </template>

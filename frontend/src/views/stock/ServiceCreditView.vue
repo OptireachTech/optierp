@@ -11,7 +11,7 @@ import { formatQty } from "@/utils/format";
 import type { ServiceCreditListItem } from "@/types/stock";
 
 const router = useRouter();
-const { items, total, page, pageSize, loading, fetchList, goToPage } =
+const { error: listError, items, total, page, pageSize, loading, fetchList, goToPage } =
   useList<ServiceCreditListItem>("/service-credits");
 
 const columns: Column[] = [
@@ -41,7 +41,7 @@ onMounted(fetchList);
       <button class="btn-primary" @click="router.push('/service-credits/new')">New Service Credit</button>
     </div>
 
-    <DataTable :columns="columns" :rows="items" :loading="loading">
+    <DataTable :error="listError" :columns="columns" :rows="items" :loading="loading">
       <template #cell-name="{ row }">
         <button class="font-medium text-primary hover:underline" @click="open(row)">{{ row.name }}</button>
       </template>
