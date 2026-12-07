@@ -32,8 +32,13 @@ ours.
 
 ## 2. Prerequisite — isolation integrity
 
-> **Status: closed by migration `0103_rls_coverage` (Phase 0, 2026-09-15).** Left as a record of
-> what the gap was and how it was verified — see [Implementation order](#10-implementation-order).
+> **Status: closed by migration `0103_rls_coverage` (Phase 0, 2026-09-15), plus one table
+> `0103` itself missed — `quality_inspections`, closed by migration `0105_quality_inspection_rls`
+> (found and fixed while verifying Phase 1, 2026-09-17; see the correction note in
+> `docs/PRIVACY_IMPLEMENTATION_PLAN.md`'s Phase 1 completion report for the root cause — a gap in
+> what the guard test's own model imports covered, not in the migration-writing process).** Left as
+> a record of what the gap was and how it was verified — see
+> [Implementation order](#10-implementation-order).
 
 None of the access-control design matters if the tenant boundary under it leaks.
 
@@ -101,6 +106,11 @@ column and a `storage_backend` seam meant for exactly this — generalize it int
 ## 4. Access control & delegation
 
 ### Field-level sensitivity
+
+> **Status: shipped by migration `0106_field_sensitivity_rbac` (Phase 1, 2026-09-17).** Left as a
+> record of the design — see [Implementation order](#10-implementation-order) and
+> `docs/PRIVACY_IMPLEMENTATION_PLAN.md`'s Phase 1 completion report for what actually shipped and
+> its residual gaps.
 
 Current RBAC (`role_permissions`: role × doctype × action, plus `if_owner` —
 `backend/app/core/permissions.py`) is doctype-level only: a role with `read` on Customer gets every

@@ -194,7 +194,35 @@ def _find_header(rows: list[list[Any]]) -> int:
         labels = [normalise_header(c) for c in cells]
         if cells and all(isinstance(c, str) for c in cells) and len(set(labels)) == len(labels):
             return filled[0]
+
+    # ...or a one-column list: Tally's Cost Centre template is a "Name" heading
+    # over a column of names, which scores nothing on width. A column of prose
+    # looks identical, so the heading has to be one a list is actually headed
+    # by, and every filled row has to use that same single column.
+    if len(filled) >= 2:
+        columns = set()
+        for i in filled[:HEADER_SEARCH_ROWS]:
+            used = [j for j, c in enumerate(rows[i]) if c not in (None, "")]
+            if len(used) != 1:
+                break
+            columns.add(used[0])
+        else:
+            if len(columns) == 1:
+                first = rows[filled[0]][columns.pop()]
+                if isinstance(first, str) and normalise_header(first) in _LIST_HEADINGS:
+                    return filled[0]
     return -1
+
+
+#: Headings a one-column sheet can carry and still be a list of records.
+_LIST_HEADINGS = frozenset({
+    "name", "names", "symbol", "code", "alias",
+    "ledger", "ledger name", "group", "group name",
+    "item", "item name", "stock item", "stock group", "stock category",
+    "unit", "units", "uom", "godown", "godown name", "location", "warehouse",
+    "cost centre", "cost center", "cost centre name", "cost category",
+    "category", "currency", "voucher type", "employee", "employee name",
+})
 
 
 def _dedupe(headers: list[str]) -> list[str]:

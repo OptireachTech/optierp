@@ -2,7 +2,7 @@
 // and the httpOnly refresh cookie (managed by the browser).
 
 import { defineStore } from "pinia";
-import { api, setAccessToken } from "@/api/client";
+import { api, setAccessToken, setActiveCompany } from "@/api/client";
 import type { TokenResponse, User } from "@/types/core";
 
 interface AuthState {
@@ -13,6 +13,7 @@ interface AuthState {
   roles: string[];
   profile: User | null;
   initialized: boolean;
+  mustChangePassword: boolean;
 }
 
 export const useAuthStore = defineStore("auth", {
@@ -24,6 +25,7 @@ export const useAuthStore = defineStore("auth", {
     roles: [],
     profile: null,
     initialized: false,
+    mustChangePassword: false,
   }),
   getters: {
     isAuthenticated: (state) => state.userId !== null,
@@ -32,11 +34,13 @@ export const useAuthStore = defineStore("auth", {
   actions: {
     applyToken(token: TokenResponse) {
       setAccessToken(token.access_token);
+      setActiveCompany(token.company_id);
       this.userId = token.user_id;
       this.email = token.email;
       this.fullName = token.full_name;
       this.companyId = token.company_id;
       this.roles = token.roles;
+      this.mustChangePassword = !!token.must_change_password;
     },
     async login(email: string, password: string): Promise<void> {
       const resp = await api.post<TokenResponse>("/auth/login", { email, password });
@@ -57,6 +61,13 @@ export const useAuthStore = defineStore("auth", {
       const resp = await api.get<User>("/auth/me");
       this.profile = resp.data;
     },
+    async changePassword(currentPassword: string, newPassword: string): Promise<void> {
+      const resp = await api.post<TokenResponse>("/auth/change-password", {
+        current_password: currentPassword,
+        new_password: newPassword,
+      });
+      this.applyToken(resp.data);
+    },
     async switchCompany(companyId: string): Promise<void> {
       const resp = await api.post<TokenResponse>("/auth/switch-company", { company_id: companyId });
       this.applyToken(resp.data);
@@ -66,6 +77,7 @@ export const useAuthStore = defineStore("auth", {
         await api.post("/auth/logout");
       } finally {
         setAccessToken(null);
+        setActiveCompany(null);
         this.$reset();
         this.initialized = true;
       }

@@ -43,6 +43,8 @@ const METHOD_NOTE: Record<string, string> = {
   exact: "The names match character for character",
   normalised: "Match after ignoring punctuation and 'Pvt Ltd' style suffixes",
   fuzzy: "Close but not identical — worth a look",
+  suggested:
+    "A similar name already exists. It is not used unless you choose it: a new record is created otherwise",
   created: "Nothing matched; a new record will be created on import",
   manual: "You set this by hand",
 };
@@ -77,6 +79,30 @@ async function load(): Promise<void> {
     error.value = e as ErrorEnvelope;
   } finally {
     loading.value = false;
+  }
+}
+
+/** The nearest existing record auto-map found but did not bind, if any. */
+function suggestion(row: MigrationMapping): { id: string; name: string; confidence: number } | null {
+  if (row.target_id || row.match_method !== "suggested") return null;
+  const found = (row.attributes as { suggestion?: { id: string; name: string; confidence: number } } | null)
+    ?.suggestion;
+  return found ?? null;
+}
+
+async function useSuggestion(row: MigrationMapping): Promise<void> {
+  const found = suggestion(row);
+  if (!found) return;
+  saving.value = true;
+  error.value = null;
+  try {
+    await api.put(`/migration/mappings/${row.id}`, { target_doctype: row.target_doctype, target_id: found.id });
+    await load();
+    emit("changed");
+  } catch (e) {
+    error.value = e as ErrorEnvelope;
+  } finally {
+    saving.value = false;
   }
 }
 
@@ -201,6 +227,17 @@ onMounted(load);
             <td class="px-4 py-2">
               <span v-if="row.target_id" class="text-gray-800">{{ row.target_name }}</span>
               <span v-else class="text-amber-700">will be created</span>
+              <span v-if="suggestion(row)" class="mt-0.5 block text-xs text-gray-500" data-testid="mapping-suggestion">
+                similar: {{ suggestion(row)!.name }} ({{ suggestion(row)!.confidence }}%)
+                <button
+                  type="button"
+                  class="ml-1 text-blue-600 hover:underline disabled:opacity-50"
+                  :disabled="saving"
+                  @click="useSuggestion(row)"
+                >
+                  Same record
+                </button>
+              </span>
             </td>
             <td class="px-4 py-2">
               <span

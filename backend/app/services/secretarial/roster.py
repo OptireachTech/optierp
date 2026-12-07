@@ -24,7 +24,7 @@ from app.core.security import CurrentUser
 from app.models.secretarial import (
     PracticeClientIndex,
     SecretarialComplianceItem,
-    SecretarialEngagement,
+    Engagement,
     SecretarialEntity,
 )
 from app.models.secretarial.compliance import CLOSED_STATUSES
@@ -123,9 +123,9 @@ async def refresh(db: AsyncSession, company_id: uuid.UUID) -> int:
     engagements = (
         (
             await db.execute(
-                select(SecretarialEngagement).where(
-                    SecretarialEngagement.firm_company_id == company_id,
-                    SecretarialEngagement.status.in_(("pending", "active", "suspended")),
+                select(Engagement).where(
+                    Engagement.firm_company_id == company_id,
+                    Engagement.status.in_(("pending", "active", "suspended")),
                 )
             )
         )

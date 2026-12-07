@@ -9,7 +9,7 @@ import type { UserListItem } from "@/types/core";
 
 const router = useRouter();
 const { hasRole } = usePermissions();
-const { items, total, loading, filters, fetchList } = useList<UserListItem>("/users");
+const { error: listError, items, total, loading, filters, fetchList } = useList<UserListItem>("/users");
 const search = ref("");
 
 let debounce: ReturnType<typeof setTimeout> | undefined;
@@ -45,7 +45,7 @@ onMounted(() => void fetchList());
         </button>
       </div>
     </div>
-    <DataTable :columns="columns" :rows="items" :loading="loading">
+    <DataTable :error="listError" :columns="columns" :rows="items" :loading="loading">
       <template #cell-is_active="{ value }">
         <StatusBadge :status="Boolean(value)" />
       </template>

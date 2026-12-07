@@ -110,6 +110,9 @@ async def _ensure_user(db, email: str, first_name: str, company: Company, roles:
 
 
 async def main() -> None:
+    from app.core.production_guard import refuse_demo_seed  # noqa: PLC0415
+
+    refuse_demo_seed("seed_secretarial_demo")
     async with async_session_factory() as db:
         for email, first_name, company_name, roles in DEMO_USERS:
             company = await _company(db, company_name)

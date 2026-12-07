@@ -45,7 +45,7 @@ async def create_company(
     "",
     response_model=ListResponse[CompanyListItem],
     summary="List accessible companies",
-    description="Returns companies the user holds a role in (all companies for System Managers).",
+    description="Returns companies the user holds a role in (every company only for the platform admin).",
 )
 async def list_companies(
     current_user: Annotated[CurrentUser, Depends(require_permission("Company", "read"))],
@@ -86,7 +86,7 @@ async def get_company(
     current_user: Annotated[CurrentUser, Depends(require_permission("Company", "read"))],
     db: Annotated[AsyncSession, Depends(get_tenant_db)],
 ) -> CompanyResponse:
-    return CompanyResponse.model_validate(await company_service.get_company(db, company_id))
+    return CompanyResponse.model_validate(await company_service.get_company_for(db, company_id, current_user))
 
 
 @router.patch(
@@ -117,5 +117,6 @@ async def get_chart_of_accounts(
     current_user: Annotated[CurrentUser, Depends(require_permission("Account", "read"))],
     db: Annotated[AsyncSession, Depends(get_tenant_db)],
 ) -> list[AccountListItem]:
+    await company_service.get_company_for(db, company_id, current_user)
     accounts = await coa_service.get_account_tree(db, company_id)
     return [AccountListItem.model_validate(a) for a in accounts]

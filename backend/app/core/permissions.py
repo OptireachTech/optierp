@@ -21,7 +21,14 @@ from app.models.core import RolePermission, UserRole
 SUPERUSER_ROLE = "System Manager"
 
 ACTIONS = frozenset(
-    {"read", "write", "create", "delete", "submit", "cancel", "amend", "print", "email", "report"}
+    {
+        "read", "write", "create", "delete", "submit", "cancel", "amend", "print", "email", "report",
+        # Privacy Phase 2 (docs/DATA_PRIVACY_ARCHITECTURE.md §5): "view / download / export as
+        # three separate permissions" — download fetches one attachment's bytes (a presigned
+        # URL), export is the bulk multi-file endpoint. Both independent of "read", which only
+        # covers metadata.
+        "download", "export",
+    }
 )
 
 
@@ -35,6 +42,37 @@ async def get_user_roles(
     else:
         stmt = stmt.where(UserRole.company_id.is_(None))
     return list((await db.execute(stmt)).scalars().all())
+
+
+async def is_platform_admin(db: AsyncSession, user_id: uuid.UUID) -> bool:
+    """True only for a ``System Manager`` granted with ``company_id IS NULL``.
+
+    Not answerable from the token: ``CurrentUser.roles`` merges global and company-scoped
+    grants, and every company's creator holds a *company-scoped* System Manager. Anything
+    that reaches past one company — platform-wide roles, global permission rows, users of
+    other companies — must be gated on this, not on ``SUPERUSER_ROLE in user.roles``
+    (docs/SECURITY_AUDIT_2026-11-13.md C1-C3).
+    """
+    stmt = (
+        select(UserRole.user_id)
+        .where(
+            UserRole.user_id == user_id,
+            UserRole.role == SUPERUSER_ROLE,
+            UserRole.company_id.is_(None),
+        )
+        .limit(1)
+    )
+    return (await db.scalar(stmt)) is not None
+
+
+async def admin_scope(db: AsyncSession, user: CurrentUser) -> uuid.UUID | None:
+    """The company an administrative action is confined to, or ``None`` for the platform
+    admin (unconfined). Everyone else is confined to the company their token is for."""
+    if await is_platform_admin(db, user.id):
+        return None
+    if user.company_id is None:
+        raise PermissionDeniedError("An active company is required")
+    return user.company_id
 
 
 async def has_permission(
@@ -75,6 +113,47 @@ async def has_permission(
         if doc_owner is not None and doc_owner == user.id:
             return True
     return False
+
+
+async def get_field_clearance(
+    db: AsyncSession, user: CurrentUser, doctype: str
+) -> tuple[bool, bool]:
+    """(can_read_pii, can_read_restricted) — the field-level gates layered on top of
+    ``can_read`` (Section 4 / Privacy Phase 1). Independent of ``if_owner``: a field's
+    tier is a property of the column, not of who owns the specific row, so a viewer's
+    clearance is the same whether or not they're looking at their own record. OR'd
+    across every matching role row, same as ``has_permission``.
+    """
+    if SUPERUSER_ROLE in user.roles:
+        return True, True
+
+    stmt = select(RolePermission.can_read_pii, RolePermission.can_read_restricted).where(
+        RolePermission.role.in_(user.roles or [""]),
+        RolePermission.doctype == doctype,
+        (RolePermission.company_id.is_(None)) | (RolePermission.company_id == user.company_id),
+    )
+    rows = (await db.execute(stmt)).all()
+    can_read_pii = any(row[0] for row in rows)
+    can_read_restricted = any(row[1] for row in rows)
+    return can_read_pii, can_read_restricted
+
+
+def require_any_permission(*pairs: tuple[str, str]):
+    """FastAPI dependency factory: 403 unless the user holds at least one of the
+    ``(doctype, action)`` permissions. For screens two kinds of user share, e.g. the GST
+    settings a GST advisor must read but only the business may change."""
+
+    async def _check(
+        current_user: Annotated[CurrentUser, Depends(get_current_user)],
+        db: Annotated[AsyncSession, Depends(get_tenant_db)],
+    ) -> CurrentUser:
+        for doctype, action in pairs:
+            if await has_permission(db, current_user, doctype, action):
+                return current_user
+        wanted = " or ".join(f"'{a}' on {d}" for d, a in pairs)
+        raise PermissionDeniedError(f"Insufficient permissions: requires {wanted}")
+
+    return _check
 
 
 def require_permission(doctype: str, action: str):

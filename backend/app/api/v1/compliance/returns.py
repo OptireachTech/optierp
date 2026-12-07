@@ -54,7 +54,7 @@ async def _reject_if_composition(db: AsyncSession, company_id: uuid.UUID) -> Non
     "HSN summary and the document-issued summary — from submitted Sales Invoices.",
 )
 async def get_gstr1(
-    current_user: Annotated[CurrentUser, Depends(require_permission("Sales Invoice", "report"))],
+    current_user: Annotated[CurrentUser, Depends(require_permission("GST Return", "report"))],
     db: Annotated[AsyncSession, Depends(get_tenant_db)],
     from_date: date,
     to_date: date,
@@ -70,7 +70,7 @@ async def get_gstr1(
     description="The GSTR-1 return serialised to the GST portal's offline-tool JSON schema.",
 )
 async def get_gstr1_json(
-    current_user: Annotated[CurrentUser, Depends(require_permission("Sales Invoice", "report"))],
+    current_user: Annotated[CurrentUser, Depends(require_permission("GST Return", "report"))],
     db: Annotated[AsyncSession, Depends(get_tenant_db)],
     from_date: date,
     to_date: date,
@@ -89,7 +89,7 @@ async def get_gstr1_json(
     "for the first two months of a quarter under the QRMP scheme (a subset of GSTR-1).",
 )
 async def get_iff(
-    current_user: Annotated[CurrentUser, Depends(require_permission("Sales Invoice", "report"))],
+    current_user: Annotated[CurrentUser, Depends(require_permission("GST Return", "report"))],
     db: Annotated[AsyncSession, Depends(get_tenant_db)],
     from_date: date,
     to_date: date,
@@ -105,7 +105,7 @@ async def get_iff(
     description="The IFF furnished sections serialised to the GST portal's offline-tool JSON schema.",
 )
 async def get_iff_json(
-    current_user: Annotated[CurrentUser, Depends(require_permission("Sales Invoice", "report"))],
+    current_user: Annotated[CurrentUser, Depends(require_permission("GST Return", "report"))],
     db: Annotated[AsyncSession, Depends(get_tenant_db)],
     from_date: date,
     to_date: date,
@@ -124,7 +124,7 @@ async def get_iff_json(
     "unregistered persons, and §4 eligible ITC from submitted Purchase Invoices.",
 )
 async def get_gstr3b(
-    current_user: Annotated[CurrentUser, Depends(require_permission("Sales Invoice", "report"))],
+    current_user: Annotated[CurrentUser, Depends(require_permission("GST Return", "report"))],
     db: Annotated[AsyncSession, Depends(get_tenant_db)],
     from_date: date,
     to_date: date,
@@ -142,7 +142,7 @@ async def get_gstr3b(
     "levy on outward turnover plus tax on inward reverse-charge supplies. Composition dealers only.",
 )
 async def get_cmp08(
-    current_user: Annotated[CurrentUser, Depends(require_permission("Sales Invoice", "report"))],
+    current_user: Annotated[CurrentUser, Depends(require_permission("GST Return", "report"))],
     db: Annotated[AsyncSession, Depends(get_tenant_db)],
     from_date: date,
     to_date: date,
@@ -159,7 +159,7 @@ async def get_cmp08(
     "inward reverse-charge supplies, and the per-quarter (CMP-08) breakdown.",
 )
 async def get_gstr4(
-    current_user: Annotated[CurrentUser, Depends(require_permission("Sales Invoice", "report"))],
+    current_user: Annotated[CurrentUser, Depends(require_permission("GST Return", "report"))],
     db: Annotated[AsyncSession, Depends(get_tenant_db)],
     from_date: date,
     to_date: date,
@@ -177,7 +177,7 @@ async def get_gstr4(
 )
 async def reconcile_gstr2b(
     payload: Gstr2bReconRequest,
-    current_user: Annotated[CurrentUser, Depends(require_permission("Purchase Invoice", "report"))],
+    current_user: Annotated[CurrentUser, Depends(require_permission("GST Return", "report"))],
     db: Annotated[AsyncSession, Depends(get_tenant_db)],
 ) -> Gstr2bReconReport:
     company = await get_company(db, _company(current_user))

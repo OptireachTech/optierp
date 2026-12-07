@@ -51,6 +51,25 @@ async def get_db() -> AsyncIterator[AsyncSession]:
         yield session
 
 
+async def get_isolated_db() -> AsyncIterator[AsyncSession]:
+    """A session that is genuinely its own -- not the request's shared one.
+
+    ``Depends(get_db)`` is NOT enough for an endpoint that must run unscoped, and getting
+    it wrong is silent. FastAPI caches a dependency per request, and
+    ``require_permission`` (which such endpoints still use to authenticate) depends on
+    ``get_tenant_db``, which depends on ``get_db``. So a plain ``Depends(get_db)`` on the
+    endpoint returns **the same session, already scoped to the caller's tenant**.
+
+    That broke the engagement handshake in production while passing every ordinary
+    integration test: the test schema has no RLS policies, so a wrongly-scoped session
+    still saw everything. It was found by running the delegation suite against a
+    migrated database as the restricted application role (tests/rls). Use this for any
+    endpoint that has to look a row up *before* it knows which tenant it belongs to.
+    """
+    async with async_session_factory() as session:
+        yield session
+
+
 def _arm_company_context(session: AsyncSession) -> None:
     """Re-apply the tenant GUC at the start of every transaction of this session.
 

@@ -10,6 +10,7 @@ additionally carry a "jti", checked against the ``refresh_tokens`` table
 (``app/services/auth_sessions.py``) on every use — see Privacy Phase 0.
 """
 
+import contextvars
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
@@ -25,6 +26,18 @@ from app.core.database import get_db, set_company_context
 from app.core.exceptions import AuthenticationError
 
 _bearer = HTTPBearer(auto_error=False)
+
+# The identity of whoever is driving the current request, published by
+# ``get_tenant_db``. Read by ``services.secretarial.common`` to narrow queries to
+# the entities a delegated user was actually granted (plan §8.1) — a contextvar
+# rather than a parameter because that enforcement has to hold at ~40 call sites,
+# and the one a future caller forgets to pass is exactly the one that matters.
+#
+# Default ``None`` means "no request context": background jobs, seed scripts and
+# direct service calls in tests, none of which are narrowed.
+current_user_var: contextvars.ContextVar["CurrentUser | None"] = contextvars.ContextVar(
+    "current_user", default=None
+)
 
 
 # --- Passwords ---------------------------------------------------------------
@@ -56,8 +69,17 @@ def _create_token(claims: dict[str, Any], expires_delta: timedelta, token_type: 
 
 
 def create_access_token(
-    user_id: uuid.UUID, email: str, company_id: uuid.UUID | None, roles: list[str]
+    user_id: uuid.UUID,
+    email: str,
+    company_id: uuid.UUID | None,
+    roles: list[str],
+    acting_company_id: uuid.UUID | None = None,
 ) -> str:
+    """``acting_company_id`` is the firm a delegated user is working *from*, set only
+    when ``company_id`` is a tenant they reached through an engagement rather than
+    their own. It is an identity fact, not a permission: nothing widens because it
+    is present — it exists so the audit trail can record all three of who acted,
+    from which firm, and on whose data (plan §2.2)."""
     settings = get_settings()
     return _create_token(
         {
@@ -65,6 +87,7 @@ def create_access_token(
             "email": email,
             "company_id": str(company_id) if company_id else None,
             "roles": roles,
+            "acting_company_id": str(acting_company_id) if acting_company_id else None,
         },
         timedelta(minutes=settings.access_token_expire_minutes),
         "access",
@@ -111,6 +134,11 @@ class CurrentUser:
             uuid.UUID(payload["company_id"]) if payload.get("company_id") else None
         )
         self.roles: list[str] = payload.get("roles", [])
+        # Null for an ordinary session. Set only while a delegated user is inside a
+        # client's tenant — see create_access_token.
+        self.acting_company_id: uuid.UUID | None = (
+            uuid.UUID(payload["acting_company_id"]) if payload.get("acting_company_id") else None
+        )
 
 
 async def get_current_user(
@@ -122,10 +150,48 @@ async def get_current_user(
 
 
 async def get_tenant_db(
+    request: Request,
     current_user: Annotated[CurrentUser, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> AsyncSession:
-    """Session with the RLS tenant context applied for the active company."""
+    """Session with the RLS tenant context applied for the active company.
+
+    Publishes the acting firm two ways, which is not redundancy — the two readers
+    cannot both use the same one:
+
+    * ``audit.acting_company_var`` (a contextvar) is read by ``log_audit`` deep in
+      the service layer, in the same task, so every audit entry carries the firm
+      without each of ~140 call sites passing it.
+    * ``request.state`` is read by the delegated-read middleware in ``app.main``.
+      It *cannot* use the contextvar: Starlette's ``BaseHTTPMiddleware`` runs
+      ``call_next`` in a separate task, so a contextvar set down here does not
+      propagate back up after the response — it reads as ``None`` there, silently.
+
+    ``services.audit`` is imported inside the function because it imports the ORM
+    models, and ``core.security`` is imported early enough that doing it at module
+    scope would be a cycle.
+    """
+    from app.core.permissions import get_user_roles
+    from app.services.audit import acting_company_var
+
+    # The token's roles are a snapshot from when it was issued (it lives 15 minutes).
+    # Access can end sooner: a business ends a practice's access, a partner removes a
+    # staff member, an end date passes. So the roles every permission check uses are
+    # re-read here, once per request, and a token for a company the user no longer holds
+    # any role in stops working at once. 401 rather than 403: the client then refreshes,
+    # finds the visit's grant gone, and steps back into the user's own company.
+    # ``user_roles`` carries no RLS, so this read needs no tenant context.
+    roles = await get_user_roles(db, current_user.id, current_user.company_id)
+    if current_user.company_id is not None and not roles:
+        raise AuthenticationError(
+            "Your access to this organisation has ended.", code="ERR_COMPANY_ACCESS_ENDED"
+        )
+    current_user.roles = roles
+
+    current_user_var.set(current_user)
+    acting_company_var.set(current_user.acting_company_id)
+    request.state.current_user = current_user
+    request.state.acting_company_id = current_user.acting_company_id
     await set_company_context(db, current_user.company_id)
     return db
 

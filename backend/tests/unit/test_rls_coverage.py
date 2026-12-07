@@ -39,6 +39,7 @@ RENAMED_TABLES = {
     "tally_imports": "migration_imports",
     "tally_mappings": "migration_mappings",
     "tally_imported_documents": "migration_imported_documents",
+    "secretarial_files": "attachments",
 }
 
 

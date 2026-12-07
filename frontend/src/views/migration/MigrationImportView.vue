@@ -36,6 +36,8 @@ const file = ref<File | null>(null);
 const fTitle = ref("");
 const fOpeningDate = ref("");
 const fSubmit = ref(true);
+// Tally lets stock go below zero; OptiERP refuses unless this import is allowed to.
+const fNegativeStock = ref(false);
 
 const canUpload = computed(() => !!file.value && !uploading.value);
 
@@ -89,7 +91,7 @@ async function upload(): Promise<void> {
         content_base64: await readBase64(file.value),
         title: fTitle.value || file.value.name,
         opening_date: fOpeningDate.value || null,
-        options: { submit_vouchers: fSubmit.value },
+        options: { submit_vouchers: fSubmit.value, allow_negative_stock: fNegativeStock.value },
       })
     ).data;
     if (focusEntities.value.length) {
@@ -258,10 +260,17 @@ onMounted(load);
           </label>
           <input v-model="fOpeningDate" type="date" class="form-input" />
         </div>
-        <div class="flex items-end">
+        <div class="flex flex-col justify-end gap-1">
           <label class="flex items-center gap-2 text-sm text-gray-700">
             <input v-model="fSubmit" type="checkbox" />
             Submit vouchers on import (posts GL &amp; stock)
+          </label>
+          <label
+            class="flex items-center gap-2 text-sm text-gray-700"
+            title="Tally allows negative stock; without this, a voucher that takes more than is in the godown fails"
+          >
+            <input v-model="fNegativeStock" type="checkbox" data-testid="allow-negative-stock" />
+            Let stock go below zero (as Tally allows)
           </label>
         </div>
       </div>

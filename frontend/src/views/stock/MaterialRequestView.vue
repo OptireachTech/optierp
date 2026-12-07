@@ -14,7 +14,7 @@ import type { MaterialRequestListItem } from "@/types/stock";
 
 const router = useRouter();
 const route = useRoute();
-const { items, total, page, pageSize, loading, fetchList, goToPage } =
+const { error: listError, items, total, page, pageSize, loading, fetchList, goToPage } =
   useList<MaterialRequestListItem>("/material-requests");
 const error = ref<ErrorEnvelope | null>(null);
 // Confirmation banner when redirected from Reorder. Kept in sync with the query
@@ -74,7 +74,7 @@ onMounted(fetchList);
     </div>
     <p v-if="error" class="mb-2 text-sm text-red-600">{{ error.detail }}</p>
 
-    <DataTable :columns="columns" :rows="items" :loading="loading">
+    <DataTable :error="listError" :columns="columns" :rows="items" :loading="loading">
       <template #cell-name="{ row }">
         <button class="font-medium text-primary hover:underline" @click="open(row)">{{ row.name }}</button>
       </template>

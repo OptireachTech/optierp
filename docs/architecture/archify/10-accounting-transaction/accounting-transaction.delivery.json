@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "ece3fa6d-fc71-448c-8e0f-7f51217cb38f",
+  "status": "current",
+  "command": "deliver",
+  "type": "sequence",
+  "input": "C:\\Users\\Milin\\Desktop\\OptiReach\\optierp-mig\\docs\\architecture\\archify\\10-accounting-transaction\\candidate.json",
+  "output": "C:\\Users\\Milin\\Desktop\\OptiReach\\optierp-mig\\docs\\architecture\\archify\\10-accounting-transaction\\accounting-transaction.html",
+  "specification": {
+    "sha256": "fef5cc154e939d315f22405c327c194a6c33817d26fbb1cfc71e8e5c9be022af",
+    "bytes": 7936
+  },
+  "artifact": {
+    "sha256": "3de6eb816c21309ad9fd7aa547c22d2501dd0c719066618e159f175db6b2f590",
+    "bytes": 764385
+  }
+}

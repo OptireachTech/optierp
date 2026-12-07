@@ -3,19 +3,50 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request, Response
+from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
-from app.core.exceptions import PermissionDeniedError
+from app.core.exceptions import AppError, AuthenticationError, PermissionDeniedError, ValidationError
 from app.core.permissions import get_user_roles
-from app.core.rate_limit import rate_limit_login, rate_limit_refresh
-from app.core.security import CurrentUser, create_access_token, get_current_user, get_refresh_token_from_cookie
-from app.core.database import get_db
+from app.core.rate_limit import (
+    check_account_lockout,
+    clear_login_failures,
+    rate_limit_email_link,
+    rate_limit_login,
+    rate_limit_refresh,
+    record_login_failure,
+)
+from app.core.security import (
+    CurrentUser,
+    create_access_token,
+    get_current_user,
+    get_refresh_token_from_cookie,
+    get_tenant_db,
+    hash_password,
+    verify_password,
+)
+from app.core.database import async_session_factory, get_db, get_isolated_db, set_company_context
 from app.models.core import User
-from app.schemas.auth import LoginRequest, SwitchCompanyRequest, TokenResponse
+from app.schemas.auth import (
+    AcceptInviteIn,
+    ChangePasswordRequest,
+    ForgotPasswordIn,
+    LinkEmailOut,
+    LinkTokenIn,
+    LoginRequest,
+    ResetPasswordIn,
+    SentOut,
+    SwitchCompanyRequest,
+    TeamInvitePreviewOut,
+    TokenResponse,
+)
 from app.schemas.common import MessageResponse
+from app.schemas.organisation import SignupIn, SignupOptions
 from app.schemas.core import UserResponse
-from app.services import auth_sessions, user as user_service
+from app.services import account_links, auth_sessions, user as user_service
+from app.services import organisation as organisation_service
+from app.services.secretarial import engagement as engagement_service
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -33,18 +64,83 @@ def _set_refresh_cookie(response: Response, token: str) -> None:
     )
 
 
-async def _token_response(db: AsyncSession, user: User, company_id) -> TokenResponse:
+async def _company_for_session(db: AsyncSession, user: User, requested) -> object:
+    """The company a new session is scoped to.
+
+    The token's ``company_id`` is what ``get_tenant_db`` hands to RLS, so it must be a
+    company the user actually holds a role in. A company asked for explicitly without
+    one is refused (as ``/switch-company`` already did); a stale *default* company falls
+    back to no company rather than a token that is inside it with no roles
+    (docs/SECURITY_AUDIT_2026-11-13.md C1).
+    """
+    company_id = requested or user.default_company_id
+    if company_id is None or await get_user_roles(db, user.id, company_id):
+        return company_id
+    if requested:
+        raise PermissionDeniedError("You do not have access to this company")
+    return None
+
+
+async def _token_response(
+    db: AsyncSession, user: User, company_id, acting_company_id=None
+) -> TokenResponse:
     roles = await get_user_roles(db, user.id, company_id)
     settings = get_settings()
     return TokenResponse(
-        access_token=create_access_token(user.id, user.email, company_id, roles),
+        access_token=create_access_token(user.id, user.email, company_id, roles, acting_company_id),
         expires_in=settings.access_token_expire_minutes * 60,
         user_id=user.id,
         email=user.email,
         full_name=user.full_name,
         company_id=company_id,
         roles=roles,
+        must_change_password=bool(getattr(user, "must_change_password", False)),
     )
+
+
+@router.get(
+    "/signup-options",
+    response_model=SignupOptions,
+    summary="Whether self sign-up is open",
+    description="Public. `code_required` means the sign-up form must ask for a sign-up code.",
+)
+async def signup_options() -> SignupOptions:
+    open_, code_required = organisation_service.signup_options()
+    return SignupOptions(open=open_, code_required=code_required)
+
+
+@router.post(
+    "/signup",
+    response_model=TokenResponse,
+    status_code=201,
+    summary="Create an organisation and sign in",
+    description="Public. Creates a business or a practice (CA / CS / both) with its first "
+    "administrator, then signs them in exactly like `/login`. Gated by SIGNUP_ENABLED and, "
+    "when set, SIGNUP_CODE.",
+    dependencies=[Depends(rate_limit_login)],
+)
+async def signup(
+    payload: SignupIn, response: Response, db: Annotated[AsyncSession, Depends(get_db)]
+) -> TokenResponse:
+    user, company = await organisation_service.signup(db, payload)
+    if payload.practice_invite_token:
+        # Signed up from a business's invitation: take its request into this practice's inbox.
+        # A request that closed meanwhile does not undo the sign-up; the invite page says why.
+        try:
+            await organisation_service.claim_practice_invite(payload.practice_invite_token, user, company.id)
+        except AppError:
+            pass
+    if user.email_verified_at is None:
+        # Its own unscoped session: the token belongs to no company. A failed send never
+        # undoes the sign-up; the banner in the app offers the link again.
+        try:
+            async with async_session_factory() as session:
+                await account_links.send_verification(session, user.id, force=True)
+        except Exception:  # noqa: BLE001
+            pass
+    token = await auth_sessions.issue_refresh_token(db, user.id)
+    _set_refresh_cookie(response, token)
+    return await _token_response(db, user, company.id)
 
 
 @router.post(
@@ -58,8 +154,14 @@ async def _token_response(db: AsyncSession, user: User, company_id) -> TokenResp
 async def login(
     payload: LoginRequest, response: Response, db: Annotated[AsyncSession, Depends(get_db)]
 ) -> TokenResponse:
-    user = await user_service.authenticate(db, payload.email, payload.password)
-    company_id = payload.company_id or user.default_company_id
+    await check_account_lockout(payload.email)
+    try:
+        user = await user_service.authenticate(db, payload.email, payload.password)
+    except AuthenticationError:
+        await record_login_failure(payload.email)
+        raise
+    await clear_login_failures(payload.email)
+    company_id = await _company_for_session(db, user, payload.company_id)
     token = await auth_sessions.issue_refresh_token(db, user.id)
     _set_refresh_cookie(response, token)
     return await _token_response(db, user, company_id)
@@ -82,7 +184,36 @@ async def refresh(
     new_token, user_id = await auth_sessions.rotate_refresh_token(db, refresh_token)
     user = await user_service.get_user(db, user_id)
     _set_refresh_cookie(response, new_token)
-    return await _token_response(db, user, user.default_company_id)
+    return await _token_response(db, user, await _company_for_session(db, user, None))
+
+
+@router.post(
+    "/change-password",
+    response_model=TokenResponse,
+    summary="Change your own password",
+    description="Needs the current password. Signs the account out everywhere else (every "
+    "other refresh token is revoked) and returns a fresh session for this one. Clears "
+    "`must_change_password`.",
+    dependencies=[Depends(rate_limit_login)],
+)
+async def change_password(
+    payload: ChangePasswordRequest,
+    response: Response,
+    current_user: Annotated[CurrentUser, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> TokenResponse:
+    user = await user_service.get_user(db, current_user.id)
+    if not verify_password(payload.current_password, user.hashed_password):
+        raise ValidationError("Your current password is not right", field="current_password")
+    if payload.new_password == payload.current_password:
+        raise ValidationError("Choose a password different from the current one", field="new_password")
+    user.hashed_password = hash_password(payload.new_password)
+    user.must_change_password = False
+    await auth_sessions.revoke_all_for_user(db, user.id, reason="password_changed")
+    await db.commit()
+    token = await auth_sessions.issue_refresh_token(db, user.id)
+    _set_refresh_cookie(response, token)
+    return await _token_response(db, user, current_user.company_id, current_user.acting_company_id)
 
 
 @router.post(
@@ -136,6 +267,14 @@ async def switch_company(
     roles = await get_user_roles(db, user.id, payload.company_id)
     if not roles:
         raise PermissionDeniedError("You do not have access to this company")
+
+    # Is this a delegated visit? Answered inside the target's own RLS context,
+    # which is where the engagement is visible — and which this session is about to
+    # be scoped to anyway. `refresh_tokens` carries no RLS, so rotating below is
+    # unaffected by the context being set here.
+    await set_company_context(db, payload.company_id)
+    acting_company_id = await engagement_service.acting_firm_for(db, user.id, payload.company_id)
+
     # Rotate rather than mint alongside: the old refresh token's session is
     # over from the caller's perspective, and leaving it live would mean two
     # concurrently valid refresh tokens for what feels like one session.
@@ -144,4 +283,98 @@ async def switch_company(
         await auth_sessions.revoke_refresh_token(db, old_token)
     new_token = await auth_sessions.issue_refresh_token(db, user.id)
     _set_refresh_cookie(response, new_token)
-    return await _token_response(db, user, payload.company_id)
+    return await _token_response(db, user, payload.company_id, acting_company_id)
+
+
+# --- emailed account links (docs/CA_CS_ADVISOR_CONSENT_PLAN.md, Phase 4) -------------------
+#
+# The token travels in the request body, never in a URL. The public routes never say
+# whether an address has an account.
+
+Isolated = Annotated[AsyncSession, Depends(get_isolated_db)]
+
+
+@router.post("/verify-email", response_model=LinkEmailOut, summary="Confirm your email address",
+             description="Public. The link from the confirmation email. Opening it again after it worked "
+             "still says the address is confirmed.")
+async def verify_email(payload: LinkTokenIn, request: Request, db: Isolated) -> LinkEmailOut:
+    await rate_limit_email_link(request, payload.token)
+    return LinkEmailOut(email=await account_links.verify(db, payload.token, request))
+
+
+@router.post("/verify-email/resend", response_model=SentOut, summary="Email me the confirmation link again",
+             description="Signed in. Earlier links stop working. Nothing is sent if the address is confirmed.")
+async def resend_verification(
+    current_user: Annotated[CurrentUser, Depends(get_current_user)], db: Isolated
+) -> SentOut:
+    return SentOut(sent=await account_links.send_verification(db, current_user.id))
+
+
+@router.post("/forgot-password", response_model=MessageResponse, summary="Email me a password reset link",
+             description="Public. Always answers the same, whether or not the address has an account. The link "
+             "works once, for one hour.", dependencies=[Depends(rate_limit_login)])
+async def forgot_password(payload: ForgotPasswordIn, db: Isolated) -> MessageResponse:
+    await account_links.request_reset(db, str(payload.email))
+    return MessageResponse(message="If an account uses this address, we have emailed it a link to reset the password.")
+
+
+@router.post("/reset-password/resolve", response_model=LinkEmailOut, summary="Which account a reset link is for",
+             description="Public. The address, masked, if the link is still usable.")
+async def reset_password_resolve(payload: LinkTokenIn, request: Request, db: Isolated) -> LinkEmailOut:
+    await rate_limit_email_link(request, payload.token)
+    return LinkEmailOut(email=await account_links.reset_preview(db, payload.token))
+
+
+@router.post("/reset-password", response_model=LinkEmailOut, summary="Choose a new password from the link",
+             description="Public, with the emailed link. Signs the account out everywhere; sign in with the new "
+             "password.")
+async def reset_password(payload: ResetPasswordIn, request: Request, db: Isolated) -> LinkEmailOut:
+    await rate_limit_email_link(request, payload.token)
+    email = await account_links.reset(db, payload.token, payload.new_password, request)
+    await clear_login_failures(email)
+    return LinkEmailOut(email=email)
+
+
+@router.post("/invite/resolve", response_model=TeamInvitePreviewOut, summary="What a team invitation is for",
+             description="Public. The organisation, who invited you, and the address it was sent to.")
+async def invite_resolve(payload: LinkTokenIn, request: Request, db: Isolated) -> TeamInvitePreviewOut:
+    await rate_limit_email_link(request, payload.token)
+    return TeamInvitePreviewOut(**await account_links.invite_preview(db, payload.token, request))
+
+
+@router.post("/invite/accept", response_model=TokenResponse, summary="Accept a team invitation",
+             description="Public, with the emailed link. Sets your password and signs you in, exactly like "
+             "`/login`.")
+async def invite_accept(
+    payload: AcceptInviteIn, request: Request, response: Response, db: Isolated
+) -> TokenResponse:
+    await rate_limit_email_link(request, payload.token)
+    user = await account_links.accept_invite(db, payload.token, payload.password, request)
+    user = await user_service.get_user(db, user.id)
+    company_id = await _company_for_session(db, user, None)
+    token = await auth_sessions.issue_refresh_token(db, user.id)
+    _set_refresh_cookie(response, token)
+    return await _token_response(db, user, company_id)
+
+
+class DoctypePermissionsOut(BaseModel):
+    doctype: str
+    actions: list[str]
+
+
+@router.get(
+    "/permissions/{doctype}",
+    response_model=DoctypePermissionsOut,
+    summary="What I may do with a document type",
+    description="The actions (read, write, create, submit, cancel, …) the signed-in user holds on "
+    "a document type, so a screen can show only the buttons that will work.",
+)
+async def my_permissions(
+    doctype: str,
+    current_user: Annotated[CurrentUser, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_tenant_db)],
+) -> DoctypePermissionsOut:
+    from app.core.permissions import ACTIONS, has_permission  # noqa: PLC0415
+
+    allowed = [a for a in sorted(ACTIONS) if await has_permission(db, current_user, doctype, a)]
+    return DoctypePermissionsOut(doctype=doctype, actions=allowed)

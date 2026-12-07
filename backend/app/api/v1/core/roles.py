@@ -5,7 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.permissions import require_permission
+from app.core.permissions import admin_scope, require_permission
 from app.core.security import CurrentUser, get_tenant_db
 from app.schemas.core import (
     RoleCreate,
@@ -59,7 +59,8 @@ async def upsert_role_permission(
     current_user: Annotated[CurrentUser, Depends(require_permission("Role", "write"))],
     db: Annotated[AsyncSession, Depends(get_tenant_db)],
 ) -> RolePermissionResponse:
-    perm = await settings_service.upsert_role_permission(db, payload, current_user)
+    scope = await admin_scope(db, current_user)
+    perm = await settings_service.upsert_role_permission(db, payload, current_user, scope)
     return RolePermissionResponse.model_validate(perm)
 
 
@@ -74,5 +75,5 @@ async def list_role_permissions(
     db: Annotated[AsyncSession, Depends(get_tenant_db)],
     role: Annotated[str | None, Query()] = None,
 ) -> list[RolePermissionResponse]:
-    perms = await settings_service.list_role_permissions(db, role)
+    perms = await settings_service.list_role_permissions(db, role, await admin_scope(db, current_user))
     return [RolePermissionResponse.model_validate(p) for p in perms]

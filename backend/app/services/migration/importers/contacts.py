@@ -256,7 +256,9 @@ async def import_addresses(context: ImportContext, records: list[MigrationStagin
                 party_type=party_type,
                 party_id=party_id,
                 party_name=party_name or "",
-                title=attention or party_name,
+                # A party's second and third addresses need titles of their own
+                # ("National Traders - Address no.2"), or they read as copies.
+                title=text_of(data, "ADDRESSTITLE") or attention or party_name,
                 lines=lines,
                 address_type=ADDRESS_TYPES.get(
                     (text_of(data, "ADDRESSTYPE") or "").strip().casefold(), "Billing"
@@ -270,6 +272,11 @@ async def import_addresses(context: ImportContext, records: list[MigrationStagin
             if address is None:
                 context.skip(record, "The address row has no address to import")
                 continue
+            # Resolve the name on the mapping screen too, or every imported
+            # address is counted there as "unmapped" for ever.
+            await context.book.bind(
+                context.db, "address", (record.source_name or "").strip(), address.id, address.address_title
+            )
 
             # A phone on an address sheet belongs to the party, and Address has
             # nowhere to keep it. Rather than drop it, it becomes the party's
@@ -327,4 +334,5 @@ async def import_contacts(context: ImportContext, records: list[MigrationStaging
             label = " ".join(
                 part for part in (contact.first_name, contact.last_name) if part
             )
+            await context.book.bind(context.db, "contact", (record.source_name or "").strip(), contact.id, label)
             context.created(record, "Contact", contact.id, label)

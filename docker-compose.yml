@@ -1,4 +1,10 @@
 # Local development stack: PostgreSQL + Redis + backend + frontend (Section 9, rule 11)
+#
+# DEVELOPMENT ONLY. Every credential below is a published default. Infrastructure ports
+# bind to 127.0.0.1 so they are not reachable from the network (audit M1); the backend
+# (8000) and frontend (8080) stay on all interfaces for testing from other devices.
+# With ENVIRONMENT=production the backend refuses to start on any of these defaults
+# (app/core/production_guard.py), and the demo seeders refuse to run.
 services:
   postgres:
     image: postgres:16-alpine
@@ -6,7 +12,7 @@ services:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./infra/init-db.sql:/docker-entrypoint-initdb.d/init-db.sql:ro
@@ -19,14 +25,37 @@ services:
   redis:
     image: redis:7-alpine
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"  # no password in dev: never expose it beyond this machine
 
   # Dev mail catcher: backend SMTP points here; view sent mail at http://localhost:8025
   mailhog:
     image: mailhog/mailhog
     ports:
-      - "1025:1025"  # SMTP
-      - "8025:8025"  # web UI
+      - "127.0.0.1:1025:1025"  # SMTP
+      - "127.0.0.1:8025:8025"  # web UI
+
+  # S3-compatible object storage for attachments (Privacy Phase 2). Console at
+  # http://localhost:9001 (same creds as MINIO_ROOT_USER/PASSWORD below). Production
+  # points OBJECT_STORAGE_* at a real S3-compatible endpoint instead — same client code.
+  minio:
+    # MinIO stopped publishing to Docker Hub (Oct 2025) — quay.io carries the
+    # identical images. See https://github.com/watercrawl/WaterCrawl/issues/231
+    # and similar reports across many other projects' docker-compose files.
+    image: quay.io/minio/minio
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: "minioadmin"
+      MINIO_ROOT_PASSWORD: "minioadmin"
+    ports:
+      - "127.0.0.1:9000:9000"  # S3 API
+      - "127.0.0.1:9001:9001"  # web console
+    volumes:
+      - miniodata:/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
 
   backend:
     build: ./backend
@@ -38,6 +67,10 @@ services:
       ALLOWED_ORIGINS: "http://localhost:5173,http://localhost:8080"
       REFRESH_COOKIE_SECURE: "false"
       ENVIRONMENT: "development"
+      # Only nginx (the frontend service's fixed address below) may set the client IP via
+      # X-Forwarded-For. Requests to the published :8000 arrive from the Docker gateway,
+      # are not trusted, and cannot spoof it. Audit H2.
+      TRUSTED_PROXY_IPS: "172.28.0.10"
       # Email → Mailhog (dev). Swap for a real provider (SES/SendGrid) in prod.
       SMTP_HOST: "mailhog"
       SMTP_PORT: "1025"
@@ -58,6 +91,16 @@ services:
       OCR_API_KEY: "${OCR_API_KEY:-}"
       OCR_API_BASE: "${OCR_API_BASE:-https://api.openai.com/v1}"
       OCR_MODEL: "${OCR_MODEL:-gpt-4o-mini}"
+      # Set true locally to log the model's raw reply before parsing/matching.
+      OCR_LOG_RAW_RESPONSE: "${OCR_LOG_RAW_RESPONSE:-false}"
+      # Object storage (Privacy Phase 2 — attachments). Internal vs. public endpoint:
+      # the backend reaches MinIO over the compose network at "minio", but a presigned
+      # URL has to be signed for whatever host the browser can actually hit.
+      OBJECT_STORAGE_ENDPOINT_URL: "http://minio:9000"
+      OBJECT_STORAGE_PUBLIC_ENDPOINT_URL: "http://localhost:9000"
+      OBJECT_STORAGE_ACCESS_KEY: "minioadmin"
+      OBJECT_STORAGE_SECRET_KEY: "minioadmin"
+      OBJECT_STORAGE_BUCKET: "optireach-attachments"
     ports:
       - "8000:8000"
     depends_on:
@@ -67,6 +110,8 @@ services:
         condition: service_started
       mailhog:
         condition: service_started
+      minio:
+        condition: service_healthy
     # SEED_DEMO=true runs the showcase seeder, which already includes the
     # bootstrap (masters + admin) and statutory packs as its first two steps and
     # skips whatever is already seeded. Otherwise fall back to bootstrap only.
@@ -97,9 +142,23 @@ services:
     build: ./frontend
     ports:
       - "8080:80"
+    networks:
+      default:
+        # Fixed so the backend can trust exactly this address (TRUSTED_PROXY_IPS).
+        ipv4_address: 172.28.0.10
     depends_on:
       backend:
         condition: service_healthy
 
+# A fixed subnet so nginx can have a fixed address the backend trusts (audit H2).
+# Changing this on an existing stack needs `docker compose down` once: compose will not
+# alter the subnet of a network that already exists.
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.28.0.0/24
+
 volumes:
   pgdata:
+  miniodata:

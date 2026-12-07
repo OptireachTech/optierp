@@ -6,6 +6,7 @@ from decimal import Decimal
 
 from pydantic import BaseModel, Field
 
+from app.core.sensitivity import pii_field
 from app.schemas.common import DocumentMeta, ORMModel
 
 from app.schemas.accounts.common import TaxRowIn
@@ -14,7 +15,7 @@ class CustomerCreate(BaseModel):
     customer_name: str = Field(min_length=1, max_length=140)
     customer_type: str = "Company"
     tax_id: str | None = None
-    email_id: str | None = None
+    email_id: str | None = pii_field(default=None)
     default_currency: str | None = None
     receivable_account_id: uuid.UUID | None = None
     credit_limit: Decimal | None = None
@@ -25,7 +26,7 @@ class CustomerResponse(DocumentMeta):
     customer_name: str
     customer_type: str
     tax_id: str | None
-    email_id: str | None
+    email_id: str | None = pii_field()
     default_currency: str | None
     receivable_account_id: uuid.UUID | None
     credit_limit: Decimal | None
@@ -42,22 +43,26 @@ class SupplierCreate(BaseModel):
     supplier_name: str = Field(min_length=1, max_length=140)
     supplier_type: str = "Company"
     tax_id: str | None = None
-    email_id: str | None = None
+    email_id: str | None = pii_field(default=None)
     default_currency: str | None = None
     payable_account_id: uuid.UUID | None = None
     tax_category_id: uuid.UUID | None = None
+    msme_category: str | None = Field(default=None, pattern="^(Micro|Small|Medium)$")
+    udyam_number: str | None = Field(default=None, pattern=r"^UDYAM-[A-Z]{2}-\d{2}-\d{7}$")
 
 
 class SupplierResponse(DocumentMeta):
     supplier_name: str
     supplier_type: str
     tax_id: str | None
-    email_id: str | None
+    email_id: str | None = pii_field()
     default_currency: str | None
     payable_account_id: uuid.UUID | None
     tax_category_id: uuid.UUID | None
     payment_terms_template_id: uuid.UUID | None = None
     supplier_group_id: uuid.UUID | None = None
+    msme_category: str | None = None
+    udyam_number: str | None = None
     notes: str | None = None
     disabled: bool
     company_id: uuid.UUID
@@ -104,7 +109,7 @@ class PaymentRequestListItem(ORMModel):
 class AccountCreate(BaseModel):
     account_name: str = Field(min_length=1, max_length=140)
     parent_account_id: uuid.UUID
-    account_number: str | None = None
+    account_number: str | None = pii_field(default=None)
     account_type: str | None = None
     cm_class: str | None = None
     is_group: bool = False
@@ -113,7 +118,7 @@ class AccountCreate(BaseModel):
 
 class AccountResponse(DocumentMeta):
     account_name: str
-    account_number: str | None
+    account_number: str | None = pii_field()
     parent_account_id: uuid.UUID | None
     root_type: str
     report_type: str
@@ -133,7 +138,7 @@ class AccountUpdate(BaseModel):
     path to descendants in the service."""
 
     account_name: str | None = Field(default=None, min_length=1, max_length=140)
-    account_number: str | None = None
+    account_number: str | None = pii_field(default=None)
     account_type: str | None = None
     cm_class: str | None = None
     account_currency: str | None = None

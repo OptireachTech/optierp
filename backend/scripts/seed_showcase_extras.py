@@ -1017,6 +1017,9 @@ SECTIONS = [
 
 
 async def main() -> None:
+    from app.core.production_guard import refuse_demo_seed  # noqa: PLC0415
+
+    refuse_demo_seed("seed_showcase_extras")
     failures = 0
     for name, fn in SECTIONS:
         # one session per section: a rollback in one must not poison the next

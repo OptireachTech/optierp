@@ -380,6 +380,7 @@ const ACCOUNTING: WorkspaceConfig = {
       items: [
         { label: "Bank", to: "/m/bank" },
         { label: "Bank Account", to: "/m/bank-account" },
+        { label: "Bank Statement Import", to: "/bank-statement-import" },
         { label: "Bank Reconciliation", to: "/bank-reconciliation" },
         { label: "Uncleared Items", to: "/reports?tab=bank-recon" },
       ],
@@ -406,6 +407,7 @@ const ACCOUNTING: WorkspaceConfig = {
         { label: "Fiscal Year", to: "/m/fiscal-year" },
         { label: "Cost Center", to: "/m/cost-center" },
         { label: "Mode of Payment", to: "/m/mode-of-payment" },
+        { label: "Recurring Commitments", to: "/m/recurring-commitment" },
         { label: "Payment Terms Template", to: "/m/payment-terms-template" },
         { label: "Terms Template", to: "/m/terms-template" },
       ],
@@ -415,6 +417,7 @@ const ACCOUNTING: WorkspaceConfig = {
       items: [
         { label: "Financial Reports", to: "/reports" },
         { label: "Gross Profit", to: "/reports?tab=gross-profit" },
+        { label: "Business Reports", to: "/analytics-reports" },
       ],
     },
   ],
@@ -456,6 +459,7 @@ const ACCOUNTING: WorkspaceConfig = {
       links: [
         { label: "Bank", to: "/m/bank" },
         { label: "Bank Account", to: "/m/bank-account" },
+        { label: "Bank Statement Import", to: "/bank-statement-import" },
         { label: "Bank Reconciliation", to: "/bank-reconciliation" },
         { label: "Uncleared Items", to: "/reports?tab=bank-recon" },
       ],
@@ -473,6 +477,7 @@ const ACCOUNTING: WorkspaceConfig = {
         { label: "Fiscal Year", to: "/m/fiscal-year" },
         { label: "Cost Center", to: "/m/cost-center" },
         { label: "Mode of Payment", to: "/m/mode-of-payment" },
+        { label: "Recurring Commitments", to: "/m/recurring-commitment" },
         { label: "Payment Terms Template", to: "/m/payment-terms-template" },
         { label: "Terms Template", to: "/m/terms-template" },
       ],
@@ -836,6 +841,7 @@ const SECRETARIAL: WorkspaceConfig = {
           profiles: ["business"],
         },
         { label: "Compliance calendar", to: "/secretarial/compliance", icon: "🗓" },
+        { label: "Work", to: "/secretarial/tasks", icon: "☑" },
         { label: "Financial figures", to: "/secretarial/facts", icon: "₹" },
       ],
     },
@@ -874,6 +880,8 @@ const SECRETARIAL: WorkspaceConfig = {
       title: "Setup",
       items: [
         { label: "Statutory content review", to: "/secretarial/rules" },
+        { label: "Approvals", to: "/secretarial/approvals" },
+        { label: "Client access & MCA data", to: "/secretarial/client-access", profiles: ["practice"] },
         // Same screen, named for who is reading it: a business is hiring a CS,
         // a practice is seeing which clients have hired them.
         { label: "My CS", to: "/secretarial/access", profiles: ["business"] },
@@ -905,6 +913,7 @@ const SECRETARIAL: WorkspaceConfig = {
       title: "Compliance",
       links: [
         { label: "Calendar", to: "/secretarial/compliance" },
+        { label: "Work & checklists", to: "/secretarial/tasks" },
         { label: "Financial figures", to: "/secretarial/facts" },
         { label: "Statutory content review", to: "/secretarial/rules" },
       ],
@@ -924,9 +933,36 @@ const SECRETARIAL: WorkspaceConfig = {
       links: [
         { label: "Clients", to: "/secretarial/clients" },
         { label: "Who can access these records", to: "/secretarial/access" },
+        { label: "Approvals", to: "/secretarial/approvals" },
+        { label: "Client access & MCA data", to: "/secretarial/client-access" },
       ],
     },
   ],
+};
+
+// Practice workspace (CA/CS client onboarding POC). Rendered by its own views, not
+// ModuleWorkspace; listed here so /practice/* gets this sidebar.
+const PRACTICE: WorkspaceConfig = {
+  key: "practice",
+  title: "Practice",
+  statsEndpoint: "/practice/firm",
+  sidebar: [
+    {
+      items: [
+        { label: "Home", to: "/", icon: "⌂" },
+        { label: "Clients", to: "/practice", icon: "👥" },
+        { label: "Team", to: "/team", icon: "🧑‍🤝‍🧑" },
+      ],
+    },
+    {
+      title: "Guides",
+      items: [
+        { label: "Exporting from Tally", to: "/data-migration/guides/tally" },
+        { label: "What can be imported", to: "/data-migration/coverage" },
+      ],
+    },
+  ],
+  cards: [],
 };
 
 export const WORKSPACES: Record<string, WorkspaceConfig> = {
@@ -939,4 +975,5 @@ export const WORKSPACES: Record<string, WorkspaceConfig> = {
   manufacturing: withDataImport(MANUFACTURING, "manufacturing"),
   migration: MIGRATION,
   secretarial: SECRETARIAL,
+  practice: PRACTICE,
 };

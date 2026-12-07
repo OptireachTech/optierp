@@ -86,6 +86,10 @@ jobs:
       MIGRATIONS_DATABASE_URL: postgresql+asyncpg://erp_owner:erp_owner_pw@localhost:5432/erp
       REDIS_URL: redis://localhost:6379/0
       REFRESH_COOKIE_SECURE: "false"
+      OBJECT_STORAGE_ENDPOINT_URL: http://localhost:9000
+      OBJECT_STORAGE_ACCESS_KEY: minioadmin
+      OBJECT_STORAGE_SECRET_KEY: minioadmin
+      OBJECT_STORAGE_BUCKET: optireach-attachments
 
     steps:
       - uses: actions/checkout@v4
@@ -99,6 +103,26 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libpango-1.0-0 libpangocairo-1.0-0 libcairo2 libgdk-pixbuf2.0-0
+
+      # GitHub Actions' `services:` block (used for postgres/redis above) has no way
+      # to override a container's command, and minio/minio needs `server /data` passed
+      # explicitly — its bare default CMD doesn't start the server. Run it as a plain
+      # step instead; the test fixture (tests/integration/conftest.py) creates the
+      # bucket itself via app/services/storage.py::ensure_bucket(), same as it builds
+      # the Postgres schema — no separate bucket-provisioning step needed here.
+      # MinIO stopped publishing to Docker Hub (Oct 2025) — quay.io carries the
+      # identical images (see docker-compose.yml's minio service comment).
+      - name: Start MinIO
+        run: |
+          docker run -d --name minio -p 9000:9000 \
+            -e MINIO_ROOT_USER=minioadmin -e MINIO_ROOT_PASSWORD=minioadmin \
+            quay.io/minio/minio server /data
+          for i in $(seq 1 30); do
+            curl -sf http://localhost:9000/minio/health/live && exit 0
+            sleep 1
+          done
+          echo "MinIO did not become healthy in time" >&2
+          exit 1
 
       - name: Install Python dependencies
         working-directory: backend
@@ -140,3 +164,19 @@ jobs:
       - name: Test (pytest — integration)
         working-directory: backend
         run: pytest tests/integration
+
+      # The integration suite above builds its schema with create_all and connects as the
+      # table OWNER, so no row-level-security policy exists in it at all: anything whose
+      # correctness depends on one (cross-tenant delegation, unscoped code lookups, moving
+      # rows between tenants, nightly jobs that run with no request) can pass there and fail
+      # in production. This re-runs those flows on the schema `alembic upgrade head` built
+      # into `erp` above, as the restricted application role. Owner credentials are used only
+      # to TRUNCATE between tests. DATABASE_URL must equal RLS_APP_URL: app.core.database
+      # binds its engine at import time, and the suite skips rather than run as the wrong role.
+      - name: Test (pytest — row-level security)
+        working-directory: backend
+        env:
+          RLS_OWNER_URL: postgresql+asyncpg://erp_owner:erp_owner_pw@localhost:5432/erp
+          RLS_APP_URL: postgresql+asyncpg://erp_app:erp_app_pw@localhost:5432/erp
+          DATABASE_URL: postgresql+asyncpg://erp_app:erp_app_pw@localhost:5432/erp
+        run: pytest tests/rls

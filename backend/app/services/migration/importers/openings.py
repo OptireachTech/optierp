@@ -90,47 +90,23 @@ def _fail(context: ImportContext, record: MigrationStagingRecord, message: str) 
     context.counter(record.entity_key).failed += 1
 
 
-async def _fallback_warehouse(context: ImportContext) -> uuid.UUID | None:
-    """Where opening stock goes when Tally names no godown.
-
-    Tally companies that never enabled godowns still hold stock; it just has no
-    location. Prefer whatever the import was configured with, else the only
-    warehouse the company has — guessing between several would be worse than
-    reporting it.
-    """
-    from sqlalchemy import select
-
-    from app.models.stock import Warehouse
-
-    configured = context.option("default_warehouse_id")
-    if configured:
-        return uuid.UUID(str(configured))
-
-    rows = (
-        await context.db.execute(
-            select(Warehouse.id).where(
-                Warehouse.company_id == context.company_id,
-                Warehouse.is_group.is_(False),
-            ).limit(2)
-        )
-    ).scalars().all()
-    return rows[0] if len(rows) == 1 else None
-
-
-def _opening_stock_rows(
-    context: ImportContext, raw: dict[str, Any], fallback: uuid.UUID | None
-) -> list[tuple[uuid.UUID | None, Decimal, Decimal, str | None]]:
+async def _opening_stock_rows(
+    context: ImportContext, raw: dict[str, Any]
+) -> list[tuple[uuid.UUID | None, Decimal, Decimal, str | None, str | None]]:
     """(warehouse_id, qty, value, uom) per godown for one stock item.
 
     Tally splits an item's opening stock across godowns in
     ``BATCHALLOCATIONS.LIST``, each with its own quantity and value. Collapsing
     them to a single figure would put all the stock in one place and misstate
     every per-warehouse report, so each godown becomes its own row.
+
+    The last element is the godown name, kept so an unmapped one can be named in
+    the error. A line with no godown goes where ``stock_warehouse`` puts it.
     """
     from app.services.migration.sources.tally_xml import as_list, text_of
 
     data = raw.get("data") if isinstance(raw.get("data"), dict) else {}
-    rows: list[tuple[uuid.UUID | None, Decimal, Decimal, str | None]] = []
+    rows: list[tuple[uuid.UUID | None, Decimal, Decimal, str | None, str | None]] = []
 
     for node in as_list(data.get("BATCHALLOCATIONS.LIST")):
         if not isinstance(node, dict):
@@ -139,13 +115,13 @@ def _opening_stock_rows(
         if qty == ZERO:
             continue
         godown = text_of(node, "GODOWNNAME")
-        warehouse_id = context.book.warehouse(godown) if godown else fallback
         rows.append(
             (
-                warehouse_id or fallback,
+                await context.stock_warehouse(godown),
                 abs(qty),
                 abs(parse_amount(text_of(node, "OPENINGVALUE"))),
                 uom,
+                godown,
             )
         )
     if rows:
@@ -155,7 +131,67 @@ def _opening_stock_rows(
     qty, uom = _split_opening_qty(raw.get("opening_balance"))
     if qty == ZERO:
         return []
-    return [(fallback, abs(qty), abs(parse_amount(raw.get("opening_value"))), uom)]
+    return [
+        (await context.stock_warehouse(None), abs(qty), abs(parse_amount(raw.get("opening_value"))), uom, None)
+    ]
+
+
+def _opening_lines(
+    context: ImportContext,
+    record: MigrationStagingRecord,
+    name: str,
+    debit: Decimal,
+    credit: Decimal,
+    bills: Any,
+) -> list[tuple[Decimal, Decimal, str]]:
+    """``[(debit, credit, remark)]`` for one ledger's opening balance.
+
+    A party's opening balance in Tally is a list of unpaid bills. Each becomes a
+    line of its own, its name and date in the remark, so the party ledger shows
+    which bills were open on the cut-off date instead of one lump. Whatever the
+    bills do not account for stays on a line of its own as "on account". Bills
+    that add up to more than the balance, or sit on the other side, are not
+    guessed between: the balance goes in as one line and the import says why.
+    """
+    lump = [(debit, credit, f"Opening balance from Tally: {name}")]
+    if not bills:
+        return lump
+    total = debit or credit
+    is_debit = debit > ZERO
+    split: list[tuple[Decimal, Decimal, str]] = []
+    covered = ZERO
+    for bill in bills:
+        if not isinstance(bill, dict):
+            continue
+        amount = abs(parse_amount(bill.get("amount")))
+        if not amount:
+            continue
+        if bool(bill.get("is_debit")) != is_debit:
+            context.message(
+                record, "warning",
+                f"Opening bill '{bill.get('ref')}' of {name} is on the other side of its "
+                "balance, so the balance was imported as one line.",
+                "bills",
+            )
+            return lump
+        covered += amount
+        when = f" dated {bill['date']}" if bill.get("date") else ""
+        due = f", due {bill['due_date']}" if bill.get("due_date") else ""
+        remark = f"Opening bill {bill.get('ref')}{when}{due}: {name}"
+        split.append((amount, ZERO, remark) if is_debit else (ZERO, amount, remark))
+    if covered > total:
+        context.message(
+            record, "warning",
+            f"The opening bills of {name} add up to {covered}, more than its opening "
+            f"balance of {total}, so the balance was imported as one line.",
+            "bills",
+        )
+        return lump
+    rest = total - covered
+    if rest:
+        remark = f"Opening balance on account (not bill-wise): {name}"
+        split.append((rest, ZERO, remark) if is_debit else (ZERO, rest, remark))
+    return split or lump
 
 
 async def import_opening_ledgers(
@@ -213,16 +249,19 @@ async def import_opening_ledgers(
             if party_type == "Supplier"
             else None
         )
-        lines.append(
-            JournalEntryAccountIn(
-                account_id=account_id,
-                debit=debit,
-                credit=credit,
-                party_type=party_type if party_id else None,
-                party_id=party_id,
-                user_remark=f"Opening balance from Tally: {name}"[:180],
+        for line_debit, line_credit, remark in _opening_lines(
+            context, record, name, debit, credit, (record.raw or {}).get("bills") if party_id else None
+        ):
+            lines.append(
+                JournalEntryAccountIn(
+                    account_id=account_id,
+                    debit=line_debit,
+                    credit=line_credit,
+                    party_type=party_type if party_id else None,
+                    party_id=party_id,
+                    user_remark=remark[:180],
+                )
             )
-        )
         contributing.append(record)
 
     if not lines:
@@ -278,6 +317,7 @@ async def import_opening_ledgers(
         # single document — so nothing above would catch this, and letting it
         # escape aborts the whole run at the openings phase.
         await context.db.rollback()
+        await context.after_rollback(*contributing)
         for record in contributing:
             _fail(context, record, f"Opening entry could not be posted: {exc}")
         return
@@ -302,7 +342,6 @@ async def import_opening_stock(
             )
         return
 
-    fallback_warehouse = await _fallback_warehouse(context)
     items: list[Any] = []
     contributing: list[MigrationStagingRecord] = []
 
@@ -318,21 +357,28 @@ async def import_opening_stock(
             )
             continue
 
-        rows = _opening_stock_rows(context, raw, fallback_warehouse)
+        # Not inside context.row() (every row feeds one document), so point the
+        # context at this row by hand: that is where a warehouse note belongs.
+        context.current = record
+        try:
+            rows = await _opening_stock_rows(context, raw)
+        finally:
+            context.current = None
         if not rows:
             context.skip(record, "No opening stock on this item.")
             continue
 
-        unplaced = [r for r in rows if r[0] is None]
+        unplaced = sorted({r[4] or "" for r in rows if r[0] is None})
         if unplaced:
             _fail(
                 context, record,
-                f"'{name}' has opening stock but no warehouse to put it in. Import "
-                "the godowns from Tally, or set a default warehouse on this import.",
+                f"'{name}' has opening stock in {', '.join(repr(g) for g in unplaced)}, which is "
+                "not mapped to a warehouse. Import the godowns too, or map it on the "
+                "Mappings tab.",
             )
             continue
 
-        for warehouse_id, quantity, value, uom in rows:
+        for warehouse_id, quantity, value, uom, _godown in rows:
             items.append(
                 StockReconciliationItemIn(
                     item_id=item_id,
@@ -362,14 +408,18 @@ async def import_opening_stock(
             context.user,
         )
         if context.option("submit_vouchers", True):
+            # Against Temporary Opening, like the opening balances: Tally's ledger
+            # openings fall short by exactly the opening stock, so the two cancel.
             recon = await recon_service.submit_stock_reconciliation(
-                context.db, recon.id, context.user
+                context.db, recon.id, context.user,
+                difference_account_id=(await _temporary_opening_account(context)).id,
             )
     except Exception as exc:  # noqa: BLE001 - one document, many rows to tell
         # These rows are not wrapped in context.row() — they contribute to a
         # single document — so nothing above would catch this. Letting it escape
         # aborts the whole run at the openings phase.
         await context.db.rollback()
+        await context.after_rollback(*contributing)
         for record in contributing:
             _fail(context, record, f"Opening stock could not be posted: {exc}")
         return

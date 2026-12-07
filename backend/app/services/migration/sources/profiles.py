@@ -28,6 +28,17 @@ from typing import Any, Iterable
 from app.core.exceptions import ValidationError
 from app.services.migration.sources.workbook import Sheet, normalise_header
 
+#: Columns the normaliser adds to a sheet with continuation rows. A profile maps
+#: them like any other header. Prefixed so no real export can collide with them.
+#: ``ROW_GROUP`` joins every row of one record (a voucher and its lines), and
+#: ``ROW_LEDGER`` is the ledger an item row sits under: Tally nests an invoice's
+#: items beneath its sales ledger, one item per row.
+ROW_GROUP = "optierp row group"
+ROW_LEDGER = "optierp row ledger"
+#: Key on a record's first row holding the rows that continue it.
+CONTINUED = "__continued__"
+
+
 # --------------------------------------------------------------------------------------
 # Field vocabulary
 # --------------------------------------------------------------------------------------
@@ -80,6 +91,52 @@ _DOC_FIELDS: tuple[FieldSpec, ...] = (
     _f("is_optional", "Optional / provisional?", kind="bool"),
 )
 
+#: What a Tally voucher states beyond its double entry. Each has a home in an
+#: existing document field: the buyer's and consignee's addresses become the
+#: invoice's billing and shipping Address, the export shipping bill fills the
+#: invoice's own columns, POS tenders become receipts against the invoice, and a
+#: manufacturing journal's additional cost becomes the Repack's operating cost.
+#: e-invoice and e-way bill details have no column, so they are written into the
+#: document's remarks rather than dropped.
+_VOUCHER_EXTRA_FIELDS: tuple[FieldSpec, ...] = (
+    _f("change_mode", "Tally entry mode (Change Mode)"),
+    _f("party_address", "Buyer/supplier address"),
+    _f("party_state", "Buyer/supplier state"),
+    _f("party_pincode", "Buyer/supplier PIN code"),
+    _f("party_country", "Buyer/supplier country"),
+    _f("party_registration", "Buyer/supplier GST registration type"),
+    _f("consignee_address", "Consignee (ship to) address"),
+    _f("consignee_place", "Consignee place"),
+    _f("consignee_state", "Consignee state"),
+    _f("consignee_pincode", "Consignee PIN code"),
+    _f("shipping_bill_no", "Shipping bill no."),
+    _f("shipping_bill_date", "Shipping bill date", kind="date"),
+    _f("port_code", "Port code"),
+    _f("einvoice_irn", "e-Invoice IRN"),
+    _f("einvoice_ack_no", "e-Invoice Ack no."),
+    _f("einvoice_ack_date", "e-Invoice Ack date", kind="date"),
+    _f("eway_bill_no", "e-Way bill no."),
+    _f("eway_bill_date", "e-Way bill date", kind="date"),
+    _f("transporter_name", "Transporter name"),
+    _f("transporter_id", "Transporter ID"),
+    _f("transport_mode", "Transport mode"),
+    _f("transport_doc_no", "Transport doc / LR no."),
+    _f("vehicle_no", "Vehicle number"),
+    _f("distance", "Distance (km)"),
+    _f("additional_cost_ledger", "Additional cost ledger (manufacturing journal)"),
+    _f("additional_cost_amount", "Additional cost amount", kind="amount"),
+    _f("pos_cash_ledger", "POS cash ledger"),
+    _f("pos_cash_amount", "POS cash amount", kind="amount"),
+    _f("pos_card_ledger", "POS card ledger"),
+    _f("pos_card_amount", "POS card amount", kind="amount"),
+    _f("pos_card_number", "POS card number"),
+    _f("pos_cheque_ledger", "POS cheque ledger"),
+    _f("pos_cheque_amount", "POS cheque amount", kind="amount"),
+    _f("pos_cheque_number", "POS cheque number"),
+    _f("pos_gift_ledger", "POS gift voucher ledger"),
+    _f("pos_gift_amount", "POS gift voucher amount", kind="amount"),
+)
+
 _ITEM_LINE_FIELDS: tuple[FieldSpec, ...] = (
     _f("key", "Document ID", required=True),
     _f("item", "Item name", required=True),
@@ -98,6 +155,15 @@ _ITEM_LINE_FIELDS: tuple[FieldSpec, ...] = (
     _f("godown", "Warehouse / godown"),
     _f("batch", "Batch"),
     _f("expiry", "Expiry", kind="date"),
+    # Tally allocates an invoice's revenue to cost centres item by item, so the
+    # centre sits on the item row, not on the ledger row above it.
+    _f("cost_centre", "Cost centre"),
+    # Orders only: when this line is due. Tally dates each order line on its own.
+    _f("due_date", "Due date (order lines)", kind="date"),
+    # Stock journals only: which side of the transfer the line is on. Tally
+    # writes "Consumption" (stock going out) or "Production" (stock coming in).
+    # Without it every line of a godown transfer reads as an issue.
+    _f("direction", "Consumption / Production (stock journals)", kind="choice"),
 )
 
 _LEDGER_LINE_FIELDS: tuple[FieldSpec, ...] = (
@@ -109,6 +175,10 @@ _LEDGER_LINE_FIELDS: tuple[FieldSpec, ...] = (
     _f("credit", "Credit", kind="amount"),
     _f("cost_centre", "Cost centre"),
     _f("bill_ref", "Bill reference"),
+    # New Ref raises a bill, Agst Ref settles one. Defaulting everything to New
+    # Ref turns every receipt into an unallocated advance.
+    _f("bill_type", "Bill type (New Ref / Agst Ref)", kind="choice"),
+    _f("bill_amount", "Bill amount", kind="amount"),
     _f("due_date", "Due date", kind="date"),
     _f("narration", "Narration"),
 )
@@ -197,7 +267,32 @@ KINDS: dict[str, KindSpec] = {
             _f("territory", "Territory"),
             _f("bank_account_no", "Bank account number"),
             _f("ifsc", "IFSC / branch code"),
+            # Suppliers only: Micro and Small suppliers must be paid within 45 days
+            # (MSMED Act; s.43B(h) disallows the expense otherwise).
+            _f("msme_category", "MSME category (Micro / Small / Medium)"),
+            _f("udyam_number", "Udyam registration number"),
             _f("notes", "Notes"),
+            _f("country", "Country"),
+            _f("country_code", "Country dialling code"),
+            _f("contact_person", "Contact person"),
+            _f("bank_name", "Bank name"),
+            _f("swift", "SWIFT code"),
+            _f("iban", "IBAN"),
+            # A party's further contacts and addresses, one per continuation row.
+            _f("contact_name", "Further contact: name"),
+            _f("contact_mobile", "Further contact: mobile"),
+            _f("contact_country_code", "Further contact: dialling code"),
+            _f("extra_address_type", "Further address: type"),
+            _f("extra_address", "Further address"),
+            _f("extra_address_state", "Further address: state"),
+            _f("extra_address_pincode", "Further address: PIN code"),
+            _f("extra_address_country", "Further address: country"),
+            # The bills making up the opening balance, one per continuation row.
+            _f("bill_date", "Opening bill: date", kind="date"),
+            _f("bill_ref", "Opening bill: name"),
+            _f("bill_amount", "Opening bill: amount", kind="amount"),
+            _f("bill_dr_cr", "Opening bill: Dr/Cr", kind="choice"),
+            _f("bill_due_date", "Opening bill: due date", kind="date"),
         ),
         notes="Becomes a Chart of Accounts leaf, plus a Customer or Supplier when "
               "the group or party type says so. The party-only columns (payment "
@@ -232,6 +327,25 @@ KINDS: dict[str, KindSpec] = {
             _f("opening_qty", "Opening quantity", kind="qty"),
             _f("opening_value", "Opening value", kind="amount"),
             _f("is_active", "Active?", kind="bool"),
+            _f("batch_wise", "Maintained in batches?", kind="bool"),
+            _f("reorder_level", "Reorder level", kind="qty"),
+            _f("reorder_qty", "Minimum order quantity", kind="qty"),
+            # Dated price history and price levels: Item Price rows, one per date.
+            _f("standard_rate_from", "Selling rate applicable from", kind="date"),
+            _f("purchase_rate_from", "Purchase rate applicable from", kind="date"),
+            _f("mrp", "MRP", kind="amount"),
+            _f("price_level", "Price level / price list"),
+            _f("price_date", "Price list date", kind="date"),
+            _f("price_from_qty", "Price slab: from quantity", kind="qty"),
+            _f("price_rate", "Price list rate", kind="amount"),
+            _f("price_discount", "Price list discount %", kind="amount"),
+            # Bill of materials, one component per continuation row.
+            _f("bom_name", "BOM name"),
+            _f("bom_quantity", "BOM: quantity it makes", kind="qty"),
+            _f("bom_item", "BOM component"),
+            _f("bom_item_qty", "BOM component quantity", kind="qty"),
+            _f("bom_item_godown", "BOM component godown"),
+            _f("bom_item_type", "BOM component type (Component / Scrap / By-Product)"),
         ),
     ),
     "simple_master": KindSpec(
@@ -239,12 +353,19 @@ KINDS: dict[str, KindSpec] = {
         label="Simple master (unit, godown, cost centre, item group)",
         fields=(
             _f("name", "Name", required=True),
+            # The source's own id, for files whose other sheets point at a
+            # warehouse (or unit, ...) by id rather than by name.
+            _f("key", "Source id (when other sheets refer to it by id)"),
             _f("parent", "Parent"),
             _f("code", "Code / symbol"),
             _f("description", "Description"),
             # Units only: 0 decimal places means the unit cannot be fractional,
             # which is what stops half a box being issued.
             _f("decimals", "Decimal places (units)"),
+            # Units only: a compound unit, "1 Box = 10 Pcs".
+            _f("first_unit", "Compound unit: first unit"),
+            _f("conversion", "Compound unit: conversion", kind="qty"),
+            _f("second_unit", "Compound unit: second unit"),
         ),
     ),
     "opening_ledger": KindSpec(
@@ -271,7 +392,17 @@ KINDS: dict[str, KindSpec] = {
     "voucher_relational": KindSpec(
         key="voucher_relational",
         label="Vouchers with separate line sheets",
-        fields=_DOC_FIELDS + (_f("voucher_type", "Voucher type", required=True),),
+        # Party and total are optional here, unlike on a document: the lines
+        # carry the double entry, so the total is their sum and the party is
+        # whichever line says so (none, on a journal or contra). Tally's Excel
+        # template has neither column, and requiring them rejected every voucher.
+        # The number is optional too: Tally's "user-defined uniqueness" files
+        # identify a voucher by its date and type alone, and a voucher spread
+        # over rows is joined by its first row, not by a number.
+        fields=tuple(
+            replace(f, required=False) if f.name in ("party", "total", "number") else f
+            for f in _DOC_FIELDS
+        ) + (_f("voucher_type", "Voucher type", required=True),) + _VOUCHER_EXTRA_FIELDS,
         child_roles=("ledger_lines", "item_lines", "bill_allocations", "bank_allocations"),
         notes="The faithful shape: the source already holds the double entry, so "
               "amounts are carried across rather than rebuilt.",
@@ -585,6 +716,17 @@ class SheetSpec:
     constants: dict[str, str] = field(default_factory=dict)
     #: Why this sheet is not imported, when ``kind == "reference"``.
     reason: str = ""
+    #: Fields that start a new record. A row where *all* of them are blank
+    #: continues the record above it. Tally's Excel template writes a voucher's
+    #: date, type and number on its first row only, then one row per further
+    #: ledger, item or bill line, and a ledger's extra address lines the same
+    #: way. Without this every continuation row reads as a voucher with no
+    #: number, or a master with no name, and is dropped.
+    continuation: tuple[str, ...] = ()
+    #: Folded headers that identify this sheet when its tab has another name.
+    #: Tally reads the columns, not the tab name, so users rename tabs freely
+    #: ("Multicurrency", "Sheet1"). Every header listed must be present.
+    fingerprint: tuple[str, ...] = ()
 
     def spec(self) -> KindSpec:
         try:
@@ -627,8 +769,18 @@ class SourceProfile:
     account_parents: dict[str, str] = field(default_factory=dict)
     #: Source's party vocabulary -> Tally reserved group.
     party_types: dict[str, str] = field(default_factory=dict)
+    #: User-defined voucher type (folded) -> the reserved type it is built on.
+    #: Tally lets a company define "POS" or "GST Sales" on top of Sales. Its XML
+    #: names the parent, but a spreadsheet only says "POS", so the tester says
+    #: what it is once and a saved profile remembers it.
+    voucher_types: dict[str, str] = field(default_factory=dict)
     #: Sheets whose presence identifies this shape.
     signature: tuple[str, ...] = ()
+    #: True when *any one* signature sheet (with its required columns) is proof,
+    #: rather than the fraction of them present. Tally's Excel template is one
+    #: master or voucher type per file, so a ledgers-only upload is the normal
+    #: case, not a partial one.
+    signature_any: bool = False
     #: Ledger names used when synthesising a posting the source left implicit.
     defaults: dict[str, str] = field(default_factory=dict)
     notes: str = ""
@@ -656,8 +808,10 @@ class SourceProfile:
             "account_types": dict(self.account_types),
             "account_parents": dict(self.account_parents),
             "party_types": dict(self.party_types),
+            "voucher_types": dict(self.voucher_types),
             "defaults": dict(self.defaults),
             "signature": list(self.signature),
+            "signature_any": self.signature_any,
             "sheets": [
                 {
                     "sheet": s.sheet,
@@ -667,6 +821,8 @@ class SourceProfile:
                     "reason": s.reason,
                     "columns": {k: list(v) for k, v in s.columns.items()},
                     "constants": dict(s.constants),
+                    "continuation": list(s.continuation),
+                    "fingerprint": list(s.fingerprint),
                     "children": [
                         {
                             "sheet": c.sheet,
@@ -732,6 +888,10 @@ class SourceProfile:
                     children=tuple(children),
                     constants={k: str(v) for k, v in (raw.get("constants") or {}).items()},
                     reason=str(raw.get("reason") or ""),
+                    continuation=_continuation(raw.get("continuation"), kind, raw.get("sheet")),
+                    fingerprint=tuple(
+                        normalise_header(h) for h in (raw.get("fingerprint") or ()) if h
+                    ),
                 )
             )
 
@@ -743,7 +903,9 @@ class SourceProfile:
             account_types={k: str(v) for k, v in (payload.get("account_types") or {}).items()},
             account_parents={k: str(v) for k, v in (payload.get("account_parents") or {}).items()},
             party_types={k: str(v) for k, v in (payload.get("party_types") or {}).items()},
+            voucher_types=_voucher_types(payload.get("voucher_types")),
             signature=tuple(payload.get("signature") or ()),
+            signature_any=bool(payload.get("signature_any")),
             defaults={k: str(v) for k, v in (payload.get("defaults") or {}).items()},
             notes=str(payload.get("notes") or ""),
             saved=saved,
@@ -751,6 +913,47 @@ class SourceProfile:
 
     def with_sheets(self, sheets: Iterable[SheetSpec]) -> "SourceProfile":
         return replace(self, sheets=tuple(sheets))
+
+
+def _voucher_types(raw: Any) -> dict[str, str]:
+    """Validate a voucher-type map: every target must be a type the importer knows.
+
+    An empty target means "skip this type" and is dropped rather than stored.
+    """
+    from app.services.migration.catalogue import VOUCHER_TYPES
+
+    out: dict[str, str] = {}
+    for source, target in (raw or {}).items():
+        target = str(target or "").strip()
+        if not target:
+            continue
+        if target not in VOUCHER_TYPES:
+            raise ValidationError(
+                f"Voucher type '{source}' is mapped to '{target}', which is not a type "
+                f"OptiERP imports. Choose one of: {', '.join(VOUCHER_TYPES)}.",
+                field="definition",
+            )
+        out[normalise_header(source)] = target
+    return out
+
+
+def _continuation(raw: Any, kind: str, sheet: Any) -> tuple[str, ...]:
+    """Validate a saved ``continuation``: it may only name fields of the sheet's shape.
+
+    A field the shape does not have would never be read, so every row would look
+    blank on it and the whole sheet would fold into one record. That has to fail
+    here rather than import one enormous voucher.
+    """
+    names = tuple(str(n) for n in (raw or ()) if n)
+    known = {f.name for f in KINDS[kind].fields}
+    unknown = [n for n in names if n not in known]
+    if unknown:
+        raise ValidationError(
+            f"Sheet '{sheet}' says a new record starts at {', '.join(unknown)}, "
+            f"which a '{kind}' sheet does not have.",
+            field="definition",
+        )
+    return names
 
 
 def _columns(raw: Any) -> dict[str, tuple[str, ...]]:

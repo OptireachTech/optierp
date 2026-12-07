@@ -34,11 +34,14 @@ from app.models.secretarial import (
 )
 from app.schemas.secretarial_governance import (
     PortalCirculationOut,
+    PortalClientDocumentOut,
+    PortalClientOverviewOut,
     PortalConsentOut,
     PortalDocumentOut,
     PortalRespondIn,
 )
 from app.services.secretarial import circulation as circulation_service
+from app.services.secretarial import client_portal as client_portal_service
 from app.services.secretarial import circular as circular_service
 from app.services.secretarial import documents as document_service
 
@@ -261,4 +264,80 @@ async def respond(
         status=saved.status,
         responded_at=saved.responded_at,
         circular_status=circular.status,
+    )
+
+
+# --- The client portal (Phase 6) ----------------------------------------------------
+#
+# Same machinery as the director routes above, one more purpose. The difference
+# worth knowing: a director's link has one job and a deadline, while this one is a
+# standing door into somebody's statutory records — so it expires sooner, and every
+# route below is read-only. There is deliberately no mutating client-portal endpoint
+# anywhere in this file.
+
+
+@router.get(
+    "/v/{token}",
+    response_model=PortalClientOverviewOut,
+    summary="Your company's compliance position",
+    description=(
+        "What a client sees: what is coming up, what has been filed, and who the "
+        "officers are. The same numbers the firm sees on its own calendar — a portal "
+        "that quietly omitted an overdue row would be worse than none, because the "
+        "firm would be trusting a screen that lies to their client."
+    ),
+)
+async def client_overview(
+    session: Annotated[PortalSession, Depends(portal_session("client_view"))],
+) -> PortalClientOverviewOut:
+    db, token = session.db, session.token
+    portal_user = await client_portal_service.resolve_user(db, token)
+    data = await client_portal_service.overview(db, token, portal_user)
+    await db.commit()
+    return PortalClientOverviewOut.model_validate(data)
+
+
+@router.get(
+    "/v/{token}/documents",
+    response_model=list[PortalClientDocumentOut],
+    summary="Documents issued for your company",
+    description="Issued only. A draft on a client's screen is a document they will "
+    "quote back at you.",
+)
+async def client_documents(
+    session: Annotated[PortalSession, Depends(portal_session("client_view"))],
+) -> list[PortalClientDocumentOut]:
+    db, token = session.db, session.token
+    await client_portal_service.resolve_user(db, token)
+    rows = await client_portal_service.documents(db, token)
+    await db.commit()
+    return [PortalClientDocumentOut.model_validate(r) for r in rows]
+
+
+@router.get(
+    "/v/{token}/documents/{document_id}",
+    summary="Download one of them",
+    description="Allow-listed against your own entity's issued documents, the same way "
+    "a director's link is allow-listed against the papers actually sent to them.",
+)
+async def client_document_download(
+    document_id: uuid.UUID,
+    session: Annotated[PortalSession, Depends(portal_session("client_view"))],
+    fmt: str = "pdf",
+) -> Response:
+    db, token = session.db, session.token
+    await client_portal_service.resolve_user(db, token)
+    await client_portal_service.document_for_download(db, token, document_id)
+    content, filename, media_type = await document_service.render(
+        db, document_id, token.company_id, "docx" if fmt == "docx" else "pdf"
+    )
+    await db.commit()
+    body = content if isinstance(content, bytes) else content.encode("utf-8")
+    return Response(
+        content=body,
+        media_type=media_type,
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "X-Content-Type-Options": "nosniff",
+        },
     )

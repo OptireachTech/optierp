@@ -3,11 +3,17 @@
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.core.exceptions import AuthenticationError, DuplicateError, NotFoundError, ValidationError
+from app.core.exceptions import (
+    AuthenticationError,
+    DuplicateError,
+    NotFoundError,
+    PermissionDeniedError,
+    ValidationError,
+)
 from app.core.security import CurrentUser, hash_password, verify_password
 from app.models.core import Role, User, UserRole
 from app.schemas.core import UserCreate, UserUpdate
@@ -26,7 +32,43 @@ async def _validate_roles(db: AsyncSession, role_names: list[str]) -> None:
         raise ValidationError(f"Unknown roles: {', '.join(missing)}", field="roles")
 
 
-async def create_user(db: AsyncSession, payload: UserCreate, acting_user: CurrentUser | None) -> User:
+# --- Admin scope ---------------------------------------------------------------------
+#
+# ``scope`` is the company an administrator is confined to (``permissions.admin_scope``),
+# or ``None`` for the platform admin. ``users`` and ``user_roles`` carry no RLS policy, so
+# these filters are the only thing keeping one company's administrator out of another's
+# people (docs/SECURITY_AUDIT_2026-11-13.md C1, C3).
+
+# Changing these on an account that also belongs elsewhere would let one company's admin
+# lock out, or take over, someone another company (or a CA firm) relies on.
+_CREDENTIAL_FIELDS = frozenset({"password", "is_active", "default_company_id"})
+
+
+def _member_of(company_id: uuid.UUID):
+    """A user belongs to a company if they hold a role there, or it is their default."""
+    return or_(
+        User.default_company_id == company_id,
+        User.id.in_(select(UserRole.user_id).where(UserRole.company_id == company_id)),
+    )
+
+
+def _belongs_elsewhere(user: User, scope: uuid.UUID) -> bool:
+    if user.default_company_id not in (None, scope):
+        return True
+    return any(r.company_id != scope for r in user.roles)  # NULL = platform-wide, also elsewhere
+
+
+async def create_user(
+    db: AsyncSession,
+    payload: UserCreate,
+    acting_user: CurrentUser | None,
+    scope: uuid.UUID | None = None,
+) -> User:
+    if scope is not None:
+        if payload.default_company_id not in (None, scope):
+            raise PermissionDeniedError("You can only add users to your own company")
+        # Roles are stored against default_company_id; left NULL they would be platform-wide.
+        payload = payload.model_copy(update={"default_company_id": scope})
     if await db.scalar(select(User).where(User.email == payload.email.lower())):
         raise DuplicateError("A user with this email already exists", field="email")
     await _validate_roles(db, payload.roles)
@@ -83,10 +125,27 @@ async def get_user(db: AsyncSession, user_id: uuid.UUID) -> User:
     return user
 
 
+async def get_user_in_scope(db: AsyncSession, user_id: uuid.UUID, scope: uuid.UUID | None) -> User:
+    """``get_user`` for administration: a user outside ``scope`` is reported as not found,
+    not forbidden, so ids from other companies cannot be confirmed to exist."""
+    user = await get_user(db, user_id)
+    if scope is not None and user.default_company_id != scope and all(
+        r.company_id != scope for r in user.roles
+    ):
+        raise NotFoundError("User not found")
+    return user
+
+
 async def list_users(
-    db: AsyncSession, page: int = 1, page_size: int = 20, search: str | None = None
+    db: AsyncSession,
+    page: int = 1,
+    page_size: int = 20,
+    search: str | None = None,
+    scope: uuid.UUID | None = None,
 ) -> tuple[list[User], int]:
     stmt = select(User).order_by(User.email)
+    if scope is not None:
+        stmt = stmt.where(_member_of(scope))
     if search:
         like = f"%{search}%"
         stmt = stmt.where(
@@ -96,11 +155,25 @@ async def list_users(
 
 
 async def update_user(
-    db: AsyncSession, user_id: uuid.UUID, payload: UserUpdate, acting_user: CurrentUser
+    db: AsyncSession,
+    user_id: uuid.UUID,
+    payload: UserUpdate,
+    acting_user: CurrentUser,
+    scope: uuid.UUID | None = None,
 ) -> User:
-    user = await get_user(db, user_id)
+    user = await get_user_in_scope(db, user_id, scope)
     before = {k: v for k, v in serialize_document(user).items() if k != "hashed_password"}
     data = payload.model_dump(exclude_unset=True)
+
+    if scope is not None:
+        if "default_company_id" in data and data["default_company_id"] != scope:
+            raise PermissionDeniedError("You can only assign users to your own company")
+        touched = _CREDENTIAL_FIELDS & data.keys()
+        if touched and _belongs_elsewhere(user, scope):
+            raise PermissionDeniedError(
+                "This user also belongs to another company; only they or a platform "
+                f"administrator can change: {', '.join(sorted(touched))}"
+            )
 
     roles = data.pop("roles", None)
     password = data.pop("password", None)
@@ -110,13 +183,13 @@ async def update_user(
         user.hashed_password = hash_password(password)
     if roles is not None:
         await _validate_roles(db, roles)
-        await db.execute(
-            delete(UserRole).where(
-                UserRole.user_id == user.id, UserRole.company_id == user.default_company_id
-            )
-        )
+        # Platform admin keeps the old meaning (roles for the user's default company); a
+        # company admin only ever replaces the roles held in its own company.
+        target = scope if scope is not None else user.default_company_id
+        company_match = UserRole.company_id.is_(None) if target is None else UserRole.company_id == target
+        await db.execute(delete(UserRole).where(UserRole.user_id == user.id, company_match))
         for role in roles:
-            db.add(UserRole(user_id=user.id, role=role, company_id=user.default_company_id))
+            db.add(UserRole(user_id=user.id, role=role, company_id=target))
     user.modified_by = acting_user.id
     await db.flush()
     await log_audit(

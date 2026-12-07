@@ -20,17 +20,21 @@ from __future__ import annotations
 
 import re
 import uuid
+from datetime import date
 from decimal import Decimal
 from typing import Any, Iterable
 
 from sqlalchemy import select
 
+from app.core.exceptions import ValidationError
 from app.models.accounts import Account, CostCenter
 from app.models.accounts.common import ROOT_TYPE_REPORT
 from app.models.buying import Supplier
 from app.models.core import UOM, UOMConversion
+from app.models.manufacturing import BOM
 from app.models.selling import Customer
 from app.models.stock import Item, ItemGroup, ItemPrice, PriceList, Warehouse
+from app.schemas.manufacturing import BOMCreate, BOMItemIn, BOMScrapItemIn
 from app.models.migration import MigrationStagingRecord
 from app.services.migration.catalogue import (
     GST_REGISTRATION_TYPES,
@@ -40,7 +44,7 @@ from app.services.migration.catalogue import (
 )
 from app.services.migration.context import ImportContext
 from app.services.migration.importers.contacts import ensure_address, ensure_contact
-from app.services.migration.importers.setup import apply_party_attributes
+from app.services.migration.importers.setup import GST_TREATMENTS, apply_party_attributes, ensure_tax_category
 from app.services.migration.sources.tally_xml import as_list, parse_amount, parse_bool, text_of
 
 ZERO = Decimal("0")
@@ -95,9 +99,10 @@ def _sorted_by_depth(
 # --------------------------------------------------------------------------------------
 
 
-async def _account_by_name(context: ImportContext, name: str) -> Account | None:
+async def _account_by_name(context: ImportContext, name: str, *, leaf: bool = False) -> Account | None:
     stmt = select(Account).where(
-        Account.company_id == context.company_id, Account.account_name == name
+        Account.company_id == context.company_id, Account.account_name == name,
+        *((Account.is_group.is_(False),) if leaf else ()),
     )
     return (await context.db.execute(stmt)).scalars().first()
 
@@ -334,6 +339,21 @@ def _ledger_address(data: dict[str, Any]) -> tuple[list[str], str | None, str | 
     return [line for line in lines if line.strip()], state, pincode
 
 
+def _ledger_country(data: dict[str, Any]) -> str | None:
+    """The ledger's country, flat or inside its current mailing details."""
+    country = text_of(data, "COUNTRYNAME", "COUNTRYOFRESIDENCE")
+    mailing = _latest_mailing_details(data)
+    if country is None and mailing is not None:
+        country = text_of(mailing, "COUNTRY", "COUNTRYNAME")
+    return country
+
+
+def _is_round_off_ledger(name: str) -> bool:
+    """"Round Off", "Rounded Off", "Rounding Off A/c", "Round-off": Tally's usual names."""
+    folded = " ".join(name.casefold().replace("-", " ").replace("a/c", "").split())
+    return folded in {"round off", "rounded off", "rounding off", "roundoff", "round off account"}
+
+
 async def import_ledgers(context: ImportContext, records: list[MigrationStagingRecord]) -> None:
     """Every Tally ledger becomes a COA leaf account.
 
@@ -354,7 +374,16 @@ async def import_ledgers(context: ImportContext, records: list[MigrationStagingR
                 context.reused(record, "Account", mapping.target_id, mapping.target_name)
                 continue
 
-            existing = await _account_by_name(context, name)
+            # Only a posting account can be this ledger. Tally keeps ledgers and
+            # groups apart, so a ledger may share its group's name ("Capital
+            # Account" under Capital Account); reusing the group would leave it
+            # unpostable. A leaf of that name is created under the group instead.
+            existing = await _account_by_name(context, name, leaf=True)
+            if existing is None and _is_round_off_ledger(name) and context.company.round_off_account_id:
+                # Invoices here book their rounding to the company's round-off account,
+                # so Tally's round-off ledger must be that account. A new "Round Off"
+                # beside "Rounded Off" would stay at zero and never tie out.
+                existing = await context.db.get(Account, context.company.round_off_account_id)
             if existing is not None:
                 await context.book.bind(context.db, "ledger", name, existing.id, existing.account_name)
                 context.reused(record, "Account", existing.id, existing.account_name)
@@ -412,6 +441,7 @@ async def _create_address_and_contact(
     happens when an address title or a contact's name already exists.
     """
     lines, state, pincode = _ledger_address(data)
+    country = _ledger_country(data)
     email = text_of(data, "EMAIL", "EMAILCC")
     phone = text_of(data, "LEDGERPHONE", "PHONENUMBER", "LEDGERMOBILE", "MOBILENUMBER")
     contact_person = text_of(data, "LEDGERCONTACT", "CONTACTPERSON")
@@ -424,6 +454,7 @@ async def _create_address_and_contact(
         lines=lines,
         state=state,
         pincode=pincode,
+        country=country,
     )
     if contact_person or email or phone:
         first, _, last = (contact_person or party_name).partition(" ")
@@ -475,7 +506,7 @@ async def import_parties(
             if registration and registration not in GST_REGISTRATION_TYPES:
                 context.warn(
                     f"Tally GST registration type '{registration}' has no direct "
-                    "equivalent; treated as Regular.",
+                    "equivalent; it was kept as a tax category of that name.",
                     "gst_registration_type",
                 )
             credit_limit = parse_amount(text_of(data, "CREDITLIMIT"))
@@ -507,6 +538,18 @@ async def import_parties(
             await apply_party_attributes(
                 context, data, party_type=party_type, kwargs=kwargs
             )
+            # Tally's GST registration type is the party's GST treatment. Named
+            # tax categories win; otherwise the registration type becomes one.
+            if registration and "tax_category_id" not in kwargs:
+                kwargs["tax_category_id"] = await ensure_tax_category(
+                    context, GST_TREATMENTS.get(registration.strip().casefold(), registration.strip())
+                )
+            # Customer and Supplier have no PAN column. The PAN is what TDS and
+            # Form 26AS matching run on, so it is kept on the party's notes
+            # rather than dropped.
+            pan = (text_of(data, "INCOMETAXNUMBER") or "").strip().upper()
+            if pan:
+                kwargs["notes"] = "\n".join(part for part in (kwargs.get("notes"), f"PAN: {pan}") if part)
 
             party = model(**kwargs)
             context.db.add(party)
@@ -555,33 +598,39 @@ async def import_units(context: ImportContext, records: list[MigrationStagingRec
                 await context.book.bind(context.db, "unit", symbol, existing.id, uom_name)
                 context.reused(record, "UOM", existing.id, uom_name)
 
-            # Compound unit: "Box of 12 Nos" -> conversion Box -> Nos = 12.
+            # Compound unit: "Box of 12 Nos" -> conversion Box -> Nos = 12, and
+            # the compound unit itself -> Nos = 12, so either can sit on an item.
             base = normalise_unit(text_of(data, "BASEUNITS"))
             additional = normalise_unit(text_of(data, "ADDITIONALUNITS"))
             factor = parse_amount(text_of(data, "CONVERSION"))
             if base and additional and factor > ZERO and base != additional:
                 await _ensure_uom(context, base)
                 await _ensure_uom(context, additional)
-                duplicate = (
-                    await context.db.execute(
-                        select(UOMConversion).where(
-                            UOMConversion.from_uom == uom_name, UOMConversion.to_uom == base
+                for source in dict.fromkeys((base, uom_name)):
+                    if source == additional:
+                        continue
+                    duplicate = (
+                        await context.db.execute(
+                            select(UOMConversion).where(
+                                UOMConversion.from_uom == source, UOMConversion.to_uom == additional
+                            )
                         )
-                    )
-                ).scalars().first()
-                if duplicate is None:
+                    ).scalars().first()
+                    if duplicate is not None:
+                        continue
                     context.db.add(
                         UOMConversion(
                             id=uuid.uuid4(),
                             category="Tally",
-                            from_uom=uom_name,
-                            to_uom=base,
+                            from_uom=source,
+                            to_uom=additional,
                             value=factor,
                             owner=context.user.id,
                             modified_by=context.user.id,
                         )
                     )
-                    context.info(f"Compound unit carried across: 1 {uom_name} = {factor} {base}")
+                    await context.db.flush()
+                context.info(f"Compound unit carried across: 1 {base} = {factor} {additional}")
 
 
 async def _ensure_uom(context: ImportContext, uom_name: str) -> UOM:
@@ -789,6 +838,8 @@ async def import_stock_items(context: ImportContext, records: list[MigrationStag
                 expense_account_id=expense_account,
                 has_batch_no=parse_bool(text_of(data, "ISBATCHWISEON")),
                 barcode=text_of(data, "PARTNO", "ALIASNAME"),
+                reorder_level=parse_amount(text_of(data, "REORDERLEVEL")) or ZERO,
+                reorder_qty=parse_amount(text_of(data, "MINORDERQTY")) or ZERO,
                 owner=context.user.id,
                 modified_by=context.user.id,
             )
@@ -872,6 +923,8 @@ async def import_price_lists(context: ImportContext, records: list[MigrationStag
                 context.skip(record, "Price level has no name")
                 continue
 
+            data = _raw(record)
+            buying = parse_bool(text_of(data, "BUYING"))
             stmt = select(PriceList).where(
                 PriceList.company_id == context.company_id, PriceList.price_list_name == name
             )
@@ -882,7 +935,8 @@ async def import_price_lists(context: ImportContext, records: list[MigrationStag
                     company_id=context.company_id,
                     price_list_name=name[:140],
                     currency=context.company.default_currency,
-                    selling=True,
+                    selling=not buying,
+                    buying=buying,
                     owner=context.user.id,
                     modified_by=context.user.id,
                 )
@@ -893,20 +947,35 @@ async def import_price_lists(context: ImportContext, records: list[MigrationStag
                 context.reused(record, "Price List", price_list.id, name)
             await context.book.bind(context.db, "price_list", name, price_list.id, name)
 
-            for row in _price_rows(_raw(record)):
+            slabbed: list[str] = []
+            discounted: list[str] = []
+            for row in _price_rows(data):
                 item_id = context.book.item(row["item"])
+                if item_id is None:
+                    item = (
+                        await context.db.execute(
+                            select(Item.id).where(
+                                Item.company_id == context.company_id,
+                                (Item.item_code == row["item"]) | (Item.item_name == row["item"]),
+                            )
+                        )
+                    ).first()
+                    item_id = item[0] if item else None
                 if item_id is None:
                     context.warn(
                         f"Price row skipped: stock item '{row['item']}' is not in this import.",
                         "item",
                     )
                     continue
+                valid_from = row.get("valid_from")
                 duplicate = (
                     await context.db.execute(
                         select(ItemPrice).where(
                             ItemPrice.item_id == item_id,
                             ItemPrice.price_list_id == price_list.id,
-                            ItemPrice.valid_from.is_(None),
+                            ItemPrice.valid_from.is_(None)
+                            if valid_from is None
+                            else ItemPrice.valid_from == valid_from,
                         )
                     )
                 ).scalars().first()
@@ -920,16 +989,31 @@ async def import_price_lists(context: ImportContext, records: list[MigrationStag
                         price_list_id=price_list.id,
                         price_list_rate=row["rate"],
                         currency=context.company.default_currency,
+                        valid_from=valid_from,
                         owner=context.user.id,
                         modified_by=context.user.id,
                     )
                 )
                 if row["slabs"] > 1:
-                    context.warn(
-                        f"'{row['item']}' had {row['slabs']} quantity slabs in Tally; "
-                        "the lowest-quantity rate was used.",
-                        "rate",
-                    )
+                    slabbed.append(f"{row['item']} ({row['slabs']})")
+                if row.get("discount"):
+                    discounted.append(f"{row['item']} ({row['discount']}%)")
+            # One message per price list, not one per item: fifty identical
+            # warnings say less than one that names the fifty items.
+            if slabbed:
+                context.warn(
+                    "Item Price has no quantity slabs, so the first slab's rate was kept for "
+                    f"{len(slabbed)} item(s) with several in Tally: {', '.join(slabbed[:10])}"
+                    + (" ..." if len(slabbed) > 10 else ""),
+                    "rate",
+                )
+            if discounted:
+                context.warn(
+                    "Item Price has no discount column, so the list rate was kept and the "
+                    f"discount left off for {len(discounted)} item(s): {', '.join(discounted[:10])}"
+                    + (" ..." if len(discounted) > 10 else ""),
+                    "discount",
+                )
 
 
 def _price_rows(data: dict[str, Any]) -> Iterable[dict[str, Any]]:
@@ -950,4 +1034,112 @@ def _price_rows(data: dict[str, Any]) -> Iterable[dict[str, Any]]:
                 if value > ZERO and (best is None or value < best):
                     best = value
             if item and best is not None:
-                yield {"item": item, "rate": best, "slabs": len(rates)}
+                when = text_of(entry, "DATE")
+                yield {
+                    "item": item,
+                    "rate": best,
+                    # A spreadsheet source that already picked the slab says how
+                    # many there were; an XML one lists them all.
+                    "slabs": parse_int_or(text_of(entry, "SLABS"), len(rates)),
+                    "discount": text_of(entry, "DISCOUNT"),
+                    "valid_from": date.fromisoformat(when) if when else None,
+                }
+
+
+def parse_int_or(value: str | None, default: int) -> int:
+    try:
+        return int(str(value).strip()) if value not in (None, "") else default
+    except ValueError:
+        return default
+
+
+# --------------------------------------------------------------------------------------
+# Bills of materials
+# --------------------------------------------------------------------------------------
+
+#: Tally's component types that are outputs of the process, not inputs to it.
+_BOM_OUTPUTS = {"scrap", "by-product", "by product", "co-product", "co product"}
+
+
+async def import_boms(context: ImportContext, records: list[MigrationStagingRecord]) -> None:
+    """Tally's BOM on a stock item -> a draft BOM for that item.
+
+    Components become BOM items and Tally's scrap, by-product and co-product
+    lines become the BOM's scrap items, which is the one place OptiERP keeps
+    what a process gives off. Left in draft: a BOM is a costing and planning
+    master here, and submitting it is the accountant's call.
+    """
+    from app.services import bom as bom_service
+
+    for record in records:
+        async with context.row(record):
+            data = _raw(record)
+            product = (text_of(data, "PRODUCTIONITEM") or record.source_name or "").strip()
+            product_id = context.book.item(product) or await _item_id(context, product)
+            if product_id is None:
+                raise ValidationError(f"The item '{product}' this BOM makes is not in the import")
+
+            items: list[BOMItemIn] = []
+            scrap: list[BOMScrapItemIn] = []
+            for node in as_list(data.get("COMPONENTS.LIST")):
+                if not isinstance(node, dict):
+                    continue
+                name = (text_of(node, "STOCKITEMNAME") or "").strip()
+                item_id = context.book.item(name) or await _item_id(context, name)
+                if item_id is None:
+                    raise ValidationError(f"BOM component '{name}' is not a stock item in the import")
+                qty = parse_amount(text_of(node, "QTY")) or Decimal("1")
+                warehouse = await context.stock_warehouse(text_of(node, "GODOWNNAME")) if text_of(node, "GODOWNNAME") else None
+                if (text_of(node, "TYPEOFITEM") or "").strip().casefold() in _BOM_OUTPUTS:
+                    scrap.append(BOMScrapItemIn(item_id=item_id, qty=qty, stock_warehouse_id=warehouse))
+                else:
+                    items.append(BOMItemIn(item_id=item_id, qty=qty, source_warehouse_id=warehouse))
+            if not items:
+                context.skip(
+                    record,
+                    "Every line of this BOM is a scrap, by-product or co-product, so it lists "
+                    "nothing the process consumes. A BOM needs at least one component.",
+                )
+                continue
+            remarks = f"Imported from Tally: {record.source_name}"[:500]
+            # Masters carry no import identity, so a second import of the same
+            # file finds the BOM it made last time by its item and its remark.
+            existing = (
+                await context.db.execute(
+                    select(BOM).where(
+                        BOM.company_id == context.company_id,
+                        BOM.production_item_id == product_id,
+                        BOM.remarks == remarks,
+                    )
+                )
+            ).scalars().first()
+            if existing is not None:
+                context.reused(record, "BOM", existing.id, existing.name)
+                continue
+            bom = await bom_service.create_bom(
+                context.db,
+                BOMCreate(
+                    production_item_id=product_id,
+                    quantity=parse_amount(text_of(data, "QUANTITY")) or Decimal("1"),
+                    remarks=remarks,
+                    items=items,
+                    scrap_items=scrap,
+                ),
+                context.user,
+            )
+            context.created(record, "BOM", bom.id, bom.name)
+
+
+async def _item_id(context: ImportContext, name: str) -> uuid.UUID | None:
+    """An item already in the company, for a name this import did not bring."""
+    if not name:
+        return None
+    row = (
+        await context.db.execute(
+            select(Item.id).where(
+                Item.company_id == context.company_id,
+                (Item.item_code == name) | (Item.item_name == name),
+            )
+        )
+    ).first()
+    return row[0] if row else None

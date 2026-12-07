@@ -3,6 +3,12 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from "vue-router";
 import { useAuthStore } from "@/stores/auth";
 
+async function returnToFirm(): Promise<void> {
+  const { usePracticeStore } = await import("@/stores/practice");
+  const practice = usePracticeStore();
+  if (practice.inClientBooks) await practice.backToFirm();
+}
+
 /**
  * Old standalone Income Tax record screens → the workspace section that replaced them.
  * Kept as redirects so existing bookmarks and links keep working.
@@ -31,6 +37,19 @@ const routes: RouteRecordRaw[] = [
     component: () => import("@/views/auth/LoginView.vue"),
     meta: { public: true },
   },
+  {
+    path: "/signup",
+    name: "signup",
+    component: () => import("@/views/auth/SignupView.vue"),
+    meta: { public: true },
+  },
+  // Signed in, but outside the shell: someone given a temporary password lands here
+  // before anything else (the guard below), and it is also reachable from the menu.
+  {
+    path: "/change-password",
+    name: "change-password",
+    component: () => import("@/views/auth/ChangePasswordView.vue"),
+  },
   // The director portal (Module 13). Public by design: the people opening these links
   // hold a capability token and no account, so they must never meet the login screen.
   // Outside the AppShell too — there is no tenant context and nothing to navigate to.
@@ -46,11 +65,104 @@ const routes: RouteRecordRaw[] = [
     component: () => import("@/views/portal/ConsentView.vue"),
     meta: { public: true },
   },
+  // A practice's emailed consent link (docs/CA_CS_ADVISOR_CONSENT_PLAN.md §6.3). Public so the
+  // page can say who is asking before sign-in; the consent itself needs the recipient's own
+  // session, which the page sends them to sign in for. Outside the shell: a new owner may
+  // have no company yet.
+  {
+    path: "/consent",
+    name: "consent",
+    component: () => import("@/views/consent/ConsentView.vue"),
+    meta: { public: true },
+  },
+  // The same consent page opened from Advisors, without the emailed link (Phase 4, plan D2).
+  // Signed in; authorising asks for a code emailed to the owner a moment before.
+  {
+    path: "/consent/request/:id",
+    name: "consent-in-app",
+    component: () => import("@/views/consent/ConsentView.vue"),
+  },
+  // Emailed account links (Phase 4). Public: the person may not be signed in, or may have
+  // no password yet. The token rides in the fragment, as on /consent.
+  {
+    path: "/forgot-password",
+    name: "forgot-password",
+    component: () => import("@/views/auth/ForgotPasswordView.vue"),
+    meta: { public: true },
+  },
+  {
+    path: "/reset-password",
+    name: "reset-password",
+    component: () => import("@/views/auth/ResetPasswordView.vue"),
+    meta: { public: true },
+  },
+  {
+    path: "/verify-email",
+    name: "verify-email",
+    component: () => import("@/views/auth/VerifyEmailView.vue"),
+    meta: { public: true },
+  },
+  {
+    path: "/join",
+    name: "join",
+    component: () => import("@/views/auth/JoinView.vue"),
+    meta: { public: true },
+  },
+  // A business's emailed invitation to a practice not yet on the platform (plan §6.6). Public,
+  // like /consent: it says who is asking before sign-in; claiming needs the invited account.
+  {
+    path: "/practice-invite",
+    name: "practice-invite",
+    component: () => import("@/views/consent/PracticeInviteView.vue"),
+    meta: { public: true },
+  },
+  // The client portal (Phase 6). Same reasoning as the two above and one more: the
+  // person opening it is a client of the practice, not a user of this product, and
+  // making them meet a login screen would defeat the point of sending a link.
+  {
+    path: "/p/v/:token",
+    name: "portal-client",
+    component: () => import("@/views/portal/ClientView.vue"),
+    meta: { public: true },
+  },
   {
     path: "/",
     component: () => import("@/layouts/AppShell.vue"),
     children: [
       { path: "", name: "dashboard", component: () => import("@/views/dashboard/LauncherView.vue") },
+      // Practice workspace (CA/CS client onboarding POC). Its records live in the firm's
+      // company, so entering it from a client's books first switches back to the firm.
+      {
+        path: "practice",
+        name: "practice",
+        component: () => import("@/views/practice/PracticeHomeView.vue"),
+        beforeEnter: returnToFirm,
+      },
+      // Organisation (section 12): a business's own onboarding, the team, and its advisors.
+      {
+        path: "getting-started",
+        name: "getting-started",
+        component: () => import("@/views/organisation/GettingStartedView.vue"),
+      },
+      { path: "team", name: "team", component: () => import("@/views/organisation/TeamView.vue") },
+      { path: "advisors", name: "advisors", component: () => import("@/views/organisation/AdvisorsView.vue") },
+      {
+        path: "practice/profile",
+        name: "practice-profile",
+        component: () => import("@/views/practice/PracticeProfileView.vue"),
+        beforeEnter: returnToFirm,
+      },
+      {
+        path: "platform/practices",
+        name: "platform-practices",
+        component: () => import("@/views/platform/PlatformPracticesView.vue"),
+      },
+      {
+        path: "practice/clients/:id",
+        name: "practice-client",
+        component: () => import("@/views/practice/PracticeClientView.vue"),
+        beforeEnter: returnToFirm,
+      },
       // Module 01 — Core / Setup
       {
         path: "companies",
@@ -67,6 +179,11 @@ const routes: RouteRecordRaw[] = [
         name: "company-detail",
         component: () => import("@/views/core/CompanyFormView.vue"),
         props: true,
+      },
+      {
+        path: "attachments",
+        name: "attachments",
+        component: () => import("@/views/core/AttachmentsView.vue"),
       },
       { path: "users", name: "users", component: () => import("@/views/core/UserListView.vue") },
       { path: "users/new", name: "user-new", component: () => import("@/views/core/UserFormView.vue") },
@@ -247,9 +364,19 @@ const routes: RouteRecordRaw[] = [
         component: () => import("@/views/accounts/BankReconciliationView.vue"),
       },
       {
+        path: "bank-statement-import",
+        name: "bank-statement-import",
+        component: () => import("@/views/accounts/BankStatementImportView.vue"),
+      },
+      {
         path: "reports",
         name: "reports",
         component: () => import("@/views/accounts/ReportsView.vue"),
+      },
+      {
+        path: "analytics-reports",
+        name: "analytics-reports",
+        component: () => import("@/views/analytics/ReportRunnerView.vue"),
       },
       // Module 03 — Stock
       { path: "items", name: "items", component: () => import("@/views/stock/ItemsView.vue") },
@@ -563,6 +690,9 @@ const routes: RouteRecordRaw[] = [
       { path: "secretarial/directors", name: "secretarial-directors", component: () => import("@/views/secretarial/DirectorsView.vue") },
       { path: "secretarial/registers/:slug", name: "secretarial-register", component: () => import("@/views/secretarial/RegisterView.vue"), props: true },
       { path: "secretarial/compliance", name: "secretarial-compliance", component: () => import("@/views/secretarial/ComplianceCalendarView.vue") },
+      { path: "secretarial/tasks", name: "secretarial-tasks", component: () => import("@/views/secretarial/TasksView.vue") },
+      { path: "secretarial/approvals", name: "secretarial-approvals", component: () => import("@/views/secretarial/ApprovalsView.vue") },
+      { path: "secretarial/client-access", name: "secretarial-client-access", component: () => import("@/views/secretarial/ClientPortalView.vue") },
       { path: "secretarial/rules", name: "secretarial-rules", component: () => import("@/views/secretarial/RulesReviewView.vue") },
       { path: "secretarial/access", name: "secretarial-access", component: () => import("@/views/secretarial/EngagementsView.vue") },
       // Phases 2-3 — the document engine and the governance thread.
@@ -595,7 +725,10 @@ router.beforeEach(async (to) => {
   if (!to.meta.public && !auth.isAuthenticated) {
     return { name: "login", query: { redirect: to.fullPath } };
   }
-  if (to.name === "login" && auth.isAuthenticated) {
+  if ((to.name === "login" || to.name === "signup") && auth.isAuthenticated) {
     return { name: "dashboard" };
+  }
+  if (auth.isAuthenticated && auth.mustChangePassword && !to.meta.public && to.name !== "change-password") {
+    return { name: "change-password", query: { redirect: to.fullPath } };
   }
 });

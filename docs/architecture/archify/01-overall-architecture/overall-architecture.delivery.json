@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "782ca54a-a5cf-4c87-bb50-2692203b4834",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "C:\\Users\\Milin\\Desktop\\OptiReach\\optierp-mig\\docs\\architecture\\archify\\01-overall-architecture\\candidate.json",
+  "output": "C:\\Users\\Milin\\Desktop\\OptiReach\\optierp-mig\\docs\\architecture\\archify\\01-overall-architecture\\overall-architecture.html",
+  "specification": {
+    "sha256": "5edff40344a1f891aadaafe6ceaee9f182bd73b5b7d864f1e8778a4d8033f9b3",
+    "bytes": 11059
+  },
+  "artifact": {
+    "sha256": "66f0aa75804b04d76b614acec0d8859d11653c143743389eaa543cb4621b23c5",
+    "bytes": 778282
+  }
+}

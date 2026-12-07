@@ -6,6 +6,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.logging import get_logger
 from app.core.permissions import require_permission
 from app.core.security import CurrentUser, get_tenant_db
 from app.schemas.common import ListResponse
@@ -24,10 +25,18 @@ from app.services.secretarial import filings as service
 from app.services.secretarial import financial_facts as facts_service
 from app.services.secretarial.common import get_entity
 
+logger = get_logger(__name__)
+
 router = APIRouter(prefix="/secretarial", tags=["secretarial: filings"])
 
 FILING_DOCTYPE = "Secretarial Filing"
 ITEM_DOCTYPE = "Secretarial Compliance Item"
+# Its own doctype since migration 0109. Gating the figures on the compliance-item
+# permission made the delegation ladder's "derived_only" rung meaningless: that rung
+# exists to say "summary figures, nothing more", but the role it projects held no
+# grant at all while every *secretarial* grant already carried the item permission —
+# so the narrow rung gave nothing and the broad one gave the figures by accident.
+FACTS_DOCTYPE = "Secretarial Financial Facts"
 
 
 @router.get(
@@ -43,7 +52,7 @@ ITEM_DOCTYPE = "Secretarial Compliance Item"
 async def get_facts(
     entity_id: uuid.UUID,
     fy: Annotated[str, Query(pattern=r"^\d{4}-\d{2}$")],
-    current_user: Annotated[CurrentUser, Depends(require_permission(ITEM_DOCTYPE, "read"))],
+    current_user: Annotated[CurrentUser, Depends(require_permission(FACTS_DOCTYPE, "read"))],
     db: Annotated[AsyncSession, Depends(get_tenant_db)],
     refresh: bool = False,
 ) -> FinancialFactsOut:
@@ -58,14 +67,22 @@ async def get_facts(
     "/entities/{entity_id}/facts",
     response_model=FinancialFactsOut,
     summary="Enter the figures by hand",
-    description="The path for a client whose books are kept elsewhere. Marks the row "
-    "`manual`, which stops the ledger refresh from overwriting it.",
+    description=(
+        "The path for a client whose books are kept elsewhere. Marks the row `manual`, "
+        "which stops the ledger refresh from overwriting it.\n\n"
+        "Saving re-evaluates this entity's calendar for the same year, because "
+        "applicability is computed from these numbers: a company that crosses the "
+        "s.135 net-profit test should not find out at next year's review. Additive "
+        "only — a newly applicable obligation appears, and nothing is removed on the "
+        "strength of a number moving."
+    ),
 )
 async def set_facts(
     entity_id: uuid.UUID,
     payload: FinancialFactsIn,
-    current_user: Annotated[CurrentUser, Depends(require_permission(ITEM_DOCTYPE, "write"))],
+    current_user: Annotated[CurrentUser, Depends(require_permission(FACTS_DOCTYPE, "write"))],
     db: Annotated[AsyncSession, Depends(get_tenant_db)],
+    reevaluate: bool = True,
 ) -> FinancialFactsOut:
     assert current_user.company_id is not None
     await facts_service.set_manual_facts(
@@ -74,6 +91,16 @@ async def set_facts(
     entity = await get_entity(db, entity_id, current_user.company_id)
     facts = await facts_service.get_facts(db, entity, payload.fy)
     await db.commit()
+    if reevaluate:
+        # After the commit, and swallowing failures: the figures the user typed are
+        # saved either way, and a calendar refresh that trips over an unpublished
+        # rule must not read as "your numbers were not accepted".
+        try:
+            await facts_service.reevaluate_applicability(db, entity, payload.fy, current_user)
+        except Exception:  # noqa: BLE001 — see above
+            logger.warning(
+                "facts_reevaluate_failed", entity_id=str(entity_id), fy=payload.fy
+            )
     return FinancialFactsOut.model_validate(facts)
 
 
@@ -91,7 +118,7 @@ async def set_facts(
 async def applicability(
     entity_id: uuid.UUID,
     fy: Annotated[str, Query(pattern=r"^\d{4}-\d{2}$")],
-    current_user: Annotated[CurrentUser, Depends(require_permission(ITEM_DOCTYPE, "read"))],
+    current_user: Annotated[CurrentUser, Depends(require_permission(FACTS_DOCTYPE, "read"))],
     db: Annotated[AsyncSession, Depends(get_tenant_db)],
 ) -> list[ApplicabilityCheckOut]:
     assert current_user.company_id is not None

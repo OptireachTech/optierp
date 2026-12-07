@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "64f94e2c-204e-4230-b194-329c596c746c",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "C:\\Users\\Milin\\Desktop\\OptiReach\\optierp-mig\\docs\\architecture\\archify\\06-multitenant-rls\\candidate.json",
+  "output": "C:\\Users\\Milin\\Desktop\\OptiReach\\optierp-mig\\docs\\architecture\\archify\\06-multitenant-rls\\multitenant-rls.html",
+  "specification": {
+    "sha256": "10ecd76dae4433f57097db663077bff2229f06bdad5c35482eb48aa6353646ae",
+    "bytes": 10971
+  },
+  "artifact": {
+    "sha256": "a3b4cec7518ab9a8e1e1835123bb31a4e22c26dc7198176b93ac5ee704d4004e",
+    "bytes": 777470
+  }
+}

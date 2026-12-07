@@ -18,7 +18,7 @@ const endpoint = computed(() => (props.kind === "sales" ? "/sales-invoices" : "/
 const title = computed(() => (props.kind === "sales" ? "Sales Invoices" : "Purchase Invoices"));
 const partyLabel = computed(() => (props.kind === "sales" ? "Customer" : "Supplier"));
 
-const { items, total, page, pageSize, loading, filters, fetchList, goToPage, reset } =
+const { error: listError, items, total, page, pageSize, loading, filters, fetchList, goToPage, reset } =
   useList<InvoiceListItem>(() => endpoint.value);
 
 const STATUSES = ["Draft", "Unpaid", "Overdue", "Partly Paid", "Paid", "Cancelled", "Return"];
@@ -90,7 +90,7 @@ watch(
         <button class="btn-primary" @click="router.push(`${endpoint}/new`)">New Invoice</button>
       </div>
     </div>
-    <DataTable
+    <DataTable :error="listError"
       :columns="columns"
       :rows="items"
       :loading="loading"

@@ -354,7 +354,10 @@ function newItemRow(): Record<string, unknown> {
   };
 }
 
-async function onItemChange(index: number): Promise<void> {
+// keepRate: an imported or scanned line already carries the rate printed on the
+// source document. That beats the price list, so skip rate resolution but still
+// fill in everything else the master supplies (HSN/SAC, sell/buy UOM, names).
+async function onItemChange(index: number, opts: { keepRate?: boolean } = {}): Promise<void> {
   const row = items.value[index];
   if (!row?.item_id) return;
   const item = stock.items.find((it) => it.id === row.item_id);
@@ -362,11 +365,13 @@ async function onItemChange(index: number): Promise<void> {
   const uom = (props.kind === "purchase" ? item?.purchase_uom : item?.sales_uom) || item?.stock_uom || "";
   const factor = stock.uomFactor(row.item_id, uom);
   let rate = row.rate;
-  try {
-    const resolved = await stock.resolveItemRate(row.item_id, props.kind === "purchase");
-    rate = Number(resolved.rate) * factor;
-  } catch {
-    // best-effort; backend re-resolves on save
+  if (!opts.keepRate) {
+    try {
+      const resolved = await stock.resolveItemRate(row.item_id, props.kind === "purchase");
+      rate = Number(resolved.rate) * factor;
+    } catch {
+      // best-effort; backend re-resolves on save
+    }
   }
   items.value = items.value.map((r, i) =>
     i === index
@@ -389,11 +394,14 @@ function onGetItems(param: string, id: string): void {
 
 // Import (CSV / OCR) → append rows. Invoices allow free-text lines, so an
 // unknown item_code still imports (as its own name).
-function applyImportedRows(rows: ImportedRow[]): void {
+async function applyImportedRows(rows: ImportedRow[]): Promise<void> {
   const additions: InvoiceItemIn[] = [];
   for (const r of rows) {
     const item = stock.items.find((it) => it.item_code.toLowerCase() === r.item_code.toLowerCase());
     additions.push({
+      // start from the same shape a hand-added row gets, so an imported line is
+      // not structurally thinner than a typed one
+      ...(newItemRow() as unknown as InvoiceItemIn),
       item_id: item?.id ?? null,
       item_code: item?.item_code ?? r.item_code,
       item_name: item?.item_name ?? r.item_code,
@@ -403,10 +411,24 @@ function applyImportedRows(rows: ImportedRow[]): void {
       _rowKey: rowKey(),
     });
   }
+  if (!additions.length) return;
   // keep real or in-progress lines; drop only blank placeholders
-  if (additions.length) {
-    items.value = [...items.value.filter((i) => i.item_name || i.item_id || Number(i.rate)), ...additions];
-  }
+  const kept = items.value.filter((i) => i.item_name || i.item_id || Number(i.rate));
+  const firstNew = kept.length;
+  items.value = [...kept, ...additions];
+  // Run the same prefill a manual dropdown pick would: HSN/SAC and sell/buy UOM.
+  // keepRate, because the rate read off the source document wins over the price list.
+  await Promise.all(
+    additions.map((row, i) =>
+      row.item_id ? onItemChange(firstNew + i, { keepRate: r0HasRate(rows[i]) }) : Promise.resolve(),
+    ),
+  );
+}
+
+// A printed rate on the imported line means "use this"; a blank one means
+// "fall back to whatever the price list resolves to".
+function r0HasRate(row: ImportedRow | undefined): boolean {
+  return row?.rate != null && Number.isFinite(Number(row.rate));
 }
 
 async function quickCreateParty(): Promise<void> {

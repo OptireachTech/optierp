@@ -1,0 +1,574 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "12 — Background Jobs (APScheduler + in-process import task)",
+    "output": "docs/architecture/archify/12-background-jobs/background-jobs.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/milinkanu/optierp-mig.git",
+      "provider": "github",
+      "link_mode": "web",
+      "revision": "d1a3e2faabfe4fa9c7ca3def7582fdac054dcd89"
+    },
+    "legend": {
+      "mode": "auto",
+      "entries": {
+        "frontend": {
+          "label": "HTTP trigger"
+        },
+        "backend": {
+          "label": "Job function"
+        },
+        "database": {
+          "label": "Writes"
+        },
+        "security": {
+          "label": "Tenant context"
+        },
+        "messagebus": {
+          "label": "Scheduler trigger"
+        },
+        "external": {
+          "label": "External"
+        }
+      }
+    },
+    "animation": "trace"
+  },
+  "lanes": [
+    {
+      "id": "trigger",
+      "label": "Trigger"
+    },
+    {
+      "id": "job",
+      "label": "Job function"
+    },
+    {
+      "id": "ctx",
+      "label": "Tenant context (RLS)"
+    },
+    {
+      "id": "writes",
+      "label": "Writes · idempotency"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "t-sub",
+      "lane": "trigger",
+      "col": 0,
+      "type": "messagebus",
+      "label": "cron 02:00",
+      "sublabel": "APScheduler",
+      "width": 160,
+      "sources": [
+        {
+          "path": "backend/app/core/scheduler.py",
+          "line": 22
+        }
+      ]
+    },
+    {
+      "id": "j-sub",
+      "lane": "job",
+      "col": 0,
+      "type": "backend",
+      "label": "Subscriptions",
+      "sublabel": "process_subscriptions",
+      "width": 160,
+      "sources": [
+        {
+          "path": "backend/app/jobs/subscription.py",
+          "line": 38,
+          "end_line": 80
+        }
+      ]
+    },
+    {
+      "id": "c-sub",
+      "lane": "ctx",
+      "col": 0,
+      "type": "security",
+      "label": "GUC per company",
+      "sublabel": "system actor",
+      "width": 160,
+      "icon": "success",
+      "sources": [
+        {
+          "path": "backend/app/jobs/subscription.py",
+          "line": 42,
+          "end_line": 67
+        }
+      ]
+    },
+    {
+      "id": "w-sub",
+      "lane": "writes",
+      "col": 0,
+      "type": "database",
+      "label": "Invoice + GL",
+      "sublabel": "cursor in same txn",
+      "width": 160,
+      "sources": [
+        {
+          "path": "backend/app/jobs/subscription.py",
+          "line": 1,
+          "end_line": 10
+        }
+      ]
+    },
+    {
+      "id": "t-dep",
+      "lane": "trigger",
+      "col": 1,
+      "type": "messagebus",
+      "label": "cron 03:00",
+      "sublabel": "APScheduler",
+      "width": 160,
+      "sources": [
+        {
+          "path": "backend/app/core/scheduler.py",
+          "line": 24
+        }
+      ]
+    },
+    {
+      "id": "j-dep",
+      "lane": "job",
+      "col": 1,
+      "type": "backend",
+      "label": "Depreciation",
+      "sublabel": "process_depreciation",
+      "width": 160,
+      "sources": [
+        {
+          "path": "backend/app/jobs/assets.py",
+          "line": 42,
+          "end_line": 90
+        }
+      ]
+    },
+    {
+      "id": "c-dep",
+      "lane": "ctx",
+      "col": 1,
+      "type": "security",
+      "label": "GUC per company",
+      "sublabel": "system actor",
+      "width": 160,
+      "icon": "success",
+      "sources": [
+        {
+          "path": "backend/app/jobs/assets.py",
+          "line": 46,
+          "end_line": 72
+        }
+      ]
+    },
+    {
+      "id": "w-dep",
+      "lane": "writes",
+      "col": 1,
+      "type": "database",
+      "label": "Journal Entry",
+      "sublabel": "row flagged posted",
+      "width": 160,
+      "sources": [
+        {
+          "path": "backend/app/jobs/assets.py",
+          "line": 1,
+          "end_line": 10
+        }
+      ]
+    },
+    {
+      "id": "t-tax",
+      "lane": "trigger",
+      "col": 2,
+      "type": "messagebus",
+      "label": "cron 07:00",
+      "sublabel": "APScheduler",
+      "width": 160,
+      "sources": [
+        {
+          "path": "backend/app/core/scheduler.py",
+          "line": 26
+        }
+      ]
+    },
+    {
+      "id": "j-tax",
+      "lane": "job",
+      "col": 2,
+      "type": "backend",
+      "label": "Tax reminders",
+      "sublabel": "process_tax_reminders",
+      "width": 160,
+      "sources": [
+        {
+          "path": "backend/app/jobs/tax_reminders.py",
+          "line": 12,
+          "end_line": 17
+        }
+      ]
+    },
+    {
+      "id": "c-tax",
+      "lane": "ctx",
+      "col": 2,
+      "type": "security",
+      "label": "No GUC set",
+      "sublabel": "FORCE RLS → 0 rows",
+      "tag": "likely bug",
+      "width": 160,
+      "icon": "failure",
+      "sources": [
+        {
+          "path": "backend/app/services/taxation/calendar.py",
+          "line": 181,
+          "end_line": 210
+        }
+      ]
+    },
+    {
+      "id": "w-tax",
+      "lane": "writes",
+      "col": 2,
+      "type": "database",
+      "label": "Reminder log",
+      "sublabel": "unique per due date",
+      "width": 160,
+      "sources": [
+        {
+          "path": "backend/app/services/taxation/calendar.py",
+          "line": 181,
+          "end_line": 195
+        }
+      ]
+    },
+    {
+      "id": "t-sec",
+      "lane": "trigger",
+      "col": 3,
+      "type": "messagebus",
+      "label": "cron 08:00",
+      "sublabel": "APScheduler",
+      "width": 160,
+      "sources": [
+        {
+          "path": "backend/app/core/scheduler.py",
+          "line": 29
+        }
+      ]
+    },
+    {
+      "id": "j-sec",
+      "lane": "job",
+      "col": 3,
+      "type": "backend",
+      "label": "Secretarial nightly",
+      "sublabel": "run_nightly (4 steps)",
+      "width": 160,
+      "sources": [
+        {
+          "path": "backend/app/jobs/secretarial_reminders.py",
+          "line": 274,
+          "end_line": 285
+        }
+      ]
+    },
+    {
+      "id": "c-sec",
+      "lane": "ctx",
+      "col": 3,
+      "type": "security",
+      "label": "GUC per tenant",
+      "sublabel": "client → firm roster",
+      "width": 160,
+      "icon": "success",
+      "sources": [
+        {
+          "path": "backend/app/jobs/secretarial_reminders.py",
+          "line": 82,
+          "end_line": 170
+        }
+      ]
+    },
+    {
+      "id": "w-sec",
+      "lane": "writes",
+      "col": 3,
+      "type": "database",
+      "label": "Statuses + emails",
+      "sublabel": "unique (item, offset)",
+      "width": 160,
+      "sources": [
+        {
+          "path": "backend/app/jobs/secretarial_reminders.py",
+          "line": 1,
+          "end_line": 10
+        }
+      ]
+    },
+    {
+      "id": "t-reap",
+      "lane": "trigger",
+      "col": 4,
+      "type": "messagebus",
+      "label": "every 10 min",
+      "sublabel": "+ at startup",
+      "width": 160,
+      "sources": [
+        {
+          "path": "backend/app/core/scheduler.py",
+          "line": 32
+        },
+        {
+          "path": "backend/app/main.py",
+          "line": 44,
+          "end_line": 49
+        }
+      ]
+    },
+    {
+      "id": "j-reap",
+      "lane": "job",
+      "col": 4,
+      "type": "backend",
+      "label": "Import reaper",
+      "sublabel": "reap_stale_runs",
+      "width": 160,
+      "sources": [
+        {
+          "path": "backend/app/services/migration/background.py",
+          "line": 114,
+          "end_line": 146
+        }
+      ]
+    },
+    {
+      "id": "c-reap",
+      "lane": "ctx",
+      "col": 4,
+      "type": "security",
+      "label": "No GUC set",
+      "sublabel": "FORCE RLS → 0 rows",
+      "tag": "likely bug",
+      "width": 160,
+      "icon": "failure",
+      "sources": [
+        {
+          "path": "backend/app/services/migration/background.py",
+          "line": 122,
+          "end_line": 133
+        }
+      ]
+    },
+    {
+      "id": "w-reap",
+      "lane": "writes",
+      "col": 4,
+      "type": "database",
+      "label": "Mark Failed",
+      "sublabel": "heartbeat > 15 min",
+      "width": 160,
+      "sources": [
+        {
+          "path": "backend/app/services/migration/background.py",
+          "line": 134,
+          "end_line": 145
+        }
+      ]
+    },
+    {
+      "id": "t-imp",
+      "lane": "trigger",
+      "col": 5,
+      "type": "frontend",
+      "label": "POST …/run",
+      "sublabel": "HTTP 202",
+      "width": 160,
+      "sources": [
+        {
+          "path": "backend/app/api/v1/migration/imports.py",
+          "line": 352,
+          "end_line": 385
+        }
+      ]
+    },
+    {
+      "id": "j-imp",
+      "lane": "job",
+      "col": 5,
+      "type": "backend",
+      "label": "Import run",
+      "sublabel": "asyncio.create_task",
+      "width": 160,
+      "sources": [
+        {
+          "path": "backend/app/services/migration/background.py",
+          "line": 65,
+          "end_line": 111
+        }
+      ]
+    },
+    {
+      "id": "c-imp",
+      "lane": "ctx",
+      "col": 5,
+      "type": "security",
+      "label": "GUC per run",
+      "sublabel": "crash path: none",
+      "width": 160,
+      "icon": "success",
+      "sources": [
+        {
+          "path": "backend/app/services/migration/background.py",
+          "line": 70,
+          "end_line": 101
+        }
+      ]
+    },
+    {
+      "id": "w-imp",
+      "lane": "writes",
+      "col": 5,
+      "type": "database",
+      "label": "Docs via services",
+      "sublabel": "dedupe + heartbeat",
+      "width": 160,
+      "sources": [
+        {
+          "path": "backend/app/services/migration/runner.py",
+          "line": 868,
+          "end_line": 990
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "from": "t-sub",
+      "to": "j-sub"
+    },
+    {
+      "from": "j-sub",
+      "to": "c-sub",
+      "variant": "security"
+    },
+    {
+      "from": "c-sub",
+      "to": "w-sub",
+      "variant": "emphasis"
+    },
+    {
+      "from": "t-dep",
+      "to": "j-dep"
+    },
+    {
+      "from": "j-dep",
+      "to": "c-dep",
+      "variant": "security"
+    },
+    {
+      "from": "c-dep",
+      "to": "w-dep",
+      "variant": "emphasis"
+    },
+    {
+      "from": "t-tax",
+      "to": "j-tax"
+    },
+    {
+      "from": "j-tax",
+      "to": "c-tax",
+      "variant": "security"
+    },
+    {
+      "from": "c-tax",
+      "to": "w-tax",
+      "variant": "dashed",
+      "role": "error"
+    },
+    {
+      "from": "t-sec",
+      "to": "j-sec"
+    },
+    {
+      "from": "j-sec",
+      "to": "c-sec",
+      "variant": "security"
+    },
+    {
+      "from": "c-sec",
+      "to": "w-sec",
+      "variant": "emphasis"
+    },
+    {
+      "from": "t-reap",
+      "to": "j-reap"
+    },
+    {
+      "from": "j-reap",
+      "to": "c-reap",
+      "variant": "security"
+    },
+    {
+      "from": "c-reap",
+      "to": "w-reap",
+      "variant": "dashed",
+      "role": "error"
+    },
+    {
+      "from": "t-imp",
+      "to": "j-imp"
+    },
+    {
+      "from": "j-imp",
+      "to": "c-imp",
+      "variant": "security"
+    },
+    {
+      "from": "c-imp",
+      "to": "w-imp",
+      "variant": "emphasis"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Runtime",
+      "items": [
+        "APScheduler AsyncIOScheduler inside the API process",
+        "Every API replica runs every job; correctness relies on idempotency",
+        "Import runs are asyncio tasks; progress lives in the DB"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "Retry + idempotency",
+      "items": [
+        "No retry policy; next scheduled run is the retry",
+        "Per-item try/except + rollback; batch continues",
+        "Unique keys / cursors make re-runs safe"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Context gaps (code reading, not executed)",
+      "items": [
+        "tax_reminders: no set_company_context before RLS tables",
+        "reap_stale_runs + _mark_failed: same — cannot see migration_imports",
+        "Same bug class the depreciation job's docstring records as fixed"
+      ]
+    }
+  ],
+  "mainPath": [
+    "t-sub",
+    "j-sub",
+    "c-sub",
+    "w-sub"
+  ]
+}

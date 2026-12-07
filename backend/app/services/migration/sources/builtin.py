@@ -11,7 +11,13 @@ normaliser deliberately rather than to bolt a special case onto one importer.
 
 from __future__ import annotations
 
-from app.services.migration.sources.profiles import ChildSpec, SheetSpec, SourceProfile
+from app.services.migration.sources.profiles import (
+    ROW_GROUP,
+    ROW_LEDGER,
+    ChildSpec,
+    SheetSpec,
+    SourceProfile,
+)
 
 # --------------------------------------------------------------------------------------
 # Shared vocabulary
@@ -104,6 +110,8 @@ TALLY_WORKBOOK = SourceProfile(
                 state="state", state_code="state code", pan="pan",
                 credit_days="credit days", bank_account_no="bank account no",
                 ifsc="ifsc",
+                msme_category=("msme category", "msme type", "type of enterprise", "msme enterprise type"),
+                udyam_number=("udyam number", "udyam registration number", "udyam reg no", "udyam no"),
             ),
         ),
         SheetSpec(
@@ -307,6 +315,8 @@ TALLY_FLAT = SourceProfile(
             columns=_c(
                 name="ledger name", parent="ledger group", gstin="gstin",
                 state="state", opening="opening balance", dr_cr="balance type",
+                msme_category=("msme category", "msme type", "type of enterprise", "msme enterprise type"),
+                udyam_number=("udyam number", "udyam registration number", "udyam reg no", "udyam no"),
             ),
         ),
         SheetSpec(
@@ -317,6 +327,278 @@ TALLY_FLAT = SourceProfile(
             ),
         ),
         _ref("Migration_Notes", "Documentation sheet: prose for a human, no records."),
+    ),
+)
+
+
+# --------------------------------------------------------------------------------------
+# 2b. Tally — TallyPrime's own Excel template
+# --------------------------------------------------------------------------------------
+#
+# The format TallyPrime (4.0 and later) imports from Excel, and the one Tally's
+# own sample files use: one sheet per master or voucher type, the headers
+# exactly as Tally's "Read Me" sheet lists them, and a record spread over as
+# many rows as it has lines, with its identity written on the first row only.
+# Written against Tally's published samples (see
+# docs/migration/TEST_DATA_SOURCES.md), not invented.
+
+#: The header block of a Tally voucher row. A voucher starts on the row with any
+#: of date / type / number filled; every row below until the next one is a line.
+_TALLY_VOUCHER_HEADER = _c(
+    key=ROW_GROUP,
+    number="voucher number",
+    date="voucher date",
+    voucher_type="voucher type name",
+    reference=("reference no", "order no"),
+    narration="voucher narration",
+    party_gstin="buyer supplier gstin uin",
+    place_of_supply="buyer supplier place of supply",
+    is_optional="optional",
+    is_cancelled="cancelled",
+    change_mode="change mode",
+    # The buyer as printed on this invoice, and where the goods went.
+    party_address="buyer supplier address",
+    party_state="buyer supplier state",
+    party_pincode="buyer supplier pincode",
+    party_country="buyer supplier country",
+    party_registration="buyer supplier gst registration type",
+    consignee_address=("consignee details to address 1", "consignee details to address 2", "consignee address"),
+    consignee_place="consignee details to place",
+    consignee_state=("consignee details to actual state", "consignee state"),
+    consignee_pincode=("consignee details to pincode", "consignee pincode"),
+    shipping_bill_no="shipping bill no",
+    shipping_bill_date="shipping bill date",
+    port_code="port code",
+    einvoice_irn="e invoice irn",
+    einvoice_ack_no="e invoice ack no",
+    einvoice_ack_date="e invoice ack date",
+    eway_bill_no="e way bill no",
+    eway_bill_date="e way bill date",
+    transporter_name="e way bill transport details transporter name",
+    transporter_id="e way bill transport details transporter id",
+    transport_mode="e way bill transport details mode",
+    transport_doc_no="e way bill transport details doc lading rr airway no",
+    vehicle_no=("e way bill transport details vehicle number", "motor vehicle no"),
+    distance="e way bill transport details pin to pin distance as per portal",
+    additional_cost_ledger=("stock journal additional cost ledger", "manufacturing additional cost ledger"),
+    additional_cost_amount=("stock journal additional cost amount", "manufacturing additional cost amount"),
+    pos_cash_ledger="pos details cash ledger name",
+    pos_cash_amount="pos details cash amount",
+    pos_card_ledger="pos details credit debit card",
+    pos_card_amount="pos details credit debit card amount",
+    pos_card_number="pos details credit debit card number",
+    pos_cheque_ledger="pos details cheque",
+    pos_cheque_amount="pos details cheque amount",
+    pos_cheque_number="pos details cheque number",
+    pos_gift_ledger="pos details gift voucher",
+    pos_gift_amount="pos details gift voucher amount",
+)
+_TALLY_VOUCHER_STARTS = ("date", "voucher_type", "number")
+
+_TALLY_ITEM_LINE = _c(
+    key=ROW_GROUP,
+    item="item name",
+    description="item description",
+    qty=("billed quantity", "actual quantity"),
+    uom=("item rate per", "quantity uom"),
+    rate="item rate",
+    discount_pct="disc",
+    amount="item amount",
+    # An order names each item's ledger outright; an invoice nests the item under
+    # its sales ledger instead, which the grouping pass records as ROW_LEDGER.
+    account=("accounting allocation ledger", ROW_LEDGER),
+    godown=("item allocations godown name", "item allocations location name"),
+    batch="item allocations batch lot no",
+    expiry="item allocations expiry date",
+    cost_centre="cost allocation for cost centre",
+    due_date="item allocations order due on",
+)
+
+
+def _tally_voucher_sheet(sheet: str, *, fingerprint: tuple[str, ...] = ()) -> SheetSpec:
+    """An accounting or order voucher tab: ledger, item and bill lines on one sheet."""
+    return SheetSpec(
+        sheet=sheet,
+        kind="voucher_relational",
+        key=ROW_GROUP,
+        continuation=_TALLY_VOUCHER_STARTS,
+        fingerprint=fingerprint,
+        columns=_TALLY_VOUCHER_HEADER,
+        children=(
+            ChildSpec(
+                sheet=sheet, role="ledger_lines", key=ROW_GROUP,
+                columns=_c(
+                    key=ROW_GROUP, ledger="ledger name", amount="ledger amount",
+                    dr_cr="ledger amount dr cr",
+                    # A ledger's own centre first; on an item row the item's.
+                    cost_centre=("cost allocations name for ledger", "cost allocation for cost centre"),
+                    bill_ref="bill name", bill_type="bill type of ref",
+                    bill_amount="bill amount", narration="ledger narration",
+                ),
+            ),
+            ChildSpec(sheet=sheet, role="item_lines", key=ROW_GROUP, columns=_TALLY_ITEM_LINE),
+        ),
+    )
+
+
+def _tally_simple(sheet: str, entity: str, **extra: str | tuple[str, ...]) -> SheetSpec:
+    return SheetSpec(
+        sheet=sheet, kind="simple_master", entity=entity,
+        columns=_c(name="name", parent=("under", "parent", "parent group name"), **extra),
+    )
+
+
+_TALLY_READ_ME = (
+    "Tally's field reference for the sheet beside it: one row per field Tally "
+    "can import, no records."
+)
+
+TALLY_EXCEL = SourceProfile(
+    key="tally_excel",
+    label="Tally — Excel import template",
+    app="Tally",
+    signature=(
+        "Accounting Voucher", "Inventory Voucher", "Order Voucher", "Ledger",
+        "Stock Item", "Unit", "Godown", "Godown or Location", "Cost Centre",
+        "Stock Group",
+    ),
+    signature_any=True,
+    defaults=dict(TALLY_WORKBOOK.defaults),
+    notes=(
+        "TallyPrime's own Excel format, one sheet per master or voucher type. A "
+        "voucher's date, type and number sit on its first row and each further "
+        "ledger, item or bill line on a row of its own, so the rows are folded "
+        "back into one voucher before anything is staged. The double entry is "
+        "carried across as Tally wrote it. The template has no party column: the "
+        "party is the ledger carrying the bill reference, or failing that the "
+        "ledger that maps to a customer or supplier at import."
+    ),
+    sheets=(
+        # --- masters ------------------------------------------------------------------
+        SheetSpec(
+            sheet="Group", kind="group_master", entity="group",
+            columns=_c(name="name", parent=("under", "parent", "parent group")),
+        ),
+        SheetSpec(
+            sheet="Ledger", kind="ledger_master", entity="ledger",
+            continuation=("name",),
+            fingerprint=("name", "group name", "ledger opening balance"),
+            columns=_c(
+                name="name", parent="group name",
+                opening="ledger opening balance", dr_cr="ledger opening balance dr cr",
+                address="address", state=("state", "state name"), pincode="pincode",
+                country="country", country_code="country code",
+                gstin=("gst registration gstin uin", "gstin uin", "gstin", "gst registration details gstin uin"),
+                tax_category=("gst registration type", "registeration type", "registration type"),
+                pan=("pan it no", "pan"),
+                phone=("primary mobile no", "mobile no", "phone no"),
+                contact_person="contact name",
+                email=("e mail", "email"),
+                credit_days=("default credit period", "credit period"),
+                credit_limit=("specify credit limit", "credit limit"),
+                currency="currency of ledger",
+                notes=("notes", "description"),
+                company_name="mailing name",
+                # A bank ledger's own account, or a party's account to pay into.
+                bank_account_no=("bank account details a c no", "bank details a c no"),
+                ifsc=("bank account details ifs code", "bank details ifs code"),
+                bank_name=("bank account details bank name", "bank details bank name"),
+                swift=("bank account details swift code", "bank details swift code"),
+                iban="bank account details iban",
+                msme_category=("msme details type of enterprise", "type of enterprise"),
+                udyam_number=("msme details udyam registration number", "udyam registration number"),
+                contact_name="multiple mobile nos contact name",
+                contact_mobile="multiple mobile nos mobile no",
+                contact_country_code="multiple mobile nos country code",
+                extra_address_type="multiple mailing details address type",
+                extra_address="multiple mailing details address",
+                extra_address_state="multiple mailing details state",
+                extra_address_pincode="multiple mailing details pincode",
+                extra_address_country="multiple mailing details country",
+                bill_date="bill date", bill_ref="bill name", bill_amount="bill amount",
+                bill_dr_cr="bill amount dr cr", bill_due_date="bill due date",
+            ),
+        ),
+        SheetSpec(
+            sheet="Stock Item", kind="item_master", entity="stock_item",
+            continuation=("name",),
+            fingerprint=("name", "units"),
+            columns=_c(
+                name="name", parent=("under", "stock group", "group name"),
+                category=("category", "stock category"), code=("part no", "alias"),
+                description=("description", "item description"),
+                uom=("units", "base units", "unit"),
+                hsn=("hsn sac details hsn sac", "hsn sac", "hsn code"),
+                gst_rate=("gst rate details igst rate", "igst rate", "gst rate"),
+                standard_rate="standard selling price rate",
+                standard_rate_from="standard selling price applicable from",
+                purchase_rate="standard cost rate",
+                purchase_rate_from="standard cost applicable from",
+                opening_qty=("opening balance quantity", "opening quantity"),
+                opening_value=("opening balance value", "opening value"),
+                income_account="accounting allocation sales ledger name",
+                expense_account="accounting allocation purchase ledger name",
+                batch_wise="maintain in batches",
+                reorder_level="reorder level quantity",
+                reorder_qty="minimum order quantity",
+                mrp=("mrp rate", "mrp"),
+                price_level="price level", price_date="price list date",
+                price_from_qty="item quantities from", price_rate="price list rate",
+                price_discount="price list discount",
+                bom_name="name of bom", bom_quantity="unit of manufacture",
+                bom_item="bom component item name", bom_item_qty="bom component quantity",
+                bom_item_godown=("bom component godown", "bom component location"),
+                bom_item_type="bom component type of item",
+            ),
+        ),
+        SheetSpec(
+            sheet="Unit", kind="simple_master", entity="unit",
+            fingerprint=("symbol", "type of unit"),
+            columns=_c(
+                name="symbol", description="formal name",
+                decimals="number of decimal places",
+                first_unit="first unit", conversion="conversion", second_unit="second unit",
+            ),
+        ),
+        _tally_simple("Stock Group", "stock_group"),
+        _tally_simple("Godown", "godown"),
+        _tally_simple("Godown or Location", "godown"),
+        _tally_simple("Cost Centre", "cost_centre"),
+        # --- vouchers -----------------------------------------------------------------
+        # Accounting first: an order or invoice tab also has item columns, so the
+        # inventory fingerprint below would claim it too.
+        _tally_voucher_sheet(
+            "Accounting Voucher",
+            fingerprint=("voucher type name", "ledger name", "ledger amount"),
+        ),
+        _tally_voucher_sheet("Order Voucher"),
+        SheetSpec(
+            sheet="Inventory Voucher",
+            kind="voucher_relational",
+            key=ROW_GROUP,
+            continuation=_TALLY_VOUCHER_STARTS,
+            fingerprint=("voucher type name", "item name", "billed quantity"),
+            columns=_TALLY_VOUCHER_HEADER,
+            children=(
+                ChildSpec(
+                    sheet="Inventory Voucher", role="item_lines", key=ROW_GROUP,
+                    columns={
+                        **_TALLY_ITEM_LINE,
+                        **_c(direction="consumption production stock journal"),
+                    },
+                ),
+            ),
+        ),
+        # --- read, counted, not imported ----------------------------------------------
+        _ref("Payroll Voucher", _NO_HR),
+        _ref("Employee", _NO_HR),
+        _ref("Employee Group", _NO_HR),
+        _ref("Attendance Type", _NO_HR),
+        _ref("Pay Head", _NO_HR),
+        SheetSpec(
+            sheet="Read Me", kind="reference", reason=_TALLY_READ_ME,
+            fingerprint=("list of fields", "applicable countries"),
+        ),
     ),
 )
 
@@ -400,6 +682,8 @@ ZOHO_BOOKS = SourceProfile(
                 tax_category="gst treatment", payment_terms="payment terms",
                 opening="opening balance", dr_cr="opening balance type",
                 currency="currency code", is_active="is active",
+                msme_category=("msme type", "msme category", "udyam type"),
+                udyam_number=("udyam reg no", "udyam registration number", "msme registration number"),
             ),
         ),
         SheetSpec(
@@ -463,7 +747,8 @@ ZOHO_BOOKS = SourceProfile(
         ),
         SheetSpec(
             sheet="Warehouses", kind="simple_master", entity="godown",
-            columns=_c(name="warehouse name", description="address"),
+            # Inventory adjustments name their warehouse by id (WH002), not name.
+            columns=_c(name="warehouse name", key="warehouse id", description="address"),
         ),
         SheetSpec(
             sheet="Opening_Balances", kind="opening_ledger", entity="opening_ledger",
@@ -724,7 +1009,7 @@ OPTIERP_TEMPLATE = SourceProfile(
                 payment_terms="payment terms", tax_category="tax category",
                 party_group="party group", territory="territory",
                 bank_account_no="bank account no", ifsc="ifsc", notes="notes",
-                is_active="active",
+                is_active="active", msme_category="msme category", udyam_number="udyam number",
             ),
         ),
         SheetSpec(
@@ -893,6 +1178,7 @@ BUILTIN_PROFILES: tuple[SourceProfile, ...] = (
     OPTIERP_TEMPLATE,
     TALLY_WORKBOOK,
     TALLY_FLAT,
+    TALLY_EXCEL,
     ZOHO_BOOKS,
 )
 

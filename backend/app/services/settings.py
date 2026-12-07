@@ -5,7 +5,7 @@ import uuid
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import DuplicateError, NotFoundError
+from app.core.exceptions import DuplicateError, NotFoundError, PermissionDeniedError
 from app.core.security import CurrentUser
 from app.models.core import (
     Currency,
@@ -29,7 +29,27 @@ from app.schemas.core import (
 # --- System settings -------------------------------------------------------------
 
 
-async def upsert_setting(db: AsyncSession, payload: SystemSettingUpsert, user: CurrentUser) -> SystemSetting:
+_UNSCOPED = object()
+
+
+async def upsert_setting(
+    db: AsyncSession,
+    payload: SystemSettingUpsert,
+    user: CurrentUser,
+    scope: uuid.UUID | None | object = _UNSCOPED,
+) -> SystemSetting:
+    """Store a setting.
+
+    ``scope`` is set only on the API path: the company an administrator is confined to
+    (``permissions.admin_scope``), or ``None`` for the platform admin. ``system_settings``
+    carries no RLS policy, so without it a company admin could write the instance-wide
+    value every company inherits, or another company's. Internal callers set
+    ``company_id`` themselves and leave ``scope`` alone.
+    """
+    if scope is not _UNSCOPED and scope is not None:
+        if payload.company_id not in (None, scope):
+            raise PermissionDeniedError("You can only change your own company's settings")
+        payload = payload.model_copy(update={"company_id": scope})
     setting = await db.scalar(
         select(SystemSetting).where(
             SystemSetting.key == payload.key, SystemSetting.company_id == payload.company_id
@@ -79,8 +99,15 @@ async def list_roles(db: AsyncSession) -> list[Role]:
 
 
 async def upsert_role_permission(
-    db: AsyncSession, payload: RolePermissionUpsert, user: CurrentUser
+    db: AsyncSession, payload: RolePermissionUpsert, user: CurrentUser, scope: uuid.UUID | None = None
 ) -> RolePermission:
+    """``scope`` is ``permissions.admin_scope``: a company admin's rows always land in their
+    own company. Left as given, the default ``company_id=None`` would write the row every
+    tenant falls back to (docs/SECURITY_AUDIT_2026-11-13.md C2)."""
+    if scope is not None:
+        if payload.company_id not in (None, scope):
+            raise PermissionDeniedError("You can only change permissions for your own company")
+        payload = payload.model_copy(update={"company_id": scope})
     perm = await db.scalar(
         select(RolePermission).where(
             RolePermission.role == payload.role,
@@ -99,8 +126,13 @@ async def upsert_role_permission(
     return perm
 
 
-async def list_role_permissions(db: AsyncSession, role: str | None = None) -> list[RolePermission]:
+async def list_role_permissions(
+    db: AsyncSession, role: str | None = None, scope: uuid.UUID | None = None
+) -> list[RolePermission]:
+    """A company admin sees the platform defaults plus their own company's rows."""
     stmt = select(RolePermission).order_by(RolePermission.role, RolePermission.doctype)
+    if scope is not None:
+        stmt = stmt.where(RolePermission.company_id.is_(None) | (RolePermission.company_id == scope))
     if role:
         stmt = stmt.where(RolePermission.role == role)
     return list((await db.execute(stmt)).scalars().all())

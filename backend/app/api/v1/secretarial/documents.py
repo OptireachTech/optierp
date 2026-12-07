@@ -207,15 +207,20 @@ async def finalise(
 @router.get(
     "/{document_id}/download",
     summary="Render and download",
-    description="Re-rendered from stored inputs against the pinned template version, so "
-    "the same document renders identically years later. Anything not yet issued is "
-    "watermarked.",
+    description=(
+        "Re-rendered from stored inputs against the pinned template version, so the "
+        "same document renders identically years later. Anything not yet issued is "
+        "watermarked.\n\n"
+        "`fmt=docx` gives an editable Word version of the same page — minutes get "
+        "marked up by the chairman and resolutions get a clause added in the room, "
+        "and a PDF is a picture of a document rather than a starting point for one."
+    ),
 )
 async def download(
     document_id: uuid.UUID,
     current_user: Annotated[CurrentUser, Depends(require_permission(DOCTYPE, "print"))],
     db: Annotated[AsyncSession, Depends(get_tenant_db)],
-    fmt: Annotated[str, Query(pattern="^(pdf|html)$")] = "pdf",
+    fmt: Annotated[str, Query(pattern="^(pdf|html|docx)$")] = "pdf",
 ) -> Response:
     assert current_user.company_id is not None
     content, filename, media_type = await service.render(

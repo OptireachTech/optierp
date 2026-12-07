@@ -88,6 +88,6 @@ class SecretarialDocument(Base, DocumentMixin, CompanyScopedMixin):
 
     # Set when a signed scan has been uploaded against this document.
     signed_file_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("secretarial_files.id", ondelete="SET NULL")
+        UUID(as_uuid=True), ForeignKey("attachments.id", ondelete="SET NULL")
     )
     notes: Mapped[str | None] = mapped_column(Text)

@@ -686,3 +686,22 @@ def test_csv_daybook_is_parsed_with_a_lossiness_warning():
 def test_csv_without_a_recognisable_header_is_rejected():
     with pytest.raises(ValidationError):
         parser.parse_csv("just\nsome\nlines\n")
+
+
+def test_opening_bills_on_a_party_ledger_are_staged_with_its_opening():
+    # TallyPrime's master export carries a bill-wise party's unpaid bills on the ledger.
+    xml = """<ENVELOPE><BODY><IMPORTDATA><REQUESTDATA><TALLYMESSAGE>
+      <LEDGER NAME="Om Sai Kirana Stores" RESERVEDNAME="">
+        <PARENT>Sundry Debtors</PARENT>
+        <OPENINGBALANCE>-30500.50</OPENINGBALANCE>
+        <BILLALLOCATIONS.LIST><BILLDATE>20250310</BILLDATE><NAME>BR/2101/24-25</NAME>
+          <OPENINGBALANCE>-20000.50</OPENINGBALANCE></BILLALLOCATIONS.LIST>
+        <BILLALLOCATIONS.LIST><BILLDATE>20250325</BILLDATE><NAME>BR/2140/24-25</NAME>
+          <OPENINGBALANCE>-10500.00</OPENINGBALANCE></BILLALLOCATIONS.LIST>
+      </LEDGER></TALLYMESSAGE></REQUESTDATA></IMPORTDATA></BODY></ENVELOPE>"""
+    parsed = parser.parse_xml(xml)
+    (opening,) = parsed.records["opening_ledger"]
+    assert [(b["ref"], b["date"], b["amount"], b["is_debit"]) for b in opening["bills"]] == [
+        ("BR/2101/24-25", "2025-03-10", "20000.50", True),
+        ("BR/2140/24-25", "2025-03-25", "10500.00", True),
+    ]

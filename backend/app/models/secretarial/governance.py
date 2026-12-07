@@ -481,10 +481,19 @@ class SecretarialFiling(Base, DocumentMixin, CompanyScopedMixin):
         UUID(as_uuid=True), ForeignKey("secretarial_documents.id", ondelete="SET NULL")
     )
     challan_file_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("secretarial_files.id", ondelete="SET NULL")
+        UUID(as_uuid=True), ForeignKey("attachments.id", ondelete="SET NULL")
     )
     filed_by: Mapped[str | None] = mapped_column(String(200))
     notes: Mapped[str | None] = mapped_column(Text)
+    # When it falls due. Most filings inherit a date from the compliance item behind
+    # them, but an event-triggered one — PAS-3 thirty days after an allotment — has
+    # no calendar row to inherit from, and the deadline runs from the event.
+    due_on: Mapped[date | None] = mapped_column(Date)
+    # The allotment that made this filing due. Also the idempotency key: a second
+    # allotment run finds the existing draft instead of raising a duplicate PAS-3.
+    capital_event_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("secretarial_capital_events.id", ondelete="SET NULL")
+    )
 
 
 class SecretarialStatusHistory(Base, DocumentMixin, CompanyScopedMixin):

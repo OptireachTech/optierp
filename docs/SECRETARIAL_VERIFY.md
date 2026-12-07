@@ -1,9 +1,10 @@
-# Verifying the Secretarial module by hand (Phases 0–5)
+# Verifying the Secretarial module by hand (Phases 0–6)
 
 What was built, and how to satisfy yourself it works. Seeded click-through is ~15 minutes;
 the publish-gate walk in §2 is extra if you want to see draft rules behave.
 
-Plan: [SECRETARIAL_GAP_AND_PLAN.md](SECRETARIAL_GAP_AND_PLAN.md) · Migrations `0094`–`0101`.
+Plan: [SECRETARIAL_GAP_AND_PLAN.md](SECRETARIAL_GAP_AND_PLAN.md) · Migrations `0094`–`0115`.
+End-user guide: [SECRETARIAL_USER_GUIDE.md](SECRETARIAL_USER_GUIDE.md).
 
 ---
 
@@ -11,7 +12,7 @@ Plan: [SECRETARIAL_GAP_AND_PLAN.md](SECRETARIAL_GAP_AND_PLAN.md) · Migrations `
 
 ```bash
 docker compose up -d
-docker compose exec backend alembic upgrade head     # applies 0094–0101
+docker compose exec backend alembic upgrade head     # applies 0094–0115
 docker compose exec backend python -m scripts.seed_secretarial_demo
 docker compose exec backend python -m scripts.seed_secretarial_scenario
 docker compose exec backend python -m scripts.seed_secretarial_deep
@@ -379,21 +380,140 @@ Open the **Transfers** tab.
 
 ## What is *not* built yet
 
-Phase **6** in the plan. Concretely, the module does **not** yet do:
+Phase 6 **is** built as of 2026-09-23 — task manager with checklists, maker–checker,
+the hand-over offer/accept flow, the DOCX renderer, MCA import and the client portal.
 
-- task manager, maker–checker, `transfer_entity_ownership()`, DOCX renderer, AI drafting,
-  MCA import, e-sign, WhatsApp (Phase 6)
+What remains genuinely unbuilt:
+
+- AI drafting at declared fragment slots, the e-sign seam, and the WhatsApp channel
 - registry descriptors for Person/Committee (engine masters — still bespoke UI)
 
-Within Phase 5, three things are deliberately short: PAS-3 and SH-7 are recorded as
-filings by hand rather than pre-filled from the capital event; ESOP **exercise** (options
-becoming shares) is not modelled, only the grant; and a transfer surrenders a whole
-certificate, so moving part of a holding needs the certificate split first by cancelling
-and reissuing.
+The three Phase-5 shortfalls this document used to list are closed: PAS-3 and SH-7 are now
+drafted from the capital event with their own due date, ESOP **exercise** turns options into
+shares, and `split_certificate()` exists — the partial-transfer refusal had been telling
+users to do something no function supported.
 
-Phases 2–5 **are** built: meetings, circulars + Rule 5, CTC, document PDF generate /
-new version, filings + evidence chain, financial figures + applicability, share
-transfers + certificates + capital events, s.186 register and the s.123 dividend check.
+---
+
+## 11. Delegation, both directions (Phase 6)
+
+The fastest checks that the 2026-09-23 work is live. All as the two demo logins, never admin.
+
+### A grant reaches one entity, not the tenant
+
+- [ ] As `owner@mangoappliances.com`, add a second entity (**Entities → Add**, any CIN).
+- [ ] Grant the CS firm access to **one** of them and activate it.
+- [ ] As `cs@optireachsecretarial.com`, open the client. The entity picker lists **only** the
+      granted entity. Fetching the other by id returns **404**, not 403 — to a firm engaged
+      for one subsidiary, the existence of the others is itself undisclosed.
+- [ ] Back as the owner, the picker still shows both. A user with no access rows is
+      unrestricted, which is what makes this safe on an existing database.
+
+### Either side can start the relationship
+
+- [ ] As the **practice**: **Client access → Ask a client for access**. You cannot name an
+      entity — you cannot see one. Copy the code.
+- [ ] As the **client**: **My CS → I have a code → Check it**. The plain-language summary
+      appears *before* accepting. Choose an entity, accept. The engagement reads
+      `initiated_by: firm`.
+- [ ] Reuse the code → refused. One use only.
+
+### Pause is not revoke
+
+- [ ] **Pause** a live engagement. The firm's next `switch-company` is 403; the record, its
+      history and the roster row survive.
+- [ ] **Resume.** Access returns on the same terms.
+
+### The audit claim on the banner is now true
+
+- [ ] While inside a client, change something. Then as the client, **My CS → What have they
+      been doing?** — the change is listed against the firm.
+- [ ] Make the same change as the client's own staff. It does **not** appear: the log answers
+      "what did my CS do", not "what happened".
+
+```sql
+SELECT doctype, action, acting_company_id FROM audit_logs
+WHERE acting_company_id IS NOT NULL ORDER BY creation DESC LIMIT 5;
+-- acting_company_id is the FIRM; company_id is the client. Both, on every row.
+```
+
+### Revoking one grant leaves a sibling working
+
+- [ ] Delegate **two** entities to the same firm and user. Revoke one.
+- [ ] The firm still gets in, and now sees only the other entity. Roles are a union over live
+      grants, recomputed rather than deleted — deleting took the sibling down with it while
+      its own record still read `active`.
+
+### The bottom rung of the ladder means something
+
+- [ ] Grant `scope=accounting, financial_access=derived_only`. Projected roles:
+      `["Delegated CS Facts"]`.
+- [ ] That login can read `/secretarial/entities/{id}/facts` and gets **403** on
+      `/secretarial/entities`. Before `0109` the rung granted nothing at all while a
+      secretarial grant handed over the figures by accident.
+
+---
+
+## 12. Handing a managed client their own account
+
+As the practice login (`cs@…`) and the client's own login (`owner@…`). Nothing moves until the
+client accepts — that is the first thing to check.
+
+- [ ] **Clients**: a *managed* row shows **Hand over**; an *own* or *delegated* row does not.
+- [ ] Press it, type a **wrong** name → refused, with the name it wanted. Type the right one,
+      leave *Keep working…* ticked, **Create hand-over code**. A code like `A5S2-WDU2-Z7Q5` is
+      shown once; the row now reads *Hand-over offered* and the offer is listed with **Withdraw**.
+- [ ] Still on the firm side, nothing has moved: **Work on this** still opens the entity, and
+      its meetings, filings and calendar are all there.
+- [ ] As the client: **My CS → Accept records**, enter the code (lower case and stray spaces are
+      fine) → **Check it**. You see the firm's name, its message, *what arrives* (officers,
+      meetings…) and *what the firm keeps*. Nothing has moved yet.
+- [ ] **Accept these records.** The entity appears in the client's entity picker with its
+      directors, and a card for the firm — *active*, *they asked*, statutory records only.
+- [ ] Back as the firm: the row is now **delegated**, **Open their account →** works, and the
+      client's **Pause** takes it away again. Firm-side **tasks** and the approvals queue are
+      untouched — they were never the client's.
+- [ ] Repeat with **untick Keep working** → after acceptance the firm has no engagement and no
+      access; its roster row is *exited*.
+- [ ] A code used twice, withdrawn, expired or mistyped gives the **same** "not valid" answer.
+- [ ] Make the client's account create an entity with the **same CIN** first: **Check it** shows
+      a warning, **Accept** is disabled, and after the duplicate is renamed the *same code* works.
+- [ ] With **Approvals** switched on for handing over a client, the firm's first attempt says
+      *submitted for approval* and **no offer exists**; a colleague approves; the maker
+      presses the button **again** and the code appears.
+
+---
+
+## 13. The three test tiers
+
+| Tier | Where | What it proves | Needs |
+|---|---|---|---|
+| Unit | `tests/unit` | Pure functions and metadata — rules, renderers, the hand-over closure and its drift guards | nothing |
+| Integration | `tests/integration` | Business rules and flows through the API, on a `create_all` schema as the table **owner** | `TEST_DATABASE_URL` |
+| RLS | `tests/rls` | The same flows on a database built by **`alembic upgrade head`** and used as the restricted application role, plus direct probes of the policies | `RLS_OWNER_URL`, `RLS_APP_URL` |
+
+The RLS tier exists because the integration schema has **no policies at all** — so anything that
+depends on one (cross-tenant delegation, unscoped code lookups, moving rows between tenants,
+nightly jobs that run with no request) can pass every integration test and fail in production.
+Its wrapper modules re-import the integration suites, so nothing is written twice.
+
+```bash
+cd backend
+# unit
+SECRET_KEY=... python -m pytest tests/unit -q --ignore=tests/unit/test_storage.py
+
+# integration
+TEST_DATABASE_URL="postgresql+asyncpg://postgres:<pw>@localhost:5432/erp_test" \
+  SECRET_KEY=... python -m pytest tests/integration -q -p no:randomly
+
+# RLS: a scratch DB migrated by the owner role, used by the app role (DATABASE_URL must equal RLS_APP_URL)
+export RLS_OWNER_URL="postgresql+asyncpg://erp_owner:<pw>@127.0.0.1:5432/erp_rls"
+export RLS_APP_URL="postgresql+asyncpg://erp_app:<pw>@127.0.0.1:5432/erp_rls"
+DATABASE_URL="$RLS_APP_URL" SECRET_KEY=... python -m pytest tests/rls -q -p no:randomly
+```
+
+`tests/rls` **truncates every table** between tests, so point it at a scratch database — never one
+with data in it. Without the two URLs it skips, so a plain `pytest` is unaffected.
 
 ---
 

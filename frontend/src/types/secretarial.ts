@@ -4,7 +4,23 @@
 
 export type EntityKind = "company" | "llp";
 export type TenantProfile = "practice" | "business";
-export type FinancialAccess = "none" | "derived_only" | "reports_read" | "ledger_read";
+// "ledger_write" is the one write-capable rung, and it is only selectable on an
+// accounting- or both-scoped grant — enforced in the service layer and by a DB
+// CHECK constraint, not by this type.
+export type FinancialAccess =
+  | "none"
+  | "derived_only"
+  | "reports_read"
+  | "ledger_read"
+  | "ledger_write";
+
+// Which professional relationship a grant represents, and therefore which half of
+// secretarial_access/financial_access actually projects anything.
+export type EngagementScope = "secretarial" | "accounting" | "both";
+
+// Which side proposed the relationship. Access still only ever goes live through an
+// act of the client; this records who asked.
+export type InvitationSide = "client" | "firm";
 export type RoleType =
   | "director"
   | "designated_partner"
@@ -99,6 +115,7 @@ export interface ComplianceItem {
   completed_on: string | null;
   srn: string | null;
   filed_on: string | null;
+  notes: string | null;
   days_to_due: number | null;
 }
 
@@ -129,6 +146,8 @@ export interface GenerateCalendarResult {
   items_refreshed: number;
   items_skipped_not_applicable: number;
   unpublished_rules_ignored: number;
+  /** Rows created because a threshold could not be evaluated, not because it was met. */
+  applicability_unknown: number;
 }
 
 export interface Engagement {
@@ -142,10 +161,14 @@ export interface Engagement {
   secretarial_access: string;
   financial_access: FinancialAccess;
   include_banking: boolean;
+  scope: EngagementScope;
   status: string;
   starts_on: string | null;
   ends_on: string | null;
   ended_reason: string | null;
+  suspended_at: string | null;
+  suspended_reason: string | null;
+  initiated_by: InvitationSide;
   projected_roles: string[] | null;
   granted_user_ids: string[] | null;
 }
@@ -155,6 +178,178 @@ export interface AccessSummary {
   financial: string;
   banking: string;
   warnings: string[];
+}
+
+// --- Phase 6: practice operations -------------------------------------------------
+
+export type TaskStatus = "open" | "in_progress" | "blocked" | "done" | "cancelled";
+export type TaskPriority = "low" | "normal" | "high" | "urgent";
+
+export interface SecretarialTask {
+  id: string;
+  creation: string;
+  /** Null for practice-level work that spans entities or precedes one existing. */
+  entity_id: string | null;
+  entity_name: string | null;
+  /** The obligation this work is for, when there is one. The calendar, not this
+   *  card, stays the record of what is due. */
+  item_id: string | null;
+  title: string;
+  description: string | null;
+  task_type: string | null;
+  status: TaskStatus;
+  priority: TaskPriority;
+  assigned_to_user_id: string | null;
+  due_on: string | null;
+  started_on: string | null;
+  completed_on: string | null;
+  blocked_reason: string | null;
+  notes: string | null;
+  checklist_done: number;
+  checklist_total: number;
+}
+
+export interface ChecklistItem {
+  id: string;
+  task_id: string;
+  seq: number;
+  label: string;
+  /** The timing the step is governed by — the part of a checklist worth more than
+   *  a to-do list. */
+  statutory_note: string | null;
+  is_done: boolean;
+  done_at: string | null;
+  done_by: string | null;
+}
+
+export interface TaskTemplate {
+  code: string;
+  title: string;
+  matches_rule_codes: string[];
+  item_count: number;
+}
+
+export interface SecretarialApproval {
+  id: string;
+  creation: string;
+  action: string;
+  doctype: string;
+  document_id: string;
+  entity_id: string | null;
+  // `approved` = granted and not yet relied on; `used` = granted, then relied on.
+  status: "pending" | "approved" | "used" | "rejected" | "withdrawn";
+  requested_by: string | null;
+  requested_reason: string | null;
+  decided_by: string | null;
+  decided_at: string | null;
+  decision_note: string | null;
+  summary: string | null;
+}
+
+/** One thing a delegated firm did. `what` is already plain words — a doctype name,
+ *  or a label like "General ledger" for a coarse read — so the screen never has to
+ *  translate an enum for the person who most needs to understand it. */
+export interface AccessActivityRow {
+  at: string;
+  action: string;
+  what: string;
+  document_id: string | null;
+  user_id: string | null;
+}
+
+export interface EngagementInvitation {
+  id: string;
+  issued_by_company_id: string;
+  issued_by_name: string | null;
+  side: InvitationSide;
+  entity_id: string | null;
+  entity_name: string | null;
+  scope: EngagementScope;
+  secretarial_access: string;
+  financial_access: FinancialAccess;
+  include_banking: boolean;
+  status: string;
+  expires_at: string;
+  redeemed_at: string | null;
+  engagement_id: string | null;
+  message: string | null;
+}
+
+/** The only response that ever carries the code — it is stored hashed, so this is
+ *  the one chance to copy it. */
+export interface EngagementInvitationIssued {
+  invitation: EngagementInvitation;
+  code: string;
+  access_summary: AccessSummary;
+}
+
+export interface EngagementInvitationPreview {
+  side: InvitationSide;
+  issued_by_name: string | null;
+  entity_name: string | null;
+  scope: EngagementScope;
+  expires_at: string;
+  message: string | null;
+  /** True for a firm's request: the client has to say which entity it covers. */
+  needs_entity_choice: boolean;
+  access_summary: AccessSummary;
+}
+
+// --- Handing a managed client their own account ------------------------------------
+
+export type TransferOfferStatus = "pending" | "accepted" | "withdrawn" | "expired";
+
+export interface TransferOffer {
+  id: string;
+  from_company_id: string;
+  from_name: string | null;
+  entity_id: string;
+  entity_name: string | null;
+  keep_access: boolean;
+  financial_access: FinancialAccess;
+  expires_at: string;
+  status: TransferOfferStatus;
+  accepted_at: string | null;
+  accepted_by_company_id: string | null;
+  message: string | null;
+  /** What actually moved, recorded on the offer once it is accepted. */
+  result: {
+    rows_moved: Record<string, number>;
+    persons_copied: number;
+    persons_reused: number;
+    persons_removed: number;
+    attachments: number;
+  } | null;
+}
+
+/** Returned once, at creation: only a hash of the code is stored. */
+export interface TransferOfferIssued extends TransferOffer {
+  code: string;
+}
+
+export interface TransferOfferPreview {
+  from_name: string | null;
+  entity_name: string | null;
+  expires_at: string;
+  message: string | null;
+  /** Record counts by plain-language label, e.g. { officers: 3, meetings: 12 }. */
+  counts: Record<string, number>;
+  firm_keeps_access: boolean;
+  access_summary: string;
+  /** Set when accepting cannot currently succeed. Shown, not thrown. */
+  warning: string | null;
+}
+
+export interface TransferAcceptResult {
+  entity_id: string;
+  entity_name: string | null;
+  from_company_id: string;
+  engagement_id: string | null;
+  moved: Record<string, number>;
+  persons_copied: number;
+  persons_reused: number;
+  attachments: number;
+  message: string;
 }
 
 export interface PracticeClient {
@@ -550,6 +745,7 @@ export type CapitalEventType =
   | "private_placement"
   | "preferential_allotment"
   | "esop_grant"
+  | "esop_exercise"
   | "bonus_issue"
   | "buyback"
   | "dividend";
@@ -563,6 +759,8 @@ export interface CapitalEvent {
   board_meeting_id: string | null;
   general_meeting_id: string | null;
   circular_id: string | null;
+  /** Set on an ESOP exercise: the grant it was taken up under. */
+  parent_event_id?: string | null;
   share_class: string | null;
   shares_offered: string | null;
   shares_allotted: string | null;
@@ -663,4 +861,40 @@ export interface DividendCheck {
   verdict: "ok" | "exceeded" | "unknown";
   reasons: string[];
   source: string;
+}
+
+// --- Phase 6: client portal and MCA import ----------------------------------------
+
+/** Someone at a client who can see their own records. Deliberately *not* a user
+ *  account: no password, no role, no ability to switch company. */
+export interface ClientPortalUser {
+  id: string;
+  entity_id: string;
+  email: string;
+  full_name: string | null;
+  /** Display only — every portal user sees exactly the same read-only view. */
+  role_label: string | null;
+  is_active: boolean;
+  invited_at: string | null;
+  last_seen_at: string | null;
+  revoked_at: string | null;
+  notes: string | null;
+}
+
+/** What a source said about MCA data, and when. `applied_at` is what separates
+ *  "we have this" from "we have acted on this". */
+export interface McaSnapshot {
+  id: string;
+  entity_id: string | null;
+  kind: "company_master" | "director_data";
+  source: "manual" | "excel" | "provider";
+  cin: string | null;
+  din: string | null;
+  row_count: number;
+  file_name: string | null;
+  note: string | null;
+  captured_at: string;
+  applied_at: string | null;
+  applied_by: string | null;
+  rows?: Record<string, unknown>[];
 }

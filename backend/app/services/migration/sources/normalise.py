@@ -20,24 +20,31 @@ explained, so the import report is the honest answer to "what came across".
 from __future__ import annotations
 
 from collections import defaultdict
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 from typing import Any, Callable
 
 from app.services.migration.catalogue import (
     ENTITY_BY_KEY,
+    VOUCHER_TYPES,
     classify_voucher,
     normalise_unit,
+    suggest_voucher_type,
 )
 from app.services.migration.sources import builders as b
 from app.services.migration.sources.ir import (
     ZERO,
     ParsedFile,
+    as_list,
     parse_amount,
     parse_bool,
     parse_date,
 )
 from app.services.migration.sources.profiles import (
+    CONTINUED,
+    ROW_GROUP,
+    ROW_LEDGER,
     ChildSpec,
     SheetSpec,
     SourceProfile,
@@ -156,6 +163,15 @@ class Normaliser:
         self._opening_ledgers: dict[str, tuple[int, dict[str, Any]]] = {}
         self._opening_stock: dict[tuple[str, str], tuple[int, dict[str, Any]]] = {}
         self._dates: list[date] = []
+        #: Sheets with continuation rows, folded once and keyed by folded tab
+        #: name: ``_heads`` holds one row per record (what the shaper iterates),
+        #: ``_lines`` every row tagged with its record (what a line sheet on the
+        #: same tab reads).
+        self._heads: dict[str, Sheet] = {}
+        self._lines: dict[str, Sheet] = {}
+        #: ``{(price list, buying?): [entry, ...]}`` collected off item rows and
+        #: emitted once, after every sheet, as one Price List record each.
+        self._price_lists: dict[tuple[str, bool], list[dict[str, Any]]] = {}
 
     def _stage_opening_ledger(self, priority: int, record: dict[str, Any]) -> None:
         key = normalise_header(record.get("name") or "")
@@ -202,6 +218,7 @@ class Normaliser:
                 self._sheet(spec)
 
         self._emit_invented_ledgers()
+        self._emit_price_lists()
         self._finish()
         return self.result
 
@@ -218,6 +235,9 @@ class Normaliser:
                 )
             return
 
+        if spec.continuation:
+            spec = _with_row_keys(spec)
+            sheet = self._grouped(spec, sheet)
         trimmed = resolve(spec, sheet)
         gaps = missing_required(trimmed, sheet)
         if gaps:
@@ -240,6 +260,115 @@ class Normaliser:
             )
             return
         handler(trimmed, sheet)
+
+    # -- continuation rows ------------------------------------------------------------
+
+    #: Header fields copied down onto continuation rows when the shaper reads
+    #: every row (``voucher_flat`` folds rows by document number, so each row
+    #: needs its document's identity).
+    _FILL_DOWN = (
+        "key", "number", "date", "voucher_type", "party", "party_gstin",
+        "reference", "due_date", "place_of_supply", "narration",
+    )
+
+    def _grouped(self, spec: SheetSpec, sheet: Sheet) -> Sheet:
+        """Fold continuation rows onto the record they continue.
+
+        A row starts a record when any of ``spec.continuation`` has a value, and
+        continues the record above it when none does. Two views come out of one
+        pass. The *heads* (one row per record, carrying its continuation rows
+        under ``CONTINUED``) are what the shaper iterates. The *lines* (every row,
+        tagged with its record) are what a line sheet on the same tab reads.
+
+        Rows above the first record start belong to nothing. They are counted
+        and reported, not guessed into a record.
+        """
+        folded = normalise_header(sheet.name)
+        if folded in self._heads:
+            return self._lines[folded] if spec.kind == "voucher_flat" else self._heads[folded]
+
+        trimmed = resolve(spec, sheet)
+        same_tab = [c for c in spec.children if normalise_header(c.sheet) == folded]
+        ledger_aliases = tuple(
+            a for c in same_tab if c.role == "ledger_lines" for a in c.columns.get("ledger", ())
+        )
+        item_aliases = tuple(
+            a for c in same_tab if c.role == "item_lines" for a in c.columns.get("item", ())
+        )
+        fill = [f for f in self._FILL_DOWN if f in trimmed.columns]
+
+        heads: list[dict[str, Any]] = []
+        lines: list[dict[str, Any]] = []
+        seen: dict[str, int] = {}
+        head: dict[str, Any] | None = None
+        ledgers_in_group = 0
+        under: str | None = None
+        orphans = 0
+        for row in sheet.rows:
+            starts = any(value(row, trimmed, f) not in (None, "") for f in spec.continuation)
+            if starts:
+                head = dict(row)
+                head[CONTINUED] = []
+                head[ROW_GROUP] = self._group_key(trimmed, row, seen)
+                heads.append(head)
+                ledgers_in_group, under = 0, None
+                line = dict(row)
+            elif head is None:
+                orphans += 1
+                continue
+            else:
+                head[CONTINUED].append(row)
+                line = dict(row)
+                for name in fill:
+                    for alias in trimmed.columns[name]:
+                        if line.get(alias) in (None, ""):
+                            line[alias] = head.get(alias)
+            line[ROW_GROUP] = head[ROW_GROUP]
+
+            # The ledger an item row sits under. Tally nests an invoice's items
+            # beneath its sales ledger: the first item shares the ledger's row,
+            # the rest follow on rows of their own. The voucher's first ledger is
+            # the party's, which never carries items in an invoice; in an order
+            # it does, and there the item names its account explicitly instead.
+            ledger = next((row[a] for a in ledger_aliases if row.get(a) not in (None, "")), None)
+            if ledger is not None:
+                ledgers_in_group += 1
+                under = str(ledger) if ledgers_in_group > 1 else None
+            if under and any(row.get(a) not in (None, "") for a in item_aliases):
+                line[ROW_LEDGER] = under
+            lines.append(line)
+
+        if orphans:
+            self.result.warnings.append(
+                f"Sheet '{sheet.name}': {orphans} row(s) above the first record were "
+                "not imported. A record starts on a row with "
+                f"{' / '.join(spec.continuation)} filled in, and those rows had none."
+            )
+
+        headers = [*sheet.headers, ROW_GROUP, ROW_LEDGER]
+        raw_headers = [*sheet.raw_headers, ROW_GROUP, ROW_LEDGER]
+        self._heads[folded] = replace(sheet, rows=heads, headers=headers, raw_headers=raw_headers)
+        self._lines[folded] = replace(sheet, rows=lines, headers=headers, raw_headers=raw_headers)
+        return self._lines[folded] if spec.kind == "voucher_flat" else self._heads[folded]
+
+    @staticmethod
+    def _group_key(spec: SheetSpec, row: dict[str, Any], seen: dict[str, int]) -> str:
+        """A record's join key, stable across re-uploads of the same file.
+
+        Built from the record's own identity (type, number, date) rather than its
+        position, because the key feeds the staging GUID: a positional key would
+        shift when one voucher is added above, and a re-import would then
+        duplicate everything below it instead of recognising it.
+        """
+        parts = [
+            str(value(row, spec, f) or "").strip()
+            for f in ("voucher_type", "number", "date", "name")
+            if f in spec.columns
+        ]
+        key = "|".join(parts) or "record"
+        count = seen.get(key, 0) + 1
+        seen[key] = count
+        return key if count == 1 else f"{key}#{count}"
 
     # -- masters ----------------------------------------------------------------------
 
@@ -274,8 +403,13 @@ class Normaliser:
             _put(data, "LEDSTATENAME", _text(row, spec, "state"))
             _put(data, "PINCODE", _text(row, spec, "pincode"))
             _put(data, "EMAIL", _text(row, spec, "email"))
-            _put(data, "LEDGERPHONE", _text(row, spec, "phone"))
+            _put(data, "LEDGERPHONE", _dialled(_text(row, spec, "country_code"), _text(row, spec, "phone")))
             _put(data, "CURRENCYNAME", _text(row, spec, "currency"))
+            _put(data, "COUNTRYNAME", _text(row, spec, "country"))
+            _put(data, "LEDGERCONTACT", _text(row, spec, "contact_person"))
+            _put(data, "BANKNAME", _text(row, spec, "bank_name"))
+            _put(data, "SWIFTCODE", _text(row, spec, "swift"))
+            _put(data, "IBAN", _text(row, spec, "iban"))
             # Party-only columns. These do nothing to the Account; they are read
             # off the same row by `import_parties` when it builds the Customer or
             # Supplier. `credit_days` in particular was mapped in the Tally
@@ -291,10 +425,18 @@ class Normaliser:
             _put(data, "TERRITORYNAME", _text(row, spec, "territory"))
             _put(data, "BANKACCOUNTNO", _text(row, spec, "bank_account_no"))
             _put(data, "IFSCODE", _text(row, spec, "ifsc"))
+            _put(data, "MSMEENTERPRISETYPE", _text(row, spec, "msme_category"))
+            _put(data, "MSMEUDYAMREGNUMBER", _text(row, spec, "udyam_number"))
             _put(data, "DESCRIPTION", _text(row, spec, "notes"))
             self._remember_id("party", _text(row, spec, "key"), name)
             address = [
                 line for line in (_text(row, spec, "address"), _text(row, spec, "city"))
+                if line
+            ]
+            # Tally's template writes each further address line on a row of its
+            # own beneath the ledger.
+            address[1:1] = [
+                line for line in (_text(extra, spec, "address") for extra in row.get(CONTINUED) or ())
                 if line
             ]
             if address:
@@ -306,6 +448,13 @@ class Normaliser:
             is_debit = _is_debit(_text(row, spec, "dr_cr"), amount=opening, default=True)
             if opening:
                 data["OPENINGBALANCE"] = b._plain(-abs(opening) if is_debit else abs(opening))
+            rows = [row, *(row.get(CONTINUED) or ())]
+            bills = self._opening_bills(spec, rows, is_debit)
+            if bills:
+                data["BILLALLOCATIONS.LIST"] = [
+                    {"NAME": bill["ref"], "BILLDATE": bill["date"], "OPENINGBALANCE": bill["signed"]}
+                    for bill in bills
+                ]
 
             self._known_ledgers.add(normalise_header(name))
             self.result.add(
@@ -320,17 +469,22 @@ class Normaliser:
                 ),
             )
             if opening:
-                self._stage_opening_ledger(
-                    1,
-                    b.opening_ledger(
-                        self.seq.next(),
-                        name=name,
-                        balance=opening,
-                        is_debit=is_debit,
-                        parent=parent,
-                        guid=b.synth_guid(self.profile.key, "opening_ledger", name),
-                    ),
+                record = b.opening_ledger(
+                    self.seq.next(),
+                    name=name,
+                    balance=opening,
+                    is_debit=is_debit,
+                    parent=parent,
+                    guid=b.synth_guid(self.profile.key, "opening_ledger", name),
                 )
+                if bills:
+                    # The bills making up the balance, so the opening entry can
+                    # carry each one rather than one lump per party.
+                    record["bills"] = bills
+                self._stage_opening_ledger(1, record)
+            self._ledger_contacts(spec, name, rows)
+            self._ledger_addresses(spec, name, rows)
+            self._ledger_bank_account(name, data)
 
     def _ledger_group(self, row: dict[str, Any], spec: SheetSpec) -> str | None:
         """Which reserved group this account belongs under.
@@ -359,6 +513,100 @@ class Normaliser:
                 return mapped
         return parent
 
+    def _opening_bills(
+        self, spec: SheetSpec, rows: list[dict[str, Any]], ledger_is_debit: bool
+    ) -> list[dict[str, Any]]:
+        """The bills behind a ledger's opening balance, one per row that names one."""
+        bills: list[dict[str, Any]] = []
+        for row in rows:
+            ref = _text(row, spec, "bill_ref")
+            amount = _num(row, spec, "bill_amount")
+            if not ref or not amount:
+                continue
+            debit = _is_debit(_text(row, spec, "bill_dr_cr"), amount=amount, default=ledger_is_debit)
+            when, due = _day(row, spec, "bill_date"), _day(row, spec, "bill_due_date")
+            bills.append({
+                "ref": ref,
+                "date": when.isoformat() if when else None,
+                "due_date": due.isoformat() if due else None,
+                "amount": b._plain(abs(amount)),
+                "is_debit": debit,
+                "signed": b._plain(-abs(amount) if debit else abs(amount)),
+            })
+        return bills
+
+    def _ledger_contacts(self, spec: SheetSpec, party: str, rows: list[dict[str, Any]]) -> None:
+        """Tally's "Multiple Mobile Nos." block: one Contact per row that names one.
+
+        The row Tally labels ``Primary`` is the party's own number, which the
+        ledger's main contact already carries, so it is filed under the party's
+        name rather than as a person called "Primary".
+        """
+        for row in rows:
+            number = _text(row, spec, "contact_mobile")
+            who = _text(row, spec, "contact_name")
+            if not number and not who:
+                continue
+            if not who or who.strip().casefold() == "primary":
+                who = party
+            first, _, last = who.strip().partition(" ")
+            data: dict[str, Any] = {"NAME": who, "PARTYNAME": party, "FIRSTNAME": first}
+            _put(data, "LASTNAME", last or None)
+            _put(data, "LEDGERMOBILE", _dialled(_text(row, spec, "contact_country_code"), number))
+            self.result.add(
+                "contact",
+                b.master(
+                    "contact", self.seq.next(), name=who, data=data,
+                    guid=b.synth_guid(self.profile.key, "contact", party, who, number),
+                ),
+            )
+
+    def _ledger_addresses(self, spec: SheetSpec, party: str, rows: list[dict[str, Any]]) -> None:
+        """Tally's "Multiple Mailing Details" block: one Address per row that names one."""
+        for row in rows:
+            line = _text(row, spec, "extra_address")
+            if not line:
+                continue
+            kind = _text(row, spec, "extra_address_type")
+            data: dict[str, Any] = {
+                "NAME": f"{party} - {kind}" if kind else party,
+                "PARTYNAME": party,
+                "ADDRESSTITLE": f"{party} - {kind}" if kind else None,
+                "ADDRESS.LIST": {"ADDRESS": [line]},
+            }
+            _put(data, "ADDRESSTYPE", kind)
+            _put(data, "LEDSTATENAME", _text(row, spec, "extra_address_state"))
+            _put(data, "PINCODE", _text(row, spec, "extra_address_pincode"))
+            _put(data, "COUNTRYNAME", _text(row, spec, "extra_address_country"))
+            self.result.add(
+                "address",
+                b.master(
+                    "address", self.seq.next(), name=data["NAME"], data=data,
+                    guid=b.synth_guid(self.profile.key, "address", party, kind, line),
+                ),
+            )
+
+    def _ledger_bank_account(self, ledger: str, data: dict[str, Any]) -> None:
+        """A ledger's bank details as a Bank Account record.
+
+        Whose account it is, the company's own or the party's, is decided at
+        import, once the ledger is known to be a Customer or Supplier.
+        """
+        number = data.get("BANKACCOUNTNO")
+        if not number:
+            return
+        bank = data.get("BANKNAME")
+        record = {"NAME": ledger, "LEDGERNAME": ledger, "BANKACCOUNTNO": number}
+        for key in ("BANKNAME", "IFSCODE", "SWIFTCODE", "IBAN"):
+            _put(record, key, data.get(key))
+        self.result.add(
+            "bank_account",
+            b.master(
+                "bank_account", self.seq.next(), name=ledger, data=record,
+                guid=b.synth_guid(self.profile.key, "bank_account", ledger, bank, number),
+            ),
+        )
+
     def _shape_item_master(self, spec: SheetSpec, sheet: Sheet) -> None:
         entity = spec.entity or "stock_item"
         for row in sheet.rows:
@@ -377,9 +625,23 @@ class Normaliser:
             _put(data, "PARTNO", _text(row, spec, "code"))
             _put(data, "INCOMELEDGER", _text(row, spec, "income_account"))
             _put(data, "EXPENSELEDGER", _text(row, spec, "expense_account"))
-            rate = _num(row, spec, "standard_rate")
+            if _flag(row, spec, "batch_wise"):
+                data["ISBATCHWISEON"] = "Yes"
+            for field_name, key in (("reorder_level", "REORDERLEVEL"), ("reorder_qty", "MINORDERQTY")):
+                quantity = _num(row, spec, field_name)
+                if quantity:
+                    data[key] = b._plain(quantity)
+            rows = [row, *(row.get(CONTINUED) or ())]
+            selling = self._dated_rates(spec, rows, "standard_rate", "standard_rate_from")
+            buying = self._dated_rates(spec, rows, "purchase_rate", "purchase_rate_from")
+            # Tally keeps a dated history; the rate in force is the latest one.
+            rate = selling[-1][1] if selling else _num(row, spec, "standard_rate")
             if rate:
                 data["STANDARDPRICE"] = b._plain(rate)
+            if buying:
+                data["STANDARDCOST"] = b._plain(buying[-1][1])
+            self._item_prices(spec, name, rows, selling, buying, uom)
+            self._item_boms(spec, name, rows, uom)
             gst_rate = _num(row, spec, "gst_rate")
             if gst_rate:
                 # The importer reads the item's GST rate off Tally's nested
@@ -424,11 +686,24 @@ class Normaliser:
         entity = spec.entity or "godown"
         for row in sheet.rows:
             name = _text(row, spec, "name")
+            compound = _compound_unit(row, spec) if entity == "unit" else None
+            if not name and compound:
+                # Tally names a compound unit after its parts: "Box of 10 Pcs".
+                name = f"{compound[0]} of {compound[1]} {compound[2]}"
             if not name:
                 continue
             if entity == "unit":
                 name = normalise_unit(name) or name
+            self._remember_id(entity, _text(row, spec, "key"), name)
             data: dict[str, Any] = {"NAME": name}
+            if compound:
+                # The name keeps Tally's spelling; the conversion points at the
+                # units as OptiERP knows them (Tally's "Pcs" is the seeded "Nos").
+                data.update({
+                    "BASEUNITS": normalise_unit(compound[0]) or compound[0],
+                    "CONVERSION": compound[1],
+                    "ADDITIONALUNITS": normalise_unit(compound[2]) or compound[2],
+                })
             _put(data, "DESCRIPTION", _text(row, spec, "description"))
             _put(data, "DECIMALPLACES", _text(row, spec, "decimals"))
             parent = _clean_parent(_text(row, spec, "parent"))
@@ -439,6 +714,114 @@ class Normaliser:
                 b.master(
                     entity, self.seq.next(), name=name, parent=parent, data=data,
                     guid=b.synth_guid(self.profile.key, entity, name),
+                ),
+            )
+
+    @staticmethod
+    def _dated_rates(
+        spec: SheetSpec, rows: list[dict[str, Any]], rate_field: str, date_field: str
+    ) -> list[tuple[date | None, Decimal]]:
+        """``[(applicable from, rate)]`` oldest first, for a price Tally dates row by row."""
+        found = [
+            (_day(row, spec, date_field), _num(row, spec, rate_field))
+            for row in rows
+            if _num(row, spec, rate_field)
+        ]
+        return sorted(found, key=lambda pair: pair[0] or date.min)
+
+    def _item_prices(
+        self,
+        spec: SheetSpec,
+        item: str,
+        rows: list[dict[str, Any]],
+        selling: list[tuple[date | None, Decimal]],
+        buying: list[tuple[date | None, Decimal]],
+        uom: str | None,
+    ) -> None:
+        """Every price an item row states, filed under the price list it belongs to.
+
+        Standard selling and standard cost keep their whole dated history, each
+        date an Item Price of its own. A price level keeps the rate of its first
+        quantity slab, which is what an invoice for an ordinary quantity uses;
+        the further slabs and the discount are counted so the import can say so.
+        """
+        def add(price_list: str, buying_side: bool, rate: Decimal, when: date | None, **extra: Any) -> None:
+            entry = {"STOCKITEMNAME": item, "RATE": b._plain(rate), "UOM": uom}
+            if when:
+                entry["DATE"] = when.isoformat()
+            entry.update({k: v for k, v in extra.items() if v})
+            self._price_lists.setdefault((price_list, buying_side), []).append(entry)
+
+        if len(selling) > 1 or (selling and selling[0][0]):
+            for when, rate in selling:
+                add(STANDARD_SELLING, False, rate, when)
+        for when, rate in buying:
+            add(STANDARD_BUYING, True, rate, when)
+        mrp = _num(rows[0], spec, "mrp")
+        if mrp:
+            add(MRP_PRICE_LIST, False, mrp, None)
+
+        level: dict[str, Any] | None = None
+        blocks: list[dict[str, Any]] = []
+        for row in rows:
+            name = _text(row, spec, "price_level")
+            rate = _num(row, spec, "price_rate")
+            if name:
+                level = {"name": name, "date": _day(row, spec, "price_date"), "slabs": []}
+                blocks.append(level)
+            if level is not None and rate:
+                level["slabs"].append((_num(row, spec, "price_from_qty"), rate, _num(row, spec, "price_discount")))
+        for block in blocks:
+            if not block["slabs"]:
+                continue
+            _low, rate, discount = min(block["slabs"], key=lambda slab: slab[0])
+            add(block["name"], False, rate, block["date"],
+                SLABS=str(len(block["slabs"])) if len(block["slabs"]) > 1 else None,
+                DISCOUNT=b._plain(discount) if discount else None)
+
+    def _emit_price_lists(self) -> None:
+        for (name, buying), entries in self._price_lists.items():
+            data = {
+                "NAME": name,
+                "BUYING": "Yes" if buying else "No",
+                "PRICELEVELLIST.LIST": {"PRICELEVELENTRY.LIST": entries},
+            }
+            self.result.add(
+                "price_list",
+                b.master(
+                    "price_list", self.seq.next(), name=name, data=data,
+                    guid=b.synth_guid(self.profile.key, "price_list", name, "buying" if buying else "selling"),
+                ),
+            )
+
+    def _item_boms(self, spec: SheetSpec, item: str, rows: list[dict[str, Any]], uom: str | None) -> None:
+        """Tally's bill of materials, one BOM per "Name of BOM", one component per row."""
+        boms: list[dict[str, Any]] = []
+        for row in rows:
+            name = _text(row, spec, "bom_name")
+            component = _text(row, spec, "bom_item")
+            if name or (component and not boms):
+                boms.append({
+                    "NAME": name or item,
+                    "PRODUCTIONITEM": item,
+                    "QUANTITY": b._plain(_num(row, spec, "bom_quantity") or Decimal("1")),
+                    "UOM": uom,
+                    "COMPONENTS.LIST": [],
+                })
+            if not component:
+                continue
+            node = {"STOCKITEMNAME": component, "QTY": b._plain(_num(row, spec, "bom_item_qty") or Decimal("1"))}
+            _put(node, "GODOWNNAME", _text(row, spec, "bom_item_godown"))
+            _put(node, "TYPEOFITEM", _text(row, spec, "bom_item_type"))
+            boms[-1]["COMPONENTS.LIST"].append(node)
+        for bom in boms:
+            if not bom["COMPONENTS.LIST"]:
+                continue
+            self.result.add(
+                "bom",
+                b.master(
+                    "bom", self.seq.next(), name=bom["NAME"], data=bom,
+                    guid=b.synth_guid(self.profile.key, "bom", item, bom["NAME"]),
                 ),
             )
 
@@ -476,17 +859,24 @@ class Normaliser:
                     qty=qty,
                     value=_num(row, spec, "value"),
                     uom=normalise_unit(_text(row, spec, "uom") or "") or None,
-                    godown=_text(row, spec, "godown"),
+                    godown=self._by_id("godown", _text(row, spec, "godown")),
                     guid=b.synth_guid(
-                        self.profile.key, "opening_stock", name, _text(row, spec, "godown")
+                        self.profile.key, "opening_stock", name, self._by_id("godown", _text(row, spec, "godown"))
                     ),
                 ),
-                _text(row, spec, "godown"),
+                self._by_id("godown", _text(row, spec, "godown")),
             )
 
     # -- vouchers: the source already holds the double entry --------------------------
 
     def _shape_voucher_relational(self, spec: SheetSpec, sheet: Sheet) -> None:
+        if any(h.startswith("pos details") for h in sheet.headers):
+            self.result.warnings.append(
+                f"Sheet '{sheet.name}' has POS payment details (cash, card, cheque, "
+                "gift voucher). They are not imported: each POS invoice comes across "
+                "as a sale to its party, left outstanding. Record the receipts against "
+                "them, or import them as Receipt vouchers."
+            )
         children = self._children(spec)
         for row in sheet.rows:
             key = _text(row, spec, "key") or _text(row, spec, "number")
@@ -495,8 +885,8 @@ class Normaliser:
             if entity is None:
                 continue
 
-            ledger_rows = self._ledger_lines(children.get("ledger_lines"), key)
             item_rows = self._item_lines(children.get("item_lines"), key)
+            ledger_rows = self._ledger_lines(children.get("ledger_lines"), key, item_rows)
             bills = self._bill_lines(children.get("bill_allocations"), key)
             banks = self._bank_lines(children.get("bank_allocations"), key)
 
@@ -512,9 +902,18 @@ class Normaliser:
             data: dict[str, Any] = {}
             _put(data, "REFERENCE", _text(row, spec, "reference"))
             _put(data, "PLACEOFSUPPLY", _text(row, spec, "place_of_supply"))
+            _put(data, "PARTYGSTIN", _text(row, spec, "party_gstin"))
             _put(data, "BASICBASEPARTYNAME", party)
             if banks:
                 data["BANKALLOCATIONS.LIST"] = banks
+            narration = _voucher_extras(spec, [row, *(row.get(CONTINUED) or ())], data, _text(row, spec, "narration"))
+            # A stock journal says which lines leave stock and which arrive; that
+            # is what makes a godown transfer a transfer rather than an issue.
+            if any(_SIDE in line for line in item_rows):
+                for line in item_rows:
+                    side = line.pop(_SIDE, None) or "SOURCE"
+                    data.setdefault(f"{side}ALLINVENTORYENTRIES.LIST", []).append(line)
+                item_rows = []
 
             posting_date = _day(row, spec, "date")
             self._note_date(posting_date)
@@ -529,7 +928,7 @@ class Normaliser:
                     voucher_number=number,
                     posting_date=posting_date,
                     party=party,
-                    narration=_text(row, spec, "narration"),
+                    narration=narration,
                     guid=b.synth_guid(self.profile.key, "voucher", key or number, posting_date),
                     is_cancelled=_flag(row, spec, "is_cancelled"),
                     is_optional=_flag(row, spec, "is_optional"),
@@ -609,9 +1008,9 @@ class Normaliser:
             if taxable and (cgst or sgst or igst):
                 # The source states the split, so post it rather than lumping the
                 # tax into the revenue ledger: GST returns read these accounts.
-                tax_side = "credit" if _is_income(resolved_type) else "debit"
-                base_side = "credit" if _is_income(resolved_type) else "debit"
-                party_side = "debit" if _is_income(resolved_type) else "credit"
+                tax_side = "credit" if _is_income(self._base(resolved_type)) else "debit"
+                base_side = "credit" if _is_income(self._base(resolved_type)) else "debit"
+                party_side = "debit" if _is_income(self._base(resolved_type)) else "credit"
                 posting._add(
                     debit_ledger if party_side == "debit" else credit_ledger,
                     total, side=party_side, is_party=bool(party), bills=bills,
@@ -682,7 +1081,7 @@ class Normaliser:
                     igst = combined
             total = _num(row, spec, "total") or (taxable + cgst + sgst + igst)
 
-            income = _is_income(resolved_type)
+            income = _is_income(self._base(resolved_type))
             party_side, other_side = ("debit", "credit") if income else ("credit", "debit")
 
             posting = b.Posting()
@@ -767,7 +1166,7 @@ class Normaliser:
                     children.get("bill_allocations"), key
                 )
             ]
-            receive = resolved_type == "Receipt"
+            receive = self._base(resolved_type) == "Receipt"
             posting = b.Posting()
             if receive:
                 posting.debit(bank, amount)
@@ -943,7 +1342,7 @@ class Normaliser:
                 qty=abs(qty),
                 uom=uom,
                 amount=abs(_num(row, spec, "value")),
-                godown=_text(row, spec, "godown"),
+                godown=self._by_id("godown", _text(row, spec, "godown")),
             )
             key = (
                 "DESTINATIONALLINVENTORYENTRIES.LIST"
@@ -1353,11 +1752,21 @@ class Normaliser:
         """Index every line sheet of this spec by its join key, once per sheet."""
         out: dict[str, Any] = {}
         for child in spec.children:
-            sheet = self.book.by_name(child.sheet)
+            # Lines on the header's own tab are read from its grouped view, where
+            # every row carries the record it belongs to.
+            sheet = self._lines.get(normalise_header(child.sheet)) or self.book.by_name(child.sheet)
             if sheet is None:
                 continue
             trimmed = resolve(child, sheet)
             gaps = missing_required(trimmed, sheet)
+            # A voucher tab with no item columns at all simply has no item lines
+            # (a receipt, a journal). That is not a sheet we "ignored".
+            real = {
+                name for name, aliases in trimmed.columns.items()
+                if name != "key" and any(a not in (ROW_GROUP, ROW_LEDGER) for a in aliases)
+            }
+            if gaps and not real and normalise_header(child.sheet) == normalise_header(spec.sheet):
+                continue
             if gaps:
                 self.result.warnings.append(
                     f"Line sheet '{sheet.name}' was ignored: no column for "
@@ -1379,45 +1788,101 @@ class Normaliser:
         spec, index = entry
         return spec, index.get(key, [])
 
-    def _ledger_lines(self, entry: Any, key: str | None) -> list[dict[str, Any]]:
+    def _ledger_lines(
+        self, entry: Any, key: str | None, items: list[dict[str, Any]] | None = None
+    ) -> list[dict[str, Any]]:
         spec, rows = self._rows_for(entry, key)
         if spec is None:
             return []
         out: list[dict[str, Any]] = []
+        #: Ledgers named with no amount: (position in ``out``, ledger, row).
+        unpriced: list[tuple[int, str, dict[str, Any]]] = []
         for row in rows:
             ledger = _text(row, spec, "ledger")
+            bill_ref = _text(row, spec, "bill_ref")
             if not ledger:
+                # A bill row with no ledger is a further bill on the ledger above.
+                # Tally writes a receipt settling three invoices as one party row
+                # followed by two rows carrying only bill columns.
+                if bill_ref and out:
+                    previous = out[-1]
+                    bill = self._bill(row, spec, bill_ref, ZERO)
+                    previous["BILLALLOCATIONS.LIST"] = [
+                        *(previous.get("BILLALLOCATIONS.LIST") or []), bill
+                    ]
+                    previous["ISPARTYLEDGER"] = "Yes"
                 continue
             debit, credit = _num(row, spec, "debit"), _num(row, spec, "credit")
             if not debit and not credit:
                 amount = _num(row, spec, "amount")
                 if not amount:
+                    unpriced.append((len(out), ledger, row))
                     continue
+                # A sheet that writes credits negative says so once, on its lines.
+                # The IR's own rule (negative is a debit) is Tally XML's.
+                if spec.constants.get("amount_sign") == NEGATIVE_IS_CREDIT:
+                    amount = -amount
                 if _is_debit(_text(row, spec, "dr_cr"), amount=amount):
                     debit, credit = abs(amount), ZERO
                 else:
                     debit, credit = ZERO, abs(amount)
-            bill_ref = _text(row, spec, "bill_ref")
             out.append(
                 b.ledger_entry(
                     ledger,
                     debit=debit,
                     credit=credit,
+                    # Bill-wise references live on party ledgers. When the source
+                    # names no party, the line carrying the bill is the party, and
+                    # saying so is what lets a receipt settle the invoice.
+                    is_party=bool(bill_ref),
                     cost_centre=_text(row, spec, "cost_centre"),
-                    bills=(
-                        [
-                            b.bill_allocation(
-                                bill_ref,
-                                debit or credit,
-                                credit_period=_credit_period(None, _day(row, spec, "due_date")),
-                            )
-                        ]
-                        if bill_ref
-                        else ()
-                    ),
+                    bills=[self._bill(row, spec, bill_ref, debit or credit)] if bill_ref else (),
                 )
             )
+
+        # One ledger named with no amount takes the difference, as it does when the
+        # voucher is keyed into Tally: a POS invoice's template leaves the party's
+        # amount blank because Tally computes it. Two or more blanks are ambiguous
+        # and stay out, so the voucher shows as unbalanced instead of guessed.
+        # Only when the ledger lines are the whole voucher, though: an item posting
+        # to an account that is not one of them carries an amount they do not show.
+        named = {normalise_header(e["LEDGERNAME"]) for e in out} | {
+            normalise_header(u[1]) for u in unpriced
+        }
+        off_ledger = any(
+            normalise_header(a.get("LEDGERNAME") or "") not in named
+            for item in items or ()
+            for a in as_list(item.get("ACCOUNTINGALLOCATIONS.LIST"))
+        )
+        if len(unpriced) == 1 and not off_ledger:
+            position, ledger, row = unpriced[0]
+            # Negative is a debit, so a positive net means the credits are ahead.
+            net = sum((parse_amount(e["AMOUNT"]) for e in out), ZERO)
+            if net:
+                bill_ref = _text(row, spec, "bill_ref")
+                debit, credit = (net, ZERO) if net > ZERO else (ZERO, -net)
+                out.insert(
+                    position,
+                    b.ledger_entry(
+                        ledger,
+                        debit=debit,
+                        credit=credit,
+                        is_party=bool(bill_ref),
+                        cost_centre=_text(row, spec, "cost_centre"),
+                        bills=[self._bill(row, spec, bill_ref, debit or credit)] if bill_ref else (),
+                    ),
+                )
         return out
+
+    @staticmethod
+    def _bill(row: dict[str, Any], spec: ChildSpec, ref: str, fallback: Decimal) -> dict[str, Any]:
+        """One bill reference off a line row, in the source's own New/Agst vocabulary."""
+        return b.bill_allocation(
+            ref,
+            abs(_num(row, spec, "bill_amount")) or fallback,
+            bill_type=_text(row, spec, "bill_type") or "New Ref",
+            credit_period=_credit_period(None, _day(row, spec, "due_date")),
+        )
 
     def _item_lines(self, entry: Any, key: str | None) -> list[dict[str, Any]]:
         spec, rows = self._rows_for(entry, key)
@@ -1431,19 +1896,33 @@ class Normaliser:
                 continue
             uom = normalise_unit(_text(row, spec, "uom") or "") or None
             taxable = _num(row, spec, "taxable")
-            out.append(
-                b.inventory_entry(
-                    item,
-                    qty=qty,
-                    uom=uom,
-                    rate=_num(row, spec, "rate"),
-                    amount=taxable or _num(row, spec, "amount"),
-                    godown=_text(row, spec, "godown"),
-                    batch=_text(row, spec, "batch"),
-                    ledger=_text(row, spec, "account"),
-                    expiry=_day(row, spec, "expiry"),
-                )
+            entry = b.inventory_entry(
+                item,
+                qty=qty,
+                uom=uom,
+                rate=_num(row, spec, "rate"),
+                amount=taxable or _num(row, spec, "amount"),
+                godown=self._by_id("godown", _text(row, spec, "godown")),
+                batch=_text(row, spec, "batch"),
+                ledger=_text(row, spec, "account"),
+                expiry=_day(row, spec, "expiry"),
             )
+            centre = _text(row, spec, "cost_centre")
+            if centre:
+                # Where Tally keeps an item's cost centre: under its accounting
+                # allocation, category then centre.
+                entry["COSTCENTRENAME"] = centre
+                for allocation in as_list(entry.get("ACCOUNTINGALLOCATIONS.LIST")):
+                    allocation["CATEGORYALLOCATIONS.LIST"] = b.cost_centre_allocation(
+                        centre, allocation.get("AMOUNT") or "0"
+                    )
+            due = _day(row, spec, "due_date")
+            if due:
+                entry["ORDERDUEDATE"] = due.isoformat()
+            direction = _stock_side(_text(row, spec, "direction"))
+            if direction:
+                entry[_SIDE] = direction
+            out.append(entry)
         return out
 
     def _line_totals(self, entry: Any, key: str | None) -> dict[str, Decimal]:
@@ -1469,7 +1948,7 @@ class Normaliser:
         return self._revenue_split_rows(entry, key, fallback, voucher_type)
     def _default_revenue(self, voucher_type: str) -> str:
         """The account a line falls back to when it names none of its own."""
-        income = _is_income(voucher_type)
+        income = _is_income(self._base(voucher_type))
         return self._ledger("sales" if income else "purchases", "Sales" if income else "Purchases")
 
     def _revenue_split_rows(
@@ -1540,6 +2019,8 @@ class Normaliser:
                 amount=_num(row, spec, "amount"),
             )
             for row in rows
+            # Bank lines on the voucher's own tab: only the rows that carry any.
+            if _text(row, spec, "instrument_no") or _text(row, spec, "txn_type") or _day(row, spec, "bank_date")
         ]
 
     # -- shared helpers ---------------------------------------------------------------
@@ -1550,7 +2031,7 @@ class Normaliser:
         if not name:
             self.result.note_unknown("(voucher with no type)")
             return None, ""
-        spec = classify_voucher(name)
+        spec = classify_voucher(name, self.profile.voucher_types.get(normalise_header(name)))
         if spec is None:
             self.result.note_unknown(f"Voucher type: {name}")
             return None, name
@@ -1559,6 +2040,18 @@ class Normaliser:
             self.result.note_unknown(f"Voucher type: {name}")
             return None, name
         return entity, name
+
+    def _base(self, voucher_type: str | None) -> str:
+        """The reserved type behind a voucher type: itself, or what the tester mapped it to.
+
+        Everything that branches on the type (output or input GST, which side the
+        party sits on, receipt or payment) has to ask this, not the raw name.
+        Otherwise a "GST Sales" mapped to Sales would book its GST as input tax.
+        """
+        name = (voucher_type or "").strip()
+        if name in VOUCHER_TYPES:
+            return name
+        return self.profile.voucher_types.get(normalise_header(name), name)
 
     def _ledger(self, role: str, fallback: str) -> str:
         """A ledger a synthesised posting needs, remembered if we had to invent it."""
@@ -1575,7 +2068,7 @@ class Normaliser:
         A head with no amount is not resolved at all, so an intra-state-only book
         never grows an IGST account it will never post to.
         """
-        prefix = "output" if _is_income(voucher_type) else "input"
+        prefix = "output" if _is_income(self._base(voucher_type)) else "input"
         side = "Output" if prefix == "output" else "Input"
         return [
             (self._ledger(f"{prefix}_{head}", f"{side} {head.upper()}"), amount)
@@ -1642,6 +2135,32 @@ class Normaliser:
             self.result.add("opening_ledger", record)
         for _priority, record in self._opening_stock.values():
             self.result.add("opening_stock", record)
+
+        # A voucher of a mapped user-defined type carries its parent the way a
+        # Tally XML voucher does, so the importer resolves "GST Sales Return" to a
+        # Credit Note (a return) rather than reading the name alone.
+        for key, records in self.result.records.items():
+            if not key.startswith("voucher_"):
+                continue
+            for record in records:
+                name = record.get("voucher_type") or ""
+                base = self._base(name)
+                if base != name.strip() and base in VOUCHER_TYPES:
+                    record.setdefault("data", {})["PARENTVOUCHERTYPE"] = base
+
+        # A type nobody has placed yet is the most common reason a whole class of
+        # vouchers is missing, so say which, how many, and what it looks like.
+        for tag, count in self.result.unknown_tags.items():
+            if not tag.startswith("Voucher type: "):
+                continue
+            name = tag.removeprefix("Voucher type: ")
+            hint = suggest_voucher_type(name)
+            self.result.warnings.append(
+                f"{count} voucher(s) of type '{name}' were not imported: OptiERP does "
+                "not know what kind of voucher that is. Say what it is under Voucher "
+                "types on the Sheets & columns step and re-read the file"
+                + (f" (its name suggests {hint})." if hint else ".")
+            )
         if self._dates:
             self.result.from_date = min(self._dates)
             self.result.to_date = max(self._dates)
@@ -1673,12 +2192,184 @@ _INVENTED_GROUPS = {
 _INCOME_TYPES = {"sales", "credit note", "sales order", "delivery note", "rejections in"}
 
 
+def _with_row_keys(spec: SheetSpec) -> SheetSpec:
+    """Join a continuation sheet and its same-tab lines on the record they belong to.
+
+    With continuation rows the record *is* the join: every line row already knows
+    which voucher it continues. Asking a tester to also find a "document ID"
+    column, which such files rarely have, would block a mapping that is complete.
+    """
+    tab = normalise_header(spec.sheet)
+    columns = spec.columns if "key" in spec.columns else {**spec.columns, "key": (ROW_GROUP,)}
+    children = tuple(
+        replace(c, key=ROW_GROUP, columns={**c.columns, "key": (ROW_GROUP,)})
+        if normalise_header(c.sheet) == tab and "key" not in c.columns
+        else c
+        for c in spec.children
+    )
+    return replace(spec, columns=columns, key=spec.key or ROW_GROUP, children=children)
+
+
+#: Key an item line carries between ``_item_lines`` and its voucher shaper, when
+#: the source says which side of a stock journal the line is on.
+_SIDE = "__stock_side__"
+_SOURCE_WORDS = {"consumption", "source", "out", "outward", "issue", "consumed"}
+_DESTINATION_WORDS = {"production", "destination", "in", "inward", "receipt", "produced"}
+
+
+def _stock_side(marker: str | None) -> str | None:
+    """``"SOURCE"`` / ``"DESTINATION"`` for a stock-journal line, or None when unstated."""
+    word = normalise_header(marker or "")
+    if word in _SOURCE_WORDS:
+        return "SOURCE"
+    if word in _DESTINATION_WORDS:
+        return "DESTINATION"
+    return None
+
+
 def _is_income(voucher_type: str) -> bool:
     return (voucher_type or "").strip().casefold() in _INCOME_TYPES
 
 
 def _is_party(ledger: str | None, party: str | None) -> bool:
     return bool(ledger and party and normalise_header(ledger) == normalise_header(party))
+
+
+#: Ledger-line constant for a sign-only amount column written with credits negative.
+NEGATIVE_IS_CREDIT = "negative_is_credit"
+
+#: Price lists the item master writes to, named as ERPNext and OptiERP seed them.
+STANDARD_SELLING = "Standard Selling"
+STANDARD_BUYING = "Standard Buying"
+MRP_PRICE_LIST = "MRP"
+
+
+def _dialled(code: str | None, number: str | None) -> str | None:
+    """``+91`` and ``8178986584`` -> ``+91 8178986584``; a number already dialled stays."""
+    if not number:
+        return None
+    number = number.strip()
+    if not code or number.startswith("+"):
+        return number
+    code = code.strip()
+    return f"{code if code.startswith('+') else '+' + code} {number}"
+
+
+def _compound_unit(row: dict[str, Any], spec: SheetSpec) -> tuple[str, str, str] | None:
+    """``(first unit, conversion, second unit)`` for a Tally compound unit row, as Tally spells them."""
+    first = _text(row, spec, "first_unit")
+    second = _text(row, spec, "second_unit")
+    factor = _num(row, spec, "conversion")
+    if not (first and second and factor):
+        return None
+    return first, b._plain(factor), second
+
+
+#: Header fields copied onto the voucher as they are.
+_VOUCHER_FIELDS = {
+    "SHIPPINGBILLNO": "shipping_bill_no",
+    "PORTCODE": "port_code",
+    "IRN": "einvoice_irn",
+    "IRNACKNO": "einvoice_ack_no",
+    "EWAYBILLNO": "eway_bill_no",
+    "TRANSPORTERNAME": "transporter_name",
+    "TRANSPORTERID": "transporter_id",
+    "TRANSPORTMODE": "transport_mode",
+    "TRANSPORTDOCNO": "transport_doc_no",
+    "VEHICLENUMBER": "vehicle_no",
+    "DISTANCE": "distance",
+    "CHANGEMODE": "change_mode",
+    "STATENAME": "party_state",
+    "PARTYPINCODE": "party_pincode",
+    "COUNTRYOFRESIDENCE": "party_country",
+    "GSTREGISTRATIONTYPE": "party_registration",
+    "CONSIGNEESTATENAME": "consignee_state",
+    "CONSIGNEEPINCODE": "consignee_pincode",
+    "CONSIGNEEPLACE": "consignee_place",
+    "ADDITIONALCOSTLEDGER": "additional_cost_ledger",
+}
+_VOUCHER_DATES = {
+    "SHIPPINGBILLDATE": "shipping_bill_date",
+    "IRNACKDATE": "einvoice_ack_date",
+    "EWAYBILLDATE": "eway_bill_date",
+}
+#: POS tender: (ledger field, amount field, reference field, mode).
+_POS_TENDERS = (
+    ("pos_cash_ledger", "pos_cash_amount", None, "Cash"),
+    ("pos_card_ledger", "pos_card_amount", "pos_card_number", "Card"),
+    ("pos_cheque_ledger", "pos_cheque_amount", "pos_cheque_number", "Cheque"),
+    ("pos_gift_ledger", "pos_gift_amount", None, "Gift Voucher"),
+)
+
+
+def _voucher_extras(
+    spec: SheetSpec, rows: list[dict[str, Any]], data: dict[str, Any], narration: str | None
+) -> str | None:
+    """What a Tally voucher states beyond its double entry, into ``data``.
+
+    Returns the narration, with the e-invoice and e-way bill details appended:
+    no document here has a column for them, and remarks are where a reader of
+    the imported invoice will look for them.
+    """
+    def first(field_name: str) -> Any:
+        return next((v for r in rows if (v := value(r, spec, field_name)) not in (None, "")), None)
+
+    for key, field_name in _VOUCHER_FIELDS.items():
+        found = first(field_name)
+        if found not in (None, ""):
+            data[key] = str(found).strip()
+    for key, field_name in _VOUCHER_DATES.items():
+        found = parse_date(first(field_name))
+        if found:
+            data[key] = found.isoformat()
+    cost = parse_amount(first("additional_cost_amount"))
+    if cost:
+        data["ADDITIONALCOSTAMOUNT"] = b._plain(abs(cost))
+
+    # Buyer and consignee addresses: Tally writes further lines on the rows below.
+    for key, field_name in (("ADDRESS.LIST", "party_address"), ("BASICBUYERADDRESS.LIST", "consignee_address")):
+        # Every alias, not the first present: e-way bills split the consignee's
+        # address over an "Address-1" and an "Address-2" column on one row.
+        lines = [
+            str(r[alias]).strip()
+            for r in rows
+            for alias in spec.columns.get(field_name, ())
+            if r.get(alias) not in (None, "") and str(r[alias]).strip()
+        ]
+        if lines:
+            data[key] = {key.removesuffix(".LIST"): lines}
+
+    tenders = []
+    for ledger_field, amount_field, ref_field, mode in _POS_TENDERS:
+        head = rows[0]
+        ledger = _text(head, spec, ledger_field)
+        amount = _num(head, spec, amount_field)
+        if ledger and amount:
+            tender = {"LEDGERNAME": ledger, "AMOUNT": b._plain(abs(amount)), "MODE": mode}
+            _put(tender, "REFERENCE", _text(head, spec, ref_field) if ref_field else None)
+            tenders.append(tender)
+    if tenders:
+        data["POSTENDERS.LIST"] = tenders
+
+    notes = []
+    if data.get("IRN"):
+        ack = f", Ack {data['IRNACKNO']}" if data.get("IRNACKNO") else ""
+        ack += f" dated {data['IRNACKDATE']}" if data.get("IRNACKDATE") else ""
+        notes.append(f"e-Invoice IRN {data['IRN']}{ack}")
+    if data.get("EWAYBILLNO"):
+        eway = f"e-Way Bill {data['EWAYBILLNO']}"
+        eway += f" dated {data['EWAYBILLDATE']}" if data.get("EWAYBILLDATE") else ""
+        if data.get("VEHICLENUMBER"):
+            eway += f", vehicle {data['VEHICLENUMBER']}"
+        if data.get("TRANSPORTERNAME"):
+            eway += f", transporter {data['TRANSPORTERNAME']}"
+            eway += f" ({data['TRANSPORTERID']})" if data.get("TRANSPORTERID") else ""
+        if data.get("TRANSPORTDOCNO"):
+            eway += f", LR {data['TRANSPORTDOCNO']}"
+        notes.append(eway)
+    if not notes:
+        return narration
+    return " | ".join(part for part in (narration, *notes) if part)
 
 
 def _clean_parent(parent: str | None) -> str | None:

@@ -139,42 +139,128 @@ class AdvanceGstAdjustment(Base, DocumentMixin, CompanyScopedMixin):
     cess: Mapped[Decimal] = mapped_column(Numeric(21, 6), nullable=False, default=0, server_default=text("0"))
 
 
+class BankStatementImport(Base, DocumentMixin, CompanyScopedMixin):
+    """One imported bank statement (a file, typed lines, or just a closing balance).
+
+    Keeps what the statement itself says: its period and its opening and closing balance.
+    The closing balance is what the reconciliation statement checks the books against, so
+    "balance per bank" comes from the bank, not from the books."""
+
+    __tablename__ = "bank_statement_imports"
+    __table_args__ = (
+        Index("ix_bank_statement_imports_account", "bank_account_id", "period_to"),
+    )
+
+    bank_account_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("bank_accounts.id"), nullable=False
+    )
+    file_name: Mapped[str | None] = mapped_column(String(255))
+    file_hash: Mapped[str | None] = mapped_column(String(64))  # SHA-256 of the uploaded file
+    source_format: Mapped[str] = mapped_column(String(30), nullable=False)  # CSV | Excel | MT940 | Manual | Balance
+    detected_layout: Mapped[str | None] = mapped_column(String(60))  # HDFC, ICICI, ...
+    period_from: Mapped[date | None] = mapped_column(Date)
+    period_to: Mapped[date | None] = mapped_column(Date)
+    opening_balance: Mapped[Decimal | None] = mapped_column(Numeric(21, 6))
+    closing_balance: Mapped[Decimal | None] = mapped_column(Numeric(21, 6))
+    lines_imported: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
+    lines_skipped: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
+
+
 class BankTransaction(Base, DocumentMixin, CompanyScopedMixin):
     """A single line from an imported bank statement (source: erpnext Bank Transaction).
 
-    Posts NO GL of its own — it represents what the bank actually did. Reconciling
-    it sets the matched voucher's ``clearance_date`` (the existing bank-rec
-    mechanism), so the bank-reconciliation report converges. ``deposit`` = money in,
-    ``withdrawal`` = money out; exactly one is non-zero. MVP matches 1 line to 1
-    existing voucher (Payment Entry / Journal Entry); split allocations are deferred.
+    Posts NO GL of its own — it represents what the bank actually did. ``deposit`` = money
+    in, ``withdrawal`` = money out; exactly one is non-zero. Its matches
+    (``BankTransactionMatch``) say which vouchers in the books account for it: one line may
+    be matched to several vouchers, and one voucher may be spread over several lines.
+    ``allocated_amount`` / ``unallocated_amount`` are absolute amounts of the line.
     """
 
     __tablename__ = "bank_transactions"
     __table_args__ = (
         UniqueConstraint("company_id", "name", name="uq_bank_transaction_name"),
         Index("ix_bank_transactions_account_status", "bank_account_id", "status"),
+        Index("ix_bank_transactions_fingerprint", "bank_account_id", "fingerprint"),
     )
 
     name: Mapped[str] = mapped_column(String(140), nullable=False)  # naming-series doc number
     bank_account_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("bank_accounts.id"), nullable=False
     )
+    statement_import_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("bank_statement_imports.id", ondelete="SET NULL")
+    )
     date: Mapped[date] = mapped_column(Date, nullable=False)  # statement line date
     description: Mapped[str | None] = mapped_column(String(500))
     reference_number: Mapped[str | None] = mapped_column(String(140))  # UTR / cheque / bank ref
     deposit: Mapped[Decimal] = mapped_column(Numeric(21, 6), nullable=False, default=0, server_default=text("0"))
     withdrawal: Mapped[Decimal] = mapped_column(Numeric(21, 6), nullable=False, default=0, server_default=text("0"))
+    balance: Mapped[Decimal | None] = mapped_column(Numeric(21, 6))  # running balance printed on the statement
+    fingerprint: Mapped[str | None] = mapped_column(String(64))  # spots a line imported twice
+    allocated_amount: Mapped[Decimal] = mapped_column(
+        Numeric(21, 6), nullable=False, default=0, server_default=text("0")
+    )
+    unallocated_amount: Mapped[Decimal] = mapped_column(
+        Numeric(21, 6), nullable=False, default=0, server_default=text("0")
+    )
+    # Unreconciled | Partially Reconciled | Reconciled
     status: Mapped[str] = mapped_column(
         String(20), nullable=False, default="Unreconciled", server_default=text("'Unreconciled'")
     )
-    # 1:1 link to the cleared voucher (no FK — voucher_type picks the table).
-    matched_voucher_type: Mapped[str | None] = mapped_column(String(40))  # Payment Entry | Journal Entry
-    matched_voucher_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
-    matched_voucher_no: Mapped[str | None] = mapped_column(String(140))
-    # True when the matched voucher was created BY this tool (from an unmatched
-    # line) — so unreconcile cancels it, rather than just un-clearing a pre-existing one.
+
+    matches: Mapped[list["BankTransactionMatch"]] = relationship(
+        back_populates="bank_transaction", cascade="all, delete-orphan",
+        order_by="BankTransactionMatch.idx", lazy="selectin",
+    )
+
+    # The first match, for screens and API clients that show one voucher per line.
+    @property
+    def matched_voucher_type(self) -> str | None:
+        return self.matches[0].voucher_type if self.matches else None
+
+    @property
+    def matched_voucher_id(self) -> uuid.UUID | None:
+        return self.matches[0].voucher_id if self.matches else None
+
+    @property
+    def matched_voucher_no(self) -> str | None:
+        return self.matches[0].voucher_no if self.matches else None
+
+    @property
+    def created_voucher(self) -> bool:
+        return any(m.created_voucher for m in self.matches)
+
+    @property
+    def signed_amount(self) -> Decimal:
+        return Decimal(self.deposit) - Decimal(self.withdrawal)
+
+
+class BankTransactionMatch(Base, DocumentMixin, CompanyScopedMixin):
+    """One voucher that accounts for (part of) a statement line.
+
+    ``amount`` is signed against the bank account (money in +, out -), like the line.
+    ``voucher_type`` is Payment Entry, Journal Entry, or Bank Transaction — the last for
+    two opposite lines that cancel each other out (a returned cheque, a reversed debit).
+    ``created_voucher``: the reconciliation tool made the voucher from this line, so
+    removing the match cancels it."""
+
+    __tablename__ = "bank_transaction_matches"
+    __table_args__ = (
+        Index("ix_bank_transaction_matches_voucher", "voucher_type", "voucher_id"),
+    )
+
+    bank_transaction_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("bank_transactions.id", ondelete="CASCADE"), nullable=False
+    )
+    idx: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
+    voucher_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    voucher_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    voucher_no: Mapped[str | None] = mapped_column(String(140))
+    amount: Mapped[Decimal] = mapped_column(Numeric(21, 6), nullable=False)
     created_voucher: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=text("false")
     )
+
+    bank_transaction: Mapped[BankTransaction] = relationship(back_populates="matches")
 
 

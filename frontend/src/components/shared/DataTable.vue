@@ -1,4 +1,6 @@
 <script setup lang="ts" generic="T extends Record<string, any>">
+import type { ErrorEnvelope } from "@/types/core";
+
 export interface Column {
   key: string;
   label: string;
@@ -10,6 +12,8 @@ defineProps<{
   rows: T[];
   loading?: boolean;
   emptyText?: string;
+  /** The list request failed: say why instead of looking like an empty list. */
+  error?: ErrorEnvelope | null;
 }>();
 
 const emit = defineEmits<{ rowClick: [row: T] }>();
@@ -33,6 +37,15 @@ const emit = defineEmits<{ rowClick: [row: T] }>();
         <tr v-if="loading">
           <td :colspan="columns.length" class="px-4 py-8 text-center text-sm text-gray-400">
             Loading…
+          </td>
+        </tr>
+        <tr v-else-if="error && rows.length === 0">
+          <td :colspan="columns.length" class="px-4 py-8 text-center text-sm">
+            <template v-if="error.code === 'ERR_PERMISSION_DENIED'">
+              <span class="font-medium text-gray-700">You don't have access to this list.</span>
+              <span class="block text-gray-500">Ask an administrator for access. ({{ error.detail }})</span>
+            </template>
+            <span v-else class="text-red-600">Could not load the list: {{ error.detail }}</span>
           </td>
         </tr>
         <tr v-else-if="rows.length === 0">

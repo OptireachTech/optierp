@@ -74,6 +74,9 @@ async def _leaf(company_id: uuid.UUID, names: list[str], *, root_type: str | Non
 
 
 async def main() -> None:
+    from app.core.production_guard import refuse_demo_seed  # noqa: PLC0415
+
+    refuse_demo_seed("seed_compliance_returns_demo")
     async with async_session_factory() as db:
         # DEMO_COMPANY names the tenant to seed when more than one exists;
         # without it, fall back to the first company as before.

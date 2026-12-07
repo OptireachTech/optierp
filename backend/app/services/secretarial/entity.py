@@ -22,7 +22,7 @@ from app.models.secretarial import SecretarialEntity, SecretarialSettings
 from app.schemas.secretarial import EntityCreate, EntityUpdate, SettingsUpdate
 from app.services.audit import log_audit, serialize_document
 from app.services.pagination import paginate
-from app.services.secretarial.common import get_entity
+from app.services.secretarial.common import get_entity, scope_entities
 
 _DOCTYPE = "Secretarial Entity"
 
@@ -199,6 +199,9 @@ async def list_entities(
     status: str | None = None,
 ) -> tuple[list[SecretarialEntity], int]:
     stmt = select(SecretarialEntity).where(SecretarialEntity.company_id == company_id)
+    # Plan §8.1. This is the entity switcher's source, so scoping it here is what
+    # makes a delegated firm's picker show one client instead of the whole group.
+    stmt = await scope_entities(db, stmt, SecretarialEntity.id, company_id)
     if kind:
         stmt = stmt.where(SecretarialEntity.kind == kind)
     if status:

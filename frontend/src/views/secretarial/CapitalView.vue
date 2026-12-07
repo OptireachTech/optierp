@@ -87,6 +87,7 @@ const EVENT_LABELS: Record<CapitalEventType, string> = {
   private_placement: "Private placement",
   preferential_allotment: "Preferential allotment",
   esop_grant: "ESOP grant",
+  esop_exercise: "ESOP exercise",
   bonus_issue: "Bonus issue",
   buyback: "Buyback",
   dividend: "Dividend",
@@ -102,6 +103,14 @@ const SOURCE_NOTE: Record<string, string> = {
 
 const num = (v: string | null | undefined): string =>
   v === null || v === undefined || v === "" ? "—" : Number(v).toLocaleString("en-IN");
+
+// An exercise is recorded from the grant it arises under (the server refuses to open
+// one by hand), so it is deliberately not offered when opening a new offer.
+const creatableEventTypes = computed(() =>
+  Object.fromEntries(
+    Object.entries(EVENT_LABELS).filter(([key]) => key !== "esop_exercise"),
+  ) as Record<string, string>,
+);
 
 const heldMembers = computed(() => members.value.filter((m) => !m.ceased_on));
 
@@ -188,6 +197,69 @@ function cancelCertificate(cert: ShareCertificate): Promise<void> {
   return act(`cancel-${cert.id}`, async () => {
     await api.post(`/secretarial/capital/certificates/${cert.id}/cancel`, { reason });
     notice.value = `Certificate ${cert.certificate_no} cancelled and reissued over the same distinctive numbers.`;
+  });
+}
+
+function splitCertificate(cert: ShareCertificate): Promise<void> {
+  const total = Number(cert.no_of_shares);
+  const answer = window.prompt(
+    `Certificate ${cert.certificate_no} covers ${num(cert.no_of_shares)} shares ` +
+      `(${cert.distinctive_from}–${cert.distinctive_to}).
+
+` +
+      "How many should be split off into their own certificate? The rest stay on a second one.",
+  );
+  if (!answer) return Promise.resolve();
+  const shares = Number(answer.replace(/,/g, ""));
+  if (!Number.isFinite(shares) || shares <= 0 || shares >= total) {
+    error.value = {
+      detail: `Enter a number between 1 and ${total - 1}. Splitting off all of it would leave nothing behind.`,
+      code: "ERR_VALIDATION",
+      field: "no_of_shares",
+    };
+    return Promise.resolve();
+  }
+  return act(`split-${cert.id}`, async () => {
+    const resp = await api.post<{
+      split_off: ShareCertificate;
+      remainder: ShareCertificate;
+    }>(`/secretarial/capital/certificates/${cert.id}/split`, {
+      no_of_shares: String(shares),
+      reason: `Split to transfer ${shares} of ${total} shares`,
+    });
+    const a = resp.data.split_off;
+    const b = resp.data.remainder;
+    notice.value =
+      `Split into certificate ${a.certificate_no} (${a.distinctive_from}–${a.distinctive_to}) and ` +
+      `${b.certificate_no} (${b.distinctive_from}–${b.distinctive_to}). No distinctive numbers were ` +
+      "drawn or returned — the shares have not moved, only the paper.";
+  });
+}
+
+function exerciseOptions(grant: CapitalEvent): Promise<void> {
+  const who = window.prompt(`Who is exercising options under ${grant.title}?`);
+  if (!who) return Promise.resolve();
+  const answer = window.prompt(
+    `How many options is ${who} exercising? The price is the grant's` +
+      `${grant.price_per_share ? ` (${num(grant.price_per_share)} a share)` : ""}.`,
+  );
+  if (!answer) return Promise.resolve();
+  const shares = Number(answer.replace(/,/g, ""));
+  if (!Number.isFinite(shares) || shares <= 0) {
+    error.value = { detail: "Enter a number of shares.", code: "ERR_VALIDATION", field: "shares" };
+    return Promise.resolve();
+  }
+  return act(`exercise-${grant.id}`, async () => {
+    const resp = await api.post<{ certificates: ShareCertificate[] }>(
+      `/secretarial/capital/events/${grant.id}/exercise`,
+      {
+        exercised_on: new Date().toISOString().slice(0, 10),
+        exercises: [{ name: who, shares: String(shares) }],
+      },
+    );
+    notice.value =
+      `${who} exercised ${num(String(shares))} options. ${resp.data.certificates.length} ` +
+      "certificate(s) issued, and PAS-3 now falls due — see Filings.";
   });
 }
 
@@ -537,6 +609,15 @@ store.load().then(load);
                 >
                   Cancel &amp; reissue
                 </button>
+                <button
+                  v-if="c.status === 'issued' && Number(c.no_of_shares) > 1"
+                  class="ml-3 text-xs text-blue-600 hover:underline disabled:opacity-50"
+                  :disabled="busy !== ''"
+                  title="Divide this certificate so part of the holding can be transferred"
+                  @click="splitCertificate(c)"
+                >
+                  Split
+                </button>
               </td>
             </tr>
             <tr v-if="!certificates.length">
@@ -687,7 +768,7 @@ store.load().then(load);
         <label class="text-xs text-gray-500">
           Type
           <select v-model="eventForm.event_type" class="mt-1 w-full rounded border border-gray-300 px-2 py-1.5 text-sm">
-            <option v-for="(label, key) in EVENT_LABELS" :key="key" :value="key">{{ label }}</option>
+            <option v-for="(label, key) in creatableEventTypes" :key="key" :value="key">{{ label }}</option>
           </select>
         </label>
         <label class="text-xs text-gray-500 lg:col-span-2">
@@ -736,12 +817,21 @@ store.load().then(load);
                 Approve
               </button>
               <button
-                v-else-if="e.status === 'approved'"
+                v-else-if="e.status === 'approved' && e.event_type !== 'esop_grant'"
                 class="text-xs text-blue-600 hover:underline disabled:opacity-50"
                 :disabled="busy !== ''"
                 @click="allotEvent(e)"
               >
                 Allot &amp; cut certificates
+              </button>
+              <button
+                v-if="e.event_type === 'esop_grant' && e.status !== 'draft' && e.status !== 'cancelled'"
+                class="text-xs text-blue-600 hover:underline disabled:opacity-50"
+                :disabled="busy !== ''"
+                title="Turn granted options into shares — this is where PAS-3 falls due"
+                @click="exerciseOptions(e)"
+              >
+                Exercise options
               </button>
             </div>
           </div>

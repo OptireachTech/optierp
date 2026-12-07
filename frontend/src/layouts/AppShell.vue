@@ -1,19 +1,26 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { brand } from "@/brand";
+import ApprovalToast from "@/components/secretarial/ApprovalToast.vue";
 import DelegatedBanner from "@/components/secretarial/DelegatedBanner.vue";
 import EntitySwitcher from "@/components/secretarial/EntitySwitcher.vue";
+import PracticeBanner from "@/components/practice/PracticeBanner.vue";
+import VerifyEmailBanner from "@/components/auth/VerifyEmailBanner.vue";
+import { useOrganisationStore } from "@/stores/organisation";
+import { usePracticeStore } from "@/stores/practice";
 import { WORKSPACES, type WsNavGroup } from "@/config/workspaces";
 import { useAuthStore } from "@/stores/auth";
 import { useModuleFlagsStore } from "@/stores/moduleFlags";
 import { useSecretarialStore } from "@/stores/secretarial";
+import type { TokenResponse } from "@/types/core";
 
 const route = useRoute();
 const router = useRouter();
 const auth = useAuthStore();
 const flags = useModuleFlagsStore();
 const secretarial = useSecretarialStore();
+const practice = usePracticeStore();
 
 const SIDEBAR_COLLAPSED_KEY = "optireach.sidebarCollapsed";
 const sidebarCollapsed = ref(false);
@@ -25,7 +32,35 @@ onMounted(() => {
     sidebarCollapsed.value = false;
   }
   void flags.load();
+  window.addEventListener("auth:company-changed", onCompanyChanged);
+  // After a reload, return to the client whose records were open (see restoreVisit).
+  if (!route.path.startsWith("/practice")) void practice.restoreVisit();
 });
+
+onUnmounted(() => {
+  window.removeEventListener("auth:company-changed", onCompanyChanged);
+});
+
+// A silent token refresh could not step back into the client's account (the grant was
+// paused or revoked), so the session is now in the user's own company. Say so: end the
+// visit and reload what the module shows, instead of leaving the client's records on
+// screen under a token that can no longer read them.
+// Set when the server ended a client visit under us (the business ended the access, or the
+// partner took this person off the client): say so, rather than leave a stale client on screen.
+const accessEnded = ref(false);
+
+function onCompanyChanged(e: Event): void {
+  const token = (e as CustomEvent<TokenResponse>).detail;
+  const visitEnded = !!practice.visit && token.company_id !== practice.visit.companyId;
+  auth.applyToken(token);
+  secretarial.clearDelegated();
+  void secretarial.load(true);
+  if (visitEnded) {
+    practice.forgetVisit();
+    accessEnded.value = true;
+    void router.push("/practice");
+  }
+}
 
 function toggleSidebar(): void {
   sidebarCollapsed.value = !sidebarCollapsed.value;
@@ -53,7 +88,11 @@ const GLOBAL_NAV: WsNavGroup[] = [
   {
     title: "Setup",
     items: [
+      { label: "Team", to: "/team", icon: "🧑‍🤝‍🧑" },
+      { label: "Advisors", to: "/advisors", icon: "🤝" },
+      { label: "Practice verification", to: "/platform/practices", icon: "✅" },
       { label: "Companies", to: "/companies", icon: "🏢" },
+      { label: "Attachments", to: "/attachments", icon: "📎" },
       { label: "Users", to: "/users", icon: "👤" },
       { label: "Roles", to: "/roles", icon: "🛡" },
       { label: "Settings", to: "/settings", icon: "⚙" },
@@ -61,10 +100,27 @@ const GLOBAL_NAV: WsNavGroup[] = [
   },
 ];
 
+const org = useOrganisationStore();
+void org.load();
+
 const filteredGlobalNav = computed<WsNavGroup[]>(() => {
-  return GLOBAL_NAV.map((g) => ({
+  // The organisation's own starting point leads the menu: a business's Getting started,
+  // a practice's client list. Neither for an advisor visiting a client's books.
+  const o = org.org;
+  const lead =
+    o && !o.acting_as_advisor
+      ? [o.is_practice
+          ? { label: "Practice", to: "/practice", icon: "👥" }
+          : { label: "Getting started", to: "/getting-started", icon: "🚀" }]
+      : [];
+  return GLOBAL_NAV.map((g, gi) => ({
     ...g,
-    items: g.items.filter((i) => {
+    items: [...(gi === 0 ? [g.items[0], ...lead, ...g.items.slice(1)] : g.items)].filter((i) => {
+      if (i.to === "/team" && o && !o.is_admin) return false;
+      // Advisors: a business's owner, and its accountant, who may appoint one (owners consent).
+      if (i.to === "/advisors" && o && !o.is_admin && o.my_profile !== "accountant") return false;
+      if (i.to === "/platform/practices" && !o?.is_platform_admin) return false;
+      if (i.to === "/advisors" && o?.is_practice) return false;
       if (i.to === "/manufacturing" && !flags.flags.manufacturing) return false;
       if (i.to === "/taxation" && !flags.flags.taxation) return false;
       // Module 13 is opt-in — most tenants keeping books here do not run their
@@ -76,7 +132,10 @@ const filteredGlobalNav = computed<WsNavGroup[]>(() => {
 });
 
 const MODULE_KEYS = Object.keys(WORKSPACES);
-const GLOBAL_PREFIXES = ["/companies", "/users", "/roles", "/settings"];
+const GLOBAL_PREFIXES = [
+  "/companies", "/attachments", "/users", "/roles", "/settings", "/team", "/advisors", "/getting-started",
+  "/platform",
+];
 
 // Which module(s) list each route path (from the workspace configs). A path in
 // exactly one module is "owned" by it; a path in several (Item, Reports, Sales
@@ -160,6 +219,9 @@ function isActive(to: string): boolean {
 
 async function logout(): Promise<void> {
   await auth.logout();
+  secretarial.reset();
+  practice.forgetVisit();
+  org.reset();
   void router.push({ name: "login" });
 }
 </script>
@@ -233,9 +295,11 @@ async function logout(): Promise<void> {
         <template v-if="!sidebarCollapsed">
           <div class="truncate text-sm font-medium text-gray-900">{{ auth.fullName }}</div>
           <div class="truncate text-xs text-gray-500">{{ auth.email }}</div>
-          <button class="mt-2 text-xs font-medium text-primary hover:underline" @click="logout">
-            Sign out
-          </button>
+          <div class="mt-2 flex gap-3 text-xs font-medium">
+            <RouterLink to="/change-password" class="text-gray-500 hover:text-primary hover:underline"
+                        data-testid="change-password-link">Change password</RouterLink>
+            <button class="text-primary hover:underline" @click="logout">Sign out</button>
+          </div>
         </template>
         <button
           v-else
@@ -261,9 +325,17 @@ async function logout(): Promise<void> {
            tenant's data until something happens to refetch it — which, on a page whose
            whole job is "whose company am I looking at", is the one stale state that is
            genuinely unsafe. -->
-      <p v-if="secretarial.switchingTenant" class="p-6 text-sm text-gray-500">Switching company…</p>
+      <div v-if="accessEnded" class="mb-4 flex items-center justify-between gap-3 rounded-md border border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-900"
+           data-testid="access-ended-banner">
+        <span>Your access to that business has ended, so you are back in your own practice.</span>
+        <button class="text-xs font-medium underline" @click="accessEnded = false">Dismiss</button>
+      </div>
+      <VerifyEmailBanner />
+      <PracticeBanner />
+      <p v-if="secretarial.switchingTenant || practice.switching" class="p-6 text-sm text-gray-500">Switching company…</p>
       <RouterView v-else :key="`${auth.companyId ?? 'none'}:${route.path}`" />
     </main>
+    <ApprovalToast />
   </div>
 </template>
 

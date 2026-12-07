@@ -119,6 +119,14 @@ class User(Base, DocumentMixin):
         UUID(as_uuid=True), ForeignKey("companies.id", use_alter=True, name="fk_user_default_company")
     )
     last_login: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
+    # Set when someone else chose the password (team member added or reset); the app
+    # sends the person to change it before anything else. Migration 0121.
+    must_change_password: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false"), nullable=False
+    )
+    # Set the first time the person proves they hold this mailbox, by using a link or code
+    # we emailed them (migration 0122). Null means never proved, not "unverified and blocked".
+    email_verified_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
 
     # user_roles also carries owner/modified_by FKs to users — name the join column
     roles: Mapped[list["UserRole"]] = relationship(
@@ -217,6 +225,17 @@ class RolePermission(Base, DocumentMixin):
     can_email: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     can_report: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     if_owner: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    # Privacy Phase 1 (docs/DATA_PRIVACY_ARCHITECTURE.md §4): field-level gates on top of
+    # can_read — a role can read a doctype's Tier-1 columns without either flag, but a
+    # "pii"/"restricted" FieldSpec (app/registry/base.py) is masked out of the response
+    # (and every Tier-3 read is logged) unless the matching flag is set. See
+    # app/core/permissions.py::get_field_clearance and app/services/audit.py::redact_for_audit.
+    can_read_pii: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    can_read_restricted: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    # Privacy Phase 2 (§5) — view/download/export as three separate permissions on
+    # attachments; can_read alone covers metadata only.
+    can_download: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    can_export: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     company_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("companies.id", ondelete="CASCADE")
     )

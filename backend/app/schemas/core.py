@@ -1,10 +1,11 @@
 """Module 01 — Core / Setup Pydantic schemas (Create / Update / Response / ListItem)."""
 
 import uuid
-from datetime import date
+from datetime import date, datetime
 
 from pydantic import BaseModel, EmailStr, Field, field_validator
 
+from app.core.sensitivity import pii_field, standard_field
 from app.schemas.common import DocumentMeta, ORMModel
 
 # --- Company -------------------------------------------------------------------
@@ -16,7 +17,7 @@ class CompanyCreate(BaseModel):
     default_currency: str = Field(min_length=3, max_length=3)
     country_code: str | None = Field(default=None, min_length=2, max_length=2)
     tax_id: str | None = None
-    pan: str | None = Field(default=None, max_length=10)
+    pan: str | None = pii_field(default=None, max_length=10)
     tan: str | None = Field(default=None, max_length=10)
     domain: str | None = None
     date_of_establishment: date | None = None
@@ -41,7 +42,7 @@ class CompanyCreate(BaseModel):
 class CompanyUpdate(BaseModel):
     company_name: str | None = Field(default=None, min_length=1, max_length=140)
     tax_id: str | None = None
-    pan: str | None = Field(default=None, max_length=10)
+    pan: str | None = pii_field(default=None, max_length=10)
     tan: str | None = Field(default=None, max_length=10)
     domain: str | None = None
     date_of_establishment: date | None = None
@@ -64,7 +65,7 @@ class CompanyResponse(DocumentMeta):
     country_code: str | None
     default_currency: str
     tax_id: str | None
-    pan: str | None = None
+    pan: str | None = pii_field(default=None)
     tan: str | None = None
     domain: str | None
     is_group: bool
@@ -97,7 +98,7 @@ class CompanyListItem(ORMModel):
 
 
 class UserCreate(BaseModel):
-    email: EmailStr
+    email: EmailStr = pii_field()
     first_name: str = Field(min_length=1, max_length=140)
     last_name: str | None = None
     password: str = Field(min_length=8, max_length=128)
@@ -119,7 +120,7 @@ class UserUpdate(BaseModel):
 
 
 class UserResponse(DocumentMeta):
-    email: EmailStr
+    email: EmailStr = pii_field()
     first_name: str
     last_name: str | None
     full_name: str
@@ -128,11 +129,14 @@ class UserResponse(DocumentMeta):
     time_zone: str | None
     default_company_id: uuid.UUID | None
     role_names: list[str] = Field(default_factory=list)
+    # When the person proved they hold this mailbox; null until then (Phase 4 banner). A
+    # timestamp about the address, not the address: standard, despite the name.
+    email_verified_at: datetime | None = standard_field(default=None)
 
 
 class UserListItem(ORMModel):
     id: uuid.UUID
-    email: EmailStr
+    email: EmailStr = pii_field()
     first_name: str
     last_name: str | None
     is_active: bool
@@ -164,8 +168,17 @@ class RolePermissionUpsert(BaseModel):
     can_cancel: bool = False
     can_amend: bool = False
     can_print: bool = False
-    can_email: bool = False
+    can_email: bool = standard_field(default=False)  # "may email this doctype", not PII itself
     can_report: bool = False
+    # Privacy Phase 1 field-level gates — independent of can_read (§4): a role can
+    # read a doctype's Tier-1 fields with can_read alone; Tier-2/3 fields are
+    # masked out unless the matching flag here is also set.
+    can_read_pii: bool = False
+    can_read_restricted: bool = False
+    # Privacy Phase 2 (§5) — view/download/export as three separate permissions on
+    # attachments; can_read alone covers metadata only.
+    can_download: bool = False
+    can_export: bool = False
     if_owner: bool = False
     company_id: uuid.UUID | None = None
 
@@ -280,7 +293,7 @@ class WorkflowCreate(BaseModel):
     doctype: str
     initial_state: str
     is_active: bool = False
-    send_email_alert: bool = False
+    send_email_alert: bool = standard_field(default=False)  # a toggle, not PII itself
     states: list[WorkflowStateIn]
     transitions: list[WorkflowTransitionIn]
 
@@ -298,7 +311,7 @@ class WorkflowResponse(DocumentMeta):
     doctype: str
     initial_state: str
     is_active: bool
-    send_email_alert: bool
+    send_email_alert: bool = standard_field()  # a toggle, not PII itself
     states: list[WorkflowStateResponse]
     transitions: list[WorkflowTransitionResponse]
 
@@ -324,7 +337,7 @@ class SystemSettingResponse(DocumentMeta):
 class AccountListItem(ORMModel):
     id: uuid.UUID
     account_name: str
-    account_number: str | None
+    account_number: str | None = pii_field()
     parent_account_id: uuid.UUID | None
     root_type: str
     report_type: str

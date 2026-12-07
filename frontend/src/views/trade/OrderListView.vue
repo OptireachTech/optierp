@@ -37,7 +37,7 @@ const CONFIG = {
 } as const;
 
 const cfg = computed(() => CONFIG[props.kind]);
-const { items, total, page, pageSize, loading, filters, fetchList, goToPage, reset } =
+const { error: listError, items, total, page, pageSize, loading, filters, fetchList, goToPage, reset } =
   useList<OrderListItem>(() => cfg.value.endpoint);
 
 const statusFilter = ref("");
@@ -118,7 +118,7 @@ watch(
         </button>
       </div>
     </div>
-    <DataTable
+    <DataTable :error="listError"
       :columns="columns"
       :rows="items"
       :loading="loading"

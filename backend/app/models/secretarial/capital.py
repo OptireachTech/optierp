@@ -53,6 +53,13 @@ CAPITAL_EVENT_TYPES = (
     "private_placement",
     "preferential_allotment",
     "esop_grant",
+    # Exercise is its own event, not a state of the grant. An option scheme is
+    # exercised in tranches over years, by different people, at different times —
+    # so one grant gives rise to many allotments, and a grant that also tried to be
+    # the allotment could only ever record the last one. This is also where PAS-3
+    # falls due: a grant confers a right to subscribe, and no shares exist until
+    # somebody takes it up (s.62(1)(b)).
+    "esop_exercise",
     "bonus_issue",
     "buyback",
     "dividend",
@@ -267,6 +274,12 @@ class SecretarialCapitalEvent(Base, DocumentMixin, CompanyScopedMixin):
     )
     circular_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("secretarial_circulars.id", ondelete="SET NULL")
+    )
+    # The event this one arises from — an ESOP exercise pointing back at its grant.
+    # One grant gives rise to many exercises, which is why exercise is its own event
+    # rather than a state of the grant.
+    parent_event_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("secretarial_capital_events.id", ondelete="SET NULL")
     )
 
     share_class: Mapped[str | None] = mapped_column(String(60))

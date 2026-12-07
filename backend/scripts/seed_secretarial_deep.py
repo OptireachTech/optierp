@@ -79,6 +79,7 @@ from app.core.database import async_session_factory, set_company_context  # noqa
 from app.core.exceptions import ValidationError  # noqa: E402
 from app.core.security import CurrentUser  # noqa: E402
 from app.models.accounts import ShareTransfer, ShareType, Shareholder  # noqa: E402
+from app.models.attachments import Attachment  # noqa: E402
 from app.models.core import Company, User  # noqa: E402
 from app.models.secretarial import (  # noqa: E402
     SecretarialAppointment,
@@ -87,7 +88,6 @@ from app.models.secretarial import (  # noqa: E402
     SecretarialCircular,
     SecretarialCtc,
     SecretarialEntity,
-    SecretarialFile,
     SecretarialFiling,
     SecretarialMeeting,
     SecretarialMember,
@@ -96,12 +96,12 @@ from app.models.secretarial import (  # noqa: E402
     SecretarialShareCertificate,
     SecretarialShareTransferDetail,
 )
-from app.schemas.secretarial import FileUploadIn  # noqa: E402
+from app.schemas.attachments import AttachmentUploadIn  # noqa: E402
+from app.services import attachments as attachment_service  # noqa: E402
 from app.services.secretarial import capital as capital_service  # noqa: E402
 from app.services.secretarial import circular as circular_service  # noqa: E402
 from app.services.secretarial import circulation as circulation_service  # noqa: E402
 from app.services.secretarial import ctc as ctc_service  # noqa: E402
-from app.services.secretarial import files as file_service  # noqa: E402
 from app.services.secretarial import filings as filing_service  # noqa: E402
 from app.services.secretarial import financial_facts as facts_service  # noqa: E402
 from app.services.secretarial import meeting as meeting_service  # noqa: E402
@@ -407,11 +407,22 @@ async def _issue_ctcs(db, actor, entity: SecretarialEntity, meeting: Secretarial
 # --- Evidence: files and filings ---------------------------------------------------
 
 
-async def _challan(db, actor, entity: SecretarialEntity) -> SecretarialFile:
+async def _storage_reachable() -> bool:
+    from app.services import storage as storage_service
+
+    try:
+        await storage_service.ensure_bucket()
+        return True
+    except Exception:  # noqa: BLE001 — any failure means "not usable right now"
+        return False
+
+
+async def _challan(db, actor, entity: SecretarialEntity) -> Attachment:
     existing = await db.scalar(
-        select(SecretarialFile).where(
-            SecretarialFile.entity_id == entity.id,
-            SecretarialFile.file_name == "mca-challan-F12345678.txt",
+        select(Attachment).where(
+            Attachment.reference_doctype == "Secretarial Entity",
+            Attachment.reference_id == entity.id,
+            Attachment.file_name == "mca-challan-F12345678.txt",
         )
     )
     if existing:
@@ -422,13 +433,14 @@ async def _challan(db, actor, entity: SecretarialEntity) -> SecretarialFile:
         "Form: DIR-12   Fee paid: INR 600.00\r\n"
         "Placeholder challan for the demo tenant - not a real MCA receipt.\r\n"
     )
-    row = await file_service.upload(
+    row = await attachment_service.upload(
         db,
-        FileUploadIn(
+        AttachmentUploadIn(
             file_name="mca-challan-F12345678.txt",
             content_base64=base64.b64encode(body.encode()).decode(),
             content_type="text/plain",
-            entity_id=entity.id,
+            reference_doctype="Secretarial Entity",
+            reference_id=entity.id,
             category="challan",
             description="Fee challan for the DIR-12 filing.",
         ),
@@ -445,14 +457,22 @@ async def _complete_the_chain(db, actor, entity: SecretarialEntity, meeting: Sec
     MGT-14 below is filed with no challan attached, so "on what authority?" has
     something honest to report.
     """
-    challan = await _challan(db, actor, entity)
+    # Attachments live in S3/MinIO. Without it the rest of the demo is still worth having, so
+    # probe first (touching the database session after a failed upload is not safe), say what
+    # is missing and carry on. The script is idempotent: re-run it with the storage up.
+    challan = await _challan(db, actor, entity) if await _storage_reachable() else None
+    if challan is None:
+        print(
+            "  ! object storage not reachable: the DIR-12 challan was not attached. "
+            "Start MinIO (docker compose up -d minio) and re-run this script to add it."
+        )
 
     dir12 = await db.scalar(
         select(SecretarialFiling).where(
             SecretarialFiling.entity_id == entity.id, SecretarialFiling.form_code == "DIR-12"
         )
     )
-    if dir12 is not None and dir12.challan_file_id is None:
+    if dir12 is not None and challan is not None and dir12.challan_file_id is None:
         dir12.challan_file_id = challan.id
         dir12.meeting_id = dir12.meeting_id or meeting.id
         await db.commit()
@@ -477,7 +497,11 @@ async def _complete_the_chain(db, actor, entity: SecretarialEntity, meeting: Sec
             notes="Filed. The challan has not been attached yet - the chain will say so.",
         )
         await db.commit()
-    print("  filings: DIR-12 chain complete (challan attached); MGT-14 missing its challan")
+    print(
+        "  filings: DIR-12 chain complete (challan attached); MGT-14 missing its challan"
+        if challan is not None
+        else "  filings: DIR-12 recorded (no challan file); MGT-14 missing its challan"
+    )
 
 
 # --- Facts ------------------------------------------------------------------------
@@ -1060,6 +1084,9 @@ async def _deepen_practice(db, firm_id, admin_id, admin_email: str) -> None:
 
 
 async def main() -> None:
+    from app.core.production_guard import refuse_demo_seed  # noqa: PLC0415
+
+    refuse_demo_seed("seed_secretarial_deep")
     async with async_session_factory() as db:
         mango = await _company(db, "Mango Appliances Demo")
         firm = await _company(db, "OptiReach Demo Pvt Ltd")

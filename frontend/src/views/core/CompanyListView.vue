@@ -9,7 +9,7 @@ import type { CompanyListItem } from "@/types/core";
 
 const router = useRouter();
 const { hasRole } = usePermissions();
-const { items, total, loading, fetchList } = useList<CompanyListItem>("/companies");
+const { error: listError, items, total, loading, fetchList } = useList<CompanyListItem>("/companies");
 
 const columns: Column[] = [
   { key: "company_name", label: "Company" },
@@ -37,7 +37,7 @@ onMounted(() => void fetchList());
         New Company
       </button>
     </div>
-    <DataTable
+    <DataTable :error="listError"
       :columns="columns"
       :rows="items"
       :loading="loading"

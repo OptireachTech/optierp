@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "bd37c76a-faaa-4372-afef-f8f1fb9d824e",
+  "status": "current",
+  "command": "deliver",
+  "type": "workflow",
+  "input": "C:\\Users\\Milin\\Desktop\\OptiReach\\optierp-mig\\docs\\architecture\\archify\\14-error-handling\\candidate.json",
+  "output": "C:\\Users\\Milin\\Desktop\\OptiReach\\optierp-mig\\docs\\architecture\\archify\\14-error-handling\\error-handling.html",
+  "specification": {
+    "sha256": "1d664b42c18254bc16e55b234281858c6e90a433917041154274f8344ab87f9b",
+    "bytes": 12129
+  },
+  "artifact": {
+    "sha256": "636dfd9ea61e49994d9e6d680ee0aeb5059f0ed161cfe75da993d7bc5213514d",
+    "bytes": 784387
+  }
+}

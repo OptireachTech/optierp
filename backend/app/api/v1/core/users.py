@@ -6,7 +6,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.permissions import require_permission
+from app.core.permissions import admin_scope, require_permission
 from app.core.security import CurrentUser, get_tenant_db
 from app.schemas.common import ListResponse
 from app.schemas.core import UserCreate, UserListItem, UserResponse, UserUpdate
@@ -15,9 +15,11 @@ from app.services import user as user_service
 router = APIRouter(prefix="/users", tags=["core: users"])
 
 
-def _to_response(user) -> UserResponse:
+def _to_response(user, scope: uuid.UUID | None) -> UserResponse:
+    """A company admin sees the roles held in their company, not what the same person
+    holds at other companies (a delegated CA-firm member, for instance)."""
     resp = UserResponse.model_validate(user)
-    resp.role_names = sorted({r.role for r in user.roles})
+    resp.role_names = sorted({r.role for r in user.roles if scope is None or r.company_id == scope})
     return resp
 
 
@@ -35,8 +37,9 @@ async def create_user(
     current_user: Annotated[CurrentUser, Depends(require_permission("User", "create"))],
     db: Annotated[AsyncSession, Depends(get_tenant_db)],
 ) -> UserResponse:
-    user = await user_service.create_user(db, payload, current_user)
-    return _to_response(await user_service.get_user(db, user.id))
+    scope = await admin_scope(db, current_user)
+    user = await user_service.create_user(db, payload, current_user, scope)
+    return _to_response(await user_service.get_user(db, user.id), scope)
 
 
 @router.get(
@@ -52,7 +55,8 @@ async def list_users(
     page_size: Annotated[int, Query(ge=1, le=200)] = 20,
     search: str | None = None,
 ) -> ListResponse[UserListItem]:
-    users, total = await user_service.list_users(db, page, page_size, search)
+    scope = await admin_scope(db, current_user)
+    users, total = await user_service.list_users(db, page, page_size, search, scope)
     return ListResponse(
         items=[UserListItem.model_validate(u) for u in users],
         total=total,
@@ -72,7 +76,8 @@ async def get_user(
     current_user: Annotated[CurrentUser, Depends(require_permission("User", "read"))],
     db: Annotated[AsyncSession, Depends(get_tenant_db)],
 ) -> UserResponse:
-    return _to_response(await user_service.get_user(db, user_id))
+    scope = await admin_scope(db, current_user)
+    return _to_response(await user_service.get_user_in_scope(db, user_id, scope), scope)
 
 
 @router.patch(
@@ -80,7 +85,7 @@ async def get_user(
     response_model=UserResponse,
     summary="Update a user",
     description="Partial update; pass `roles` to replace role assignments for the user's "
-    "default company.",
+    "default company (a company administrator: for their own company only).",
 )
 async def update_user(
     user_id: uuid.UUID,
@@ -88,4 +93,5 @@ async def update_user(
     current_user: Annotated[CurrentUser, Depends(require_permission("User", "write"))],
     db: Annotated[AsyncSession, Depends(get_tenant_db)],
 ) -> UserResponse:
-    return _to_response(await user_service.update_user(db, user_id, payload, current_user))
+    scope = await admin_scope(db, current_user)
+    return _to_response(await user_service.update_user(db, user_id, payload, current_user, scope), scope)

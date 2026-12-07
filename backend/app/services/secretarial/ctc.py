@@ -36,7 +36,8 @@ from app.services.audit import log_audit
 from app.services.email import send_document_email
 from app.services.pagination import paginate
 from app.services.secretarial import documents as document_service
-from app.services.secretarial.common import get_entity
+from app.services.secretarial import approvals
+from app.services.secretarial.common import enforce_entity_access, get_entity, scope_entities
 
 _DOCTYPE = "Secretarial Certified True Copy"
 
@@ -54,6 +55,7 @@ async def get_ctc(db: AsyncSession, ctc_id: uuid.UUID, company_id: uuid.UUID) ->
     row = await db.get(SecretarialCtc, ctc_id)
     if row is None or row.company_id != company_id:
         raise NotFoundError("Certified true copy not found")
+    await enforce_entity_access(db, row.entity_id, company_id, "Certified true copy")
     return row
 
 
@@ -194,6 +196,31 @@ async def issue(
 
     if supersedes_id:
         await get_ctc(db, supersedes_id, user.company_id)
+
+    # Maker-checker, if this firm has switched it on. A CTC goes into a bank's or a
+    # registrar's hands, so it is the first thing an enterprise buyer asks to gate.
+    # Placed after validation and before any side effect, so what a checker sees is
+    # a request that would actually have succeeded.
+    await approvals.guard(
+        db,
+        action="ctc.issue",
+        doctype=_DOCTYPE,
+        # No row exists yet, so the approval is bound to a fingerprint of what is
+        # being certified. Keying on the entity alone would let one approval be
+        # spent on any CTC for that entity; issuing first and gating the render
+        # would mean an unapproved certificate already carrying an issuance number.
+        document_id=approvals.target_for(
+            entity_id,
+            passage_mode=passage_mode,
+            resolution_text=(resolution_text or "").strip(),
+            certified_on=certified_on,
+            issued_to=issued_to,
+            signatories=sorted(str(s.get("name")) for s in (signatories or [])),
+        ),
+        entity_id=entity_id,
+        user=user,
+        summary=f"Certify a copy for {entity.entity_name}: {resolution_text[:120]}",
+    )
 
     # Serialised on the parent entity: `unique(entity_id, issuance_no)` means two
     # concurrent issues would otherwise race for the same number and one would fail with
@@ -336,6 +363,8 @@ async def issuance_log(
     stmt = select(SecretarialCtc).where(SecretarialCtc.company_id == company_id)
     if entity_id:
         stmt = stmt.where(SecretarialCtc.entity_id == entity_id)
+    # Plan §8.1: a delegated user sees only the entities their grant named.
+    stmt = await scope_entities(db, stmt, SecretarialCtc.entity_id, company_id)
     if search:
         like = f"%{search.strip()}%"
         stmt = stmt.where(

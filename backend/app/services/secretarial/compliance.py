@@ -34,16 +34,23 @@ from app.services.audit import log_audit, serialize_document
 from app.services.secretarial import applicability as applicability_engine
 from app.services.secretarial import content as content_service
 from app.services.secretarial import financial_facts as facts_service
+from app.services.secretarial import approvals
 from app.services.secretarial.common import (
     compute_due_date,
     fy_period,
     get_entity,
     parse_fy,
+    scope_entities,
+    enforce_entity_access,
 )
 
 logger = get_logger(__name__)
 
 _DOCTYPE = "Secretarial Compliance Item"
+
+# The note the engine writes on a row whose applicability it could not settle. It is the engine's
+# own, so the engine may retire it once the figures arrive; anything a person typed is left alone.
+UNDECIDED_NOTE = "Applicability could not be decided automatically"
 
 # Statuses the sweep is allowed to move automatically. Anything a human has picked
 # up (in_progress, pending_review, filed…) is left alone.
@@ -113,6 +120,17 @@ async def generate_calendar(
                 rule.applicability, predicate_context
             )
             if verdict == applicability_engine.Verdict.NOT_APPLICABLE:
+                stale = existing.get(rule.code)
+                if stale is not None and (stale.notes or "").startswith(UNDECIDED_NOTE):
+                    # Added earlier as "cannot tell"; the figures now say no. Nothing is removed
+                    # on the strength of a number moving, but the row must stop saying it is
+                    # undecided.
+                    stale.notes = (
+                        "Now judged not applicable from the figures entered: "
+                        + "; ".join(reasons)
+                        + " Mark it not applicable if you agree."
+                    )
+                    stale.modified_by = user.id
                 skipped += 1
                 continue
             if verdict == applicability_engine.Verdict.UNKNOWN:
@@ -152,8 +170,7 @@ async def generate_calendar(
                         due_on=due_on,
                         status="overdue" if due_on < date.today() else "upcoming",
                         notes=(
-                            "Applicability could not be decided automatically: "
-                            + "; ".join(reasons)
+                            UNDECIDED_NOTE + ": " + "; ".join(reasons)
                             if verdict == applicability_engine.Verdict.UNKNOWN
                             else None
                         ),
@@ -169,6 +186,15 @@ async def generate_calendar(
                 row.title = rule.title
                 row.modified_by = user.id
                 refreshed += 1
+
+            if (
+                row is not None
+                and verdict == applicability_engine.Verdict.APPLIES
+                and (row.notes or "").startswith(UNDECIDED_NOTE)
+            ):
+                # The doubt that put the flag there has been settled: it applies.
+                row.notes = None
+                row.modified_by = user.id
 
     await db.flush()
     await db.commit()
@@ -250,6 +276,8 @@ async def list_items(
     )
     if entity_id:
         stmt = stmt.where(SecretarialComplianceItem.entity_id == entity_id)
+    # Plan §8.1: a delegated user sees only the entities their grant named.
+    stmt = await scope_entities(db, stmt, SecretarialComplianceItem.entity_id, company_id)
     if fy:
         stmt = stmt.where(SecretarialComplianceItem.fy == fy)
     if status:
@@ -275,6 +303,7 @@ async def get_item(
     item = await db.get(SecretarialComplianceItem, item_id)
     if item is None or item.company_id != company_id:
         raise NotFoundError("Compliance item not found")
+    await enforce_entity_access(db, item.entity_id, company_id, "Compliance item")
     return item
 
 
@@ -290,6 +319,20 @@ async def update_item(
         raise ValidationError(
             "Waiving a statutory obligation needs a reason on the record",
             field="waived_reason",
+        )
+    if target_status == "waived" and item.status != "waived":
+        # Waiving says a statutory obligation will not be met and that this was a
+        # decision rather than an oversight. Worth a second signature where a firm
+        # has asked for one.
+        await approvals.guard(
+            db,
+            action="compliance.waive",
+            doctype=_DOCTYPE,
+            document_id=item.id,
+            entity_id=item.entity_id,
+            user=user,
+            summary=f"Waive {item.title} ({item.fy})",
+            payload={"waived_reason": data.get("waived_reason") or item.waived_reason},
         )
     if target_status in ("filed", "completed"):
         # Completion without evidence is how a calendar becomes fiction.
@@ -339,6 +382,8 @@ async def summary(
     )
     if entity_id:
         stmt = stmt.where(SecretarialComplianceItem.entity_id == entity_id)
+    # Plan §8.1: the dashboard counts must not total entities the caller cannot open.
+    stmt = await scope_entities(db, stmt, SecretarialComplianceItem.entity_id, company_id)
     rows = (await db.execute(stmt.group_by(SecretarialComplianceItem.status))).all()
     return {status: int(count) for status, count in rows}
 

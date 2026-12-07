@@ -21,6 +21,9 @@ CapitalEventType = Literal[
     "private_placement",
     "preferential_allotment",
     "esop_grant",
+    # Exercise is its own event pointing back at its grant: a scheme is taken up in
+    # tranches, so one grant gives rise to many allotments.
+    "esop_exercise",
     "bonus_issue",
     "buyback",
     "dividend",
@@ -71,6 +74,15 @@ class CertificateCancelIn(BaseModel):
     reissue: bool = True
     reissue_to_member_id: uuid.UUID | None = None
     reissue_issue_type: CertificateIssueType = "duplicate"
+
+
+class CertificateSplitIn(BaseModel):
+    """How many shares to split off. The remainder is whatever is left, so it is not
+    asked for — two numbers that have to add up are two chances to disagree."""
+
+    no_of_shares: Decimal = Field(gt=0)
+    reason: str | None = None
+    on_date: date | None = None
 
 
 class CertificateOut(ORMModel):
@@ -252,6 +264,19 @@ class CapitalEventAllotIn(BaseModel):
     issue_certificates: bool = True
 
 
+class EsopExerciseIn(BaseModel):
+    """Who is taking up options, and for how many shares.
+
+    The price is not asked for: an option is a right to subscribe at the grant's
+    price, so taking it from the request would let the exercise disagree with the
+    scheme it is made under.
+    """
+
+    exercised_on: date
+    exercises: list[dict[str, Any]] = Field(min_length=1)
+    issue_certificates_now: bool = True
+
+
 class CapitalEventOut(ORMModel):
     id: uuid.UUID
     entity_id: uuid.UUID
@@ -277,6 +302,7 @@ class CapitalEventOut(ORMModel):
     paid_up_after: Decimal | None
     authorised_capital: Decimal | None
     allottees: list[dict[str, Any]] | None
+    parent_event_id: uuid.UUID | None = None
     solvency_check: dict[str, Any] | None
     filing_id: uuid.UUID | None
     document_id: uuid.UUID | None
