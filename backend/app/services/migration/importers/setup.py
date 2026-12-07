@@ -712,6 +712,7 @@ async def import_bank_transactions(
                 reference_number=(text_of(data, "REFERENCENUMBER") or None),
                 deposit=deposit,
                 withdrawal=withdrawal,
+                unallocated_amount=deposit + withdrawal,
                 status="Unreconciled",
                 owner=context.user.id,
                 modified_by=context.user.id,

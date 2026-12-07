@@ -45,6 +45,14 @@ class PrintDef:
     title: str
     get_doc: Callable[[AsyncSession, uuid.UUID, uuid.UUID | None], Awaitable[Any]]
     party: str | None  # "customer" | "supplier" | None
+    # For a doctype that never submits and keeps its state in ``status`` instead,
+    # say how that maps to the docstatus the layout stamps (0 DRAFT, 2 CANCELLED).
+    docstatus_of: Callable[[Any], int] | None = None
+
+
+def _payment_request_docstatus(doc: Any) -> int:
+    """A payment request is live once created (Requested/Paid); only Cancelled is stamped."""
+    return 2 if getattr(doc, "status", None) == "Cancelled" else 1
 
 
 PRINT_REGISTRY: dict[str, PrintDef] = {
@@ -88,6 +96,7 @@ PRINT_REGISTRY: dict[str, PrintDef] = {
     "Payment Request": PrintDef(
         "documents/payment_request.html", "Payment Request",
         payment_request.get_payment_request, "customer",
+        docstatus_of=_payment_request_docstatus,
     ),
 }
 
@@ -143,7 +152,7 @@ def build_context(
         "address": address,
         "theme": theme,
         "toggles": profile.toggles,
-        "docstatus": getattr(doc, "docstatus", 1),
+        "docstatus": pdef.docstatus_of(doc) if pdef.docstatus_of else getattr(doc, "docstatus", 1),
         "amount_in_words": words,
         "copy_label": _COPY_LABEL if profile.toggles.tax_copy_labels else None,
     }

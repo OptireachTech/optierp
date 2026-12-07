@@ -1,7 +1,7 @@
 """Accounts schemas — Payment Entry + reconciliation + bank reconciliation."""
 
 import uuid
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 
 from pydantic import BaseModel, Field
@@ -52,8 +52,17 @@ class PaymentReferenceResponse(DocumentMeta):
     reference_id: uuid.UUID
     reference_name: str | None
     total_amount: Decimal
-    outstanding_amount: Decimal
+    outstanding_amount: Decimal  # the invoice's outstanding before this payment (a snapshot)
     allocated_amount: Decimal
+    current_outstanding: Decimal | None = None  # the invoice's outstanding now
+
+
+class PaymentDeductionResponse(ORMModel):
+    idx: int
+    account_id: uuid.UUID
+    cost_center_id: uuid.UUID | None = None
+    amount: Decimal
+    description: str | None = None
 
 
 class PaymentEntryResponse(DocumentMeta):
@@ -78,7 +87,9 @@ class PaymentEntryResponse(DocumentMeta):
     status: str
     remarks: str | None
     company_id: uuid.UUID
+    mode_of_payment_id: uuid.UUID | None = None
     references: list[PaymentReferenceResponse]
+    deductions: list[PaymentDeductionResponse] = Field(default_factory=list)
 
 
 class PaymentEntryListItem(ORMModel):
@@ -154,8 +165,12 @@ class BankReconUnclearedRow(BaseModel):
     voucher_no: str
     posting_date: date
     reference_no: str | None
-    # signed against the bank account: positive = debit (inflow) not yet cleared
+    # signed against the bank account: positive = debit (inflow) not yet cleared. For a
+    # voucher partly matched to statement lines, only the part still open.
     amount: Decimal
+    voucher_amount: Decimal | None = None  # the voucher's whole amount on this account
+    party_name: str | None = None
+    remarks: str | None = None
 
 
 class BankReconciliationReport(BaseModel):
@@ -176,40 +191,74 @@ class BankTransactionImportRow(BaseModel):
     reference_number: str | None = None
     deposit: Decimal = Field(default=Decimal("0"), ge=0)
     withdrawal: Decimal = Field(default=Decimal("0"), ge=0)
+    balance: Decimal | None = None  # running balance printed on the statement
 
 
 class BankTransactionImportIn(BaseModel):
     bank_account_id: uuid.UUID
     transactions: list[BankTransactionImportRow] = Field(min_length=1)
+    # Lines already imported (same date, amounts, reference and description) are skipped
+    # unless this is set.
+    allow_duplicates: bool = False
+
+
+class BankTransactionMatchOut(ORMModel):
+    id: uuid.UUID
+    voucher_type: str  # Payment Entry | Journal Entry | Bank Transaction (a paired line)
+    voucher_id: uuid.UUID
+    voucher_no: str | None
+    amount: Decimal
+    created_voucher: bool
 
 
 class BankTransactionResponse(ORMModel):
     id: uuid.UUID
     name: str
     bank_account_id: uuid.UUID
+    statement_import_id: uuid.UUID | None = None
     date: date
     description: str | None
     reference_number: str | None
     deposit: Decimal
     withdrawal: Decimal
-    status: str  # Unreconciled | Reconciled
+    balance: Decimal | None = None
+    allocated_amount: Decimal = Decimal("0")
+    unallocated_amount: Decimal = Decimal("0")
+    status: str  # Unreconciled | Partially Reconciled | Reconciled
     matched_voucher_type: str | None
     matched_voucher_id: uuid.UUID | None
     matched_voucher_no: str | None
     created_voucher: bool
+    matches: list[BankTransactionMatchOut] = Field(default_factory=list)
+
+
+class VoucherAllocationIn(BaseModel):
+    voucher_type: str = Field(pattern="^(Payment Entry|Journal Entry)$")
+    voucher_id: uuid.UUID
+    # How much of the voucher this line takes (a positive amount). Left out: all of what is
+    # still open on the voucher.
+    amount: Decimal | None = Field(default=None, gt=0)
 
 
 class BankTransactionMatchIn(BaseModel):
-    voucher_type: str = Field(pattern="^(Payment Entry|Journal Entry)$")
-    voucher_id: uuid.UUID
+    """Match a line to one or more vouchers. The old body (one voucher_type + voucher_id)
+    still works. With ``difference_account_id``, what the vouchers leave of the line is
+    posted to that account as a journal entry (bank charges deducted from a receipt)."""
+
+    voucher_type: str | None = Field(default=None, pattern="^(Payment Entry|Journal Entry)$")
+    voucher_id: uuid.UUID | None = None
+    vouchers: list[VoucherAllocationIn] = Field(default_factory=list)
+    difference_account_id: uuid.UUID | None = None
+    difference_remarks: str | None = None
+    cost_center_id: uuid.UUID | None = None
 
 
 class BankTransactionCreateVoucherIn(BaseModel):
     """Create a Journal Entry for an unmatched line (e.g. bank charges, interest).
 
-    The line's bank movement is posted against ``account_id`` (the contra
-    account: an expense for a withdrawal, an income/other for a deposit). The
-    JE is submitted, cleared on the line's date, and matched to the line.
+    What is still unmatched of the line is posted against ``account_id`` (the contra
+    account: an expense for a withdrawal, an income/other for a deposit). The JE is
+    submitted, cleared on the line's date, and matched to the line.
     """
 
     account_id: uuid.UUID
@@ -223,10 +272,14 @@ class InvoiceMatchSuggestion(BaseModel):
     invoice_type: str  # Sales Invoice | Purchase Invoice
     invoice_id: uuid.UUID
     name: str
+    party_id: uuid.UUID | None = None
     party_name: str | None
     posting_date: date
+    due_date: date | None = None
     grand_total: Decimal
     outstanding_amount: Decimal
+    party_in_line: bool = False  # the line's description/reference names this party or invoice
+    amount_matches: bool = False  # the line's amount equals the outstanding, to the cent
 
 
 class BankTransactionPayInvoiceIn(BaseModel):
@@ -235,14 +288,241 @@ class BankTransactionPayInvoiceIn(BaseModel):
     invoice_type: str = Field(pattern="^(Sales Invoice|Purchase Invoice)$")
     invoice_id: uuid.UUID
     mode_of_payment_id: uuid.UUID | None = None
+    # Settle even though the line doesn't name the invoice's party or the amounts differ.
+    confirm_mismatch: bool = False
+
+
+class InvoiceAllocationIn(BaseModel):
+    invoice_type: str = Field(pattern="^(Sales Invoice|Purchase Invoice)$")
+    invoice_id: uuid.UUID
+    amount: Decimal = Field(gt=0)
+
+
+class BankTransactionRecordPaymentIn(BaseModel):
+    """Record a receipt (deposit) or payment (withdrawal) from a line: settle any number
+    of the party's invoices; what is left of the line stays on account as an advance."""
+
+    party_type: str = Field(pattern="^(Customer|Supplier)$")
+    party_id: uuid.UUID
+    allocations: list[InvoiceAllocationIn] = Field(default_factory=list)
+    mode_of_payment_id: uuid.UUID | None = None
+    remarks: str | None = None
+    confirm_mismatch: bool = False
+
+
+class BankTransactionTransferIn(BaseModel):
+    """The line is money moved between two of the company's own bank/cash accounts."""
+
+    account_id: uuid.UUID  # the other Bank/Cash ledger account
+    remarks: str | None = None
+
+
+class BankTransactionPairIn(BaseModel):
+    """Two opposite lines of the same amount that cancel out (a reversed debit)."""
+
+    other_transaction_id: uuid.UUID
+
+
+class BankTransactionReturnedChequeIn(BaseModel):
+    """This (withdrawal) line returns a cheque deposited on ``deposit_transaction_id``."""
+
+    deposit_transaction_id: uuid.UUID
+
+
+class MatchOption(BaseModel):
+    """An open voucher a line could be matched to, with what makes it likely."""
+
+    voucher_type: str
+    voucher_id: uuid.UUID
+    voucher_no: str
+    posting_date: date
+    reference_no: str | None
+    party_name: str | None = None
+    remarks: str | None = None
+    open_amount: Decimal  # signed, what is still unmatched of it on this bank account
+    voucher_amount: Decimal  # signed, the voucher's whole amount on this account
+    exact: bool = False  # open amount equals what is still unmatched of the line
+    reference_match: bool = False  # its reference appears on the line
+    days_apart: int = 0
+
+
+class MatchOptions(BaseModel):
+    line_open_amount: Decimal  # signed, what is still unmatched of the line
+    options: list[MatchOption]
+    # Sets of vouchers (2-4, same direction) whose open amounts add up to the line exactly.
+    combinations: list[list[uuid.UUID]] = Field(default_factory=list)
+    # Opposite lines this one could be paired with (same amount, other direction).
+    opposite_lines: list[BankTransactionResponse] = Field(default_factory=list)
+
+
+class AutoMatchIn(BaseModel):
+    bank_account_id: uuid.UUID
+
+
+class AutoMatchResult(BaseModel):
+    matched: int
+    lines: list[BankTransactionResponse]
 
 
 class BankReconciliationSummary(BaseModel):
+    """The reconciliation screen's cards. Every amount is on one date, ``as_of``: the
+    latest statement's closing date, or today when no statement gives a closing balance.
+    They add up:
+
+        cleared_balance + unreconciled_amount + unexplained_difference = statement_closing_balance
+        difference = statement_closing_balance - cleared_balance
+                   = unreconciled_amount + unexplained_difference
+
+    so the difference falls to zero as lines are matched, and whatever is left once every
+    line is matched (unexplained_difference) is a line missing from the statement or a
+    figure typed wrong."""
+
     bank_account_id: uuid.UUID
     gl_account_id: uuid.UUID | None
+    as_of: date | None = None
+    # Lines on the screen, any date (the progress count):
     total: int
     reconciled: int
+    partially_reconciled: int = 0
     unreconciled: int
-    unreconciled_amount: Decimal  # net (deposits - withdrawals) of lines still unmatched
-    balance_per_books: Decimal  # GL balance of the bank's ledger account
-    balance_per_bank: Decimal = standard_field()  # books minus still-uncleared vouchers
+    # Statement lines dated on or before as_of, what no voucher accounts for yet:
+    unmatched_lines: int = 0
+    unmatched_deposits: Decimal = Decimal("0")
+    unmatched_withdrawals: Decimal = Decimal("0")
+    unreconciled_amount: Decimal  # unmatched_deposits - unmatched_withdrawals
+    balance_per_books: Decimal  # the bank's ledger on as_of
+    balance_per_books_today: Decimal | None = None  # differs when vouchers are dated after as_of
+    # Vouchers in the books on or before as_of the bank has not shown yet:
+    uncleared_vouchers: int = 0
+    uncleared_amount: Decimal = Decimal("0")  # signed: receipts not credited - payments not presented
+    cleared_balance: Decimal = standard_field()  # balance_per_books - uncleared_amount
+    balance_per_bank: Decimal = standard_field()  # the old name of cleared_balance
+    # From the latest imported statement that states a closing balance:
+    statement_date: date | None = None
+    statement_closing_balance: Decimal | None = None
+    expected_closing_balance: Decimal | None = None  # cleared_balance + unreconciled_amount
+    difference: Decimal | None = None  # statement - cleared balance; zero once every line is matched
+    unexplained_difference: Decimal | None = None  # statement - expected: the BRS difference
+
+
+class ReconStatementLine(BaseModel):
+    """A line or voucher in the reconciliation statement."""
+
+    kind: str  # Payment Entry | Journal Entry | Bank Transaction
+    id: uuid.UUID
+    number: str
+    date: date
+    reference: str | None = None
+    description: str | None = None
+    amount: Decimal  # positive
+
+
+class BankReconciliationStatement(BaseModel):
+    bank_account_id: uuid.UUID
+    account_name: str
+    gl_account_id: uuid.UUID
+    as_of: date
+    balance_per_books: Decimal
+    # in the books, not yet shown by the bank
+    payments_not_presented: list[ReconStatementLine]  # cheques issued, not yet debited
+    receipts_not_credited: list[ReconStatementLine]  # deposited, not yet credited
+    # shown by the bank, not yet in the books
+    credits_not_in_books: list[ReconStatementLine]
+    debits_not_in_books: list[ReconStatementLine]
+    total_payments_not_presented: Decimal
+    total_receipts_not_credited: Decimal
+    total_credits_not_in_books: Decimal
+    total_debits_not_in_books: Decimal
+    expected_closing_balance: Decimal  # books + not presented - not credited + credits - debits
+    statement_date: date | None = None
+    statement_closing_balance: Decimal | None = None
+    difference: Decimal | None = None  # statement - expected
+
+
+# --- Bank statement import -----------------------------------------------------------------------
+
+
+class StatementPreviewRow(BaseModel):
+    row_no: int
+    date: date | None
+    description: str | None
+    reference_number: str | None
+    deposit: Decimal
+    withdrawal: Decimal
+    balance: Decimal | None = None
+    error: str | None = None
+    duplicate: bool = False  # already imported: will be skipped
+    possible_duplicate: bool = False  # same date and amount already imported, different text
+
+
+class BalanceBreakOut(BaseModel):
+    row_no: int
+    expected: Decimal
+    found: Decimal
+
+
+class StatementPreview(BaseModel):
+    file_name: str
+    file_hash: str
+    source_format: str
+    detected_layout: str | None
+    headers: list[str]
+    mapping: dict[str, str | None]
+    rows: list[StatementPreviewRow]
+    period_from: date | None
+    period_to: date | None
+    opening_balance: Decimal | None
+    closing_balance: Decimal | None
+    balance_breaks: list[BalanceBreakOut]
+    skipped_rows: int
+    reversed_order: bool
+    new_lines: int
+    duplicate_lines: int
+    error_lines: int
+    # the same file was imported before
+    previous_import_name: str | None = None
+    previous_import_on: date | None = None
+
+
+class StatementImportIn(BaseModel):
+    bank_account_id: uuid.UUID
+    file_name: str | None = None
+    file_hash: str | None = None
+    source_format: str = Field(default="Manual", pattern="^(CSV|Excel|MT940|Manual)$")
+    detected_layout: str | None = None
+    opening_balance: Decimal | None = None
+    closing_balance: Decimal | None = None
+    rows: list[BankTransactionImportRow] = Field(min_length=1)
+    skip_duplicates: bool = True
+
+
+class StatementBalanceIn(BaseModel):
+    """A closing balance read off a statement, without importing lines."""
+
+    bank_account_id: uuid.UUID
+    as_of: date
+    closing_balance: Decimal
+
+
+class StatementImportOut(ORMModel):
+    id: uuid.UUID
+    bank_account_id: uuid.UUID
+    file_name: str | None
+    source_format: str
+    detected_layout: str | None
+    period_from: date | None
+    period_to: date | None
+    opening_balance: Decimal | None
+    closing_balance: Decimal | None
+    lines_imported: int
+    lines_skipped: int
+    creation: datetime
+    owner: uuid.UUID | None = None
+    matched_lines: int = 0  # lines of this import matched so far (it can be deleted only at 0)
+
+
+class StatementImportResult(BaseModel):
+    statement: StatementImportOut | None
+    imported: int
+    skipped: int
+    lines: list[BankTransactionResponse]

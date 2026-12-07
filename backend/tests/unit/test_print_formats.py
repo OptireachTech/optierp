@@ -280,3 +280,29 @@ def test_print_registry_templates_all_exist():
 
     for doctype, pdef in PRINT_REGISTRY.items():
         assert (PRINT_FORMATS_DIR / pdef.template).exists(), f"missing template for {doctype}"
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"), [("Requested", 1), ("Paid", 1), ("Cancelled", 2)],
+)
+def test_payment_request_print_state_comes_from_status(status, expected):
+    """A payment request never submits (docstatus stays 0), so its print state comes
+    from status: a created request is not stamped DRAFT; a cancelled one is CANCELLED."""
+    from app.services.print_service import PRINT_REGISTRY, build_context
+
+    doc = SimpleNamespace(docstatus=0, status=status, amount=1000, currency="INR")
+    ctx = build_context(
+        "Payment Request", PRINT_REGISTRY["Payment Request"], doc,
+        SimpleNamespace(default_currency="INR"), None, PrintProfile(), None,
+    )
+    assert ctx["docstatus"] == expected
+
+
+def test_submittable_doc_print_state_is_its_docstatus():
+    from app.services.print_service import PRINT_REGISTRY, build_context
+
+    ctx = build_context(
+        "Sales Invoice", PRINT_REGISTRY["Sales Invoice"], SimpleNamespace(docstatus=0, grand_total=None),
+        SimpleNamespace(default_currency="INR"), None, PrintProfile(), None,
+    )
+    assert ctx["docstatus"] == 0

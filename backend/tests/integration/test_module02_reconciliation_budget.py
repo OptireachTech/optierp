@@ -385,11 +385,23 @@ async def test_pay_invoice_from_bank_line(ctx):
     # the open purchase invoice is suggested (exact match first)
     sugg = (await client.get(f"/api/v1/bank-transactions/{txn['id']}/invoice-suggestions", headers=headers)).json()
     assert sugg and sugg[0]["invoice_id"] == inv["id"]
+    assert sugg[0]["amount_matches"] is True
+    assert sugg[0]["party_in_line"] is False  # "Supplier RTGS" doesn't say Initech
+
+    # the line doesn't name Initech -> refused until confirmed
+    res = await client.post(
+        f"/api/v1/bank-transactions/{txn['id']}/pay-invoice",
+        json={"invoice_type": "Purchase Invoice", "invoice_id": inv["id"]}, headers=headers,
+    )
+    assert res.status_code == 422, res.text
+    assert res.json()["field"] == "confirm_mismatch"
+    assert "does not name Initech" in res.json()["detail"]
 
     # pay it -> a Pay Payment Entry settles the invoice
     res = await client.post(
         f"/api/v1/bank-transactions/{txn['id']}/pay-invoice",
-        json={"invoice_type": "Purchase Invoice", "invoice_id": inv["id"]}, headers=headers,
+        json={"invoice_type": "Purchase Invoice", "invoice_id": inv["id"], "confirm_mismatch": True},
+        headers=headers,
     )
     assert res.status_code == 200, res.text
     assert res.json()["status"] == "Reconciled"
@@ -403,6 +415,62 @@ async def test_pay_invoice_from_bank_line(ctx):
     assert Decimal(str(out)) == Decimal("5000.00")
     items = (await client.get(f"/api/v1/bank-transactions?bank_account_id={ba['id']}", headers=headers)).json()["items"]
     assert next(t for t in items if t["id"] == txn["id"])["status"] == "Unreconciled"
+
+
+@pytest.mark.asyncio
+async def test_pay_invoice_ranks_the_named_party_and_checks_the_amount(ctx):
+    """A line naming a party puts that party's invoices first. Settling a named
+    invoice whose amount agrees needs no confirmation; one that would leave money
+    on account does."""
+    client, company, headers = ctx
+    bank_gl = await _make_bank_account(client, company, headers)
+    invoices = {}
+    for name, rate in (("Initech", 5000), ("Vandelay Industries", 4000), ("Duff Components", 5000)):
+        sid = (await client.post("/api/v1/suppliers", json={"supplier_name": name}, headers=headers)).json()["id"]
+        inv = (await client.post(
+            "/api/v1/purchase-invoices",
+            json={"supplier_id": sid, "posting_date": TODAY, "items": [{"item_name": "Stock", "qty": 1, "rate": rate}]},
+            headers=headers,
+        )).json()
+        assert (await client.post(f"/api/v1/purchase-invoices/{inv['id']}/submit", headers=headers)).status_code == 200
+        invoices[name] = inv
+    ba = (await client.post(
+        "/api/v1/registry/bank-account",
+        json={"account_name": "HDFC Current A/C", "gl_account_id": bank_gl}, headers=headers,
+    )).json()
+    lines = (await client.post(
+        "/api/v1/bank-transactions/import",
+        json={"bank_account_id": ba["id"], "transactions": [
+            {"date": TODAY, "description": "RTGS DR VANDELAY INDUS", "deposit": 0, "withdrawal": 5000},
+            {"date": TODAY, "description": "NEFT DR DUFF COMPONENTS", "deposit": 0, "withdrawal": 5000},
+        ]},
+        headers=headers,
+    )).json()
+    vandelay_line, duff_line = lines
+
+    # Vandelay is named, so its 4,000 invoice beats the two exact-amount ones
+    sugg = (await client.get(f"/api/v1/bank-transactions/{vandelay_line['id']}/invoice-suggestions",
+                             headers=headers)).json()
+    assert sugg[0]["invoice_id"] == invoices["Vandelay Industries"]["id"]
+    assert sugg[0]["party_in_line"] is True and sugg[0]["amount_matches"] is False
+    # the line names no other supplier
+    assert all(not s["party_in_line"] for s in sugg[1:])
+
+    res = await client.post(
+        f"/api/v1/bank-transactions/{vandelay_line['id']}/pay-invoice",
+        json={"invoice_type": "Purchase Invoice", "invoice_id": invoices["Vandelay Industries"]["id"]},
+        headers=headers,
+    )
+    assert res.status_code == 422 and "1,000.00 more" in res.json()["detail"], res.text
+
+    # named and the amount agrees -> settled with no confirmation
+    res = await client.post(
+        f"/api/v1/bank-transactions/{duff_line['id']}/pay-invoice",
+        json={"invoice_type": "Purchase Invoice", "invoice_id": invoices["Duff Components"]["id"]},
+        headers=headers,
+    )
+    assert res.status_code == 200, res.text
+    assert res.json()["status"] == "Reconciled"
 
 
 @pytest.mark.asyncio
@@ -487,6 +555,9 @@ async def test_cancelling_matched_voucher_releases_bank_line(ctx):
     line = next(t for t in items if t["id"] == txn["id"])
     assert line["status"] == "Unreconciled"
     assert line["matched_voucher_id"] is None
+    # and the cancelled payment no longer claims the bank cleared it
+    cancelled = (await client.get(f"/api/v1/payment-entries/{pe['id']}", headers=headers)).json()
+    assert cancelled["clearance_date"] is None
 
 
 @pytest.mark.asyncio
@@ -679,3 +750,67 @@ async def test_gstin_auto_place_of_supply(ctx):
     assert await _invoice_tax_account("29AAAAA0002A1Z5") == inter_acct
     # GSTIN overrides a mismatched manual category: In-State category but 29 GSTIN -> inter
     assert await _invoice_tax_account("29AAAAA0003A1Z5", tax_category_id=instate) == inter_acct
+
+
+@pytest.mark.asyncio
+async def test_pay_invoice_warns_when_a_payment_already_records_the_line(ctx):
+    """A cheque already entered as a payment shows up on the statement. Settling an invoice
+    from that line would pay twice: the warning says which payment records it. The payment's
+    cheque number identifies the supplier even though the narration doesn't name it. The
+    payment's own page shows the invoice's outstanding before it and now."""
+    client, company, headers = ctx
+    bank_gl = await _make_bank_account(client, company, headers)
+    supplier_id = (await client.post(
+        "/api/v1/suppliers", json={"supplier_name": "Tyrell Plastics"}, headers=headers
+    )).json()["id"]
+    inv = (await client.post(
+        "/api/v1/purchase-invoices",
+        json={"supplier_id": supplier_id, "posting_date": TODAY,
+              "items": [{"item_name": "Granules", "qty": 1, "rate": 8000}]},
+        headers=headers,
+    )).json()
+    assert (await client.post(f"/api/v1/purchase-invoices/{inv['id']}/submit", headers=headers)).status_code == 200
+    pe = (await client.post(
+        "/api/v1/payment-entries",
+        json={"posting_date": TODAY, "payment_type": "Pay", "party_type": "Supplier",
+              "party_id": supplier_id, "paid_from_id": bank_gl, "paid_amount": 5000,
+              "reference_no": "CHQ-70444"},
+        headers=headers,
+    )).json()
+    assert (await client.post(f"/api/v1/payment-entries/{pe['id']}/submit", headers=headers)).status_code == 200
+    ba = (await client.post(
+        "/api/v1/registry/bank-account",
+        json={"account_name": "HDFC Current A/C", "gl_account_id": bank_gl}, headers=headers,
+    )).json()
+    txn = (await client.post(
+        "/api/v1/bank-transactions/import",
+        json={"bank_account_id": ba["id"], "transactions": [
+            {"date": TODAY, "description": "Outward CHQ-70444", "reference_number": "CHQ-70444",
+             "deposit": 0, "withdrawal": 5000}]},
+        headers=headers,
+    )).json()[0]
+
+    sugg = (await client.get(f"/api/v1/bank-transactions/{txn['id']}/invoice-suggestions", headers=headers)).json()
+    mine = next(s for s in sugg if s["invoice_id"] == inv["id"])
+    assert mine["party_in_line"] is True  # identified through the payment's cheque number
+
+    res = await client.post(
+        f"/api/v1/bank-transactions/{txn['id']}/pay-invoice",
+        json={"invoice_type": "Purchase Invoice", "invoice_id": inv["id"]}, headers=headers,
+    )
+    assert res.status_code == 422, res.text
+    detail = res.json()["detail"]
+    assert f"{pe['name']} already records this payment to Tyrell Plastics" in detail
+    assert "does not name" not in detail
+
+    # confirmed anyway: the new payment's page shows the outstanding before it and now
+    res = await client.post(
+        f"/api/v1/bank-transactions/{txn['id']}/pay-invoice",
+        json={"invoice_type": "Purchase Invoice", "invoice_id": inv["id"], "confirm_mismatch": True},
+        headers=headers,
+    )
+    assert res.status_code == 200, res.text
+    new_pe = res.json()["matched_voucher_id"] or res.json()["matches"][0]["voucher_id"]
+    ref = (await client.get(f"/api/v1/payment-entries/{new_pe}", headers=headers)).json()["references"][0]
+    assert Decimal(str(ref["outstanding_amount"])) == Decimal("8000")
+    assert Decimal(str(ref["current_outstanding"])) == Decimal("3000")

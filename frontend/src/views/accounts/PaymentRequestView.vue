@@ -32,6 +32,7 @@ const companyCurrency = useCompanyCurrency();
 const rows = ref<PaymentRequestRow[]>([]);
 const loading = ref(false);
 const error = ref<ErrorEnvelope | null>(null);
+const listError = ref<ErrorEnvelope | null>(null); // the list itself could not be loaded
 
 const showForm = ref(false);
 const today = new Date().toISOString().slice(0, 10);
@@ -72,13 +73,13 @@ watch(fInvoice, (id) => {
 
 async function fetchList(): Promise<void> {
   loading.value = true;
-  error.value = null;
+  listError.value = null;
   try {
     rows.value = (
       await api.get<ListResponse<PaymentRequestRow>>("/payment-requests", { params: { page_size: 100 } })
     ).data.items;
   } catch (e) {
-    error.value = e as ErrorEnvelope;
+    listError.value = e as ErrorEnvelope;
   } finally {
     loading.value = false;
   }
@@ -135,7 +136,9 @@ onMounted(async () => {
           it to Paid. An online "Pay Now" link can be added later with a payment gateway.
         </p>
       </div>
-      <button class="btn-primary" @click="showForm = !showForm">{{ showForm ? "Close" : "New Payment Request" }}</button>
+      <button v-if="listError?.code !== 'ERR_PERMISSION_DENIED'" class="btn-primary" @click="showForm = !showForm">
+        {{ showForm ? "Close" : "New Payment Request" }}
+      </button>
     </div>
 
     <form v-if="showForm" class="mb-6 rounded-lg border border-gray-200 bg-white p-5 shadow-sm" @submit.prevent="save">
@@ -208,7 +211,17 @@ onMounted(async () => {
               </div>
             </td>
           </tr>
-          <tr v-if="!rows.length && !loading">
+          <tr v-if="listError">
+            <td colspan="6" class="px-4 py-8 text-center text-sm" data-test="list-error"
+                :class="listError.code === 'ERR_PERMISSION_DENIED' ? 'text-amber-700' : 'text-red-600'">
+              <template v-if="listError.code === 'ERR_PERMISSION_DENIED'">
+                You don't have access to payment requests. Ask an administrator for the Accounts User
+                or Accounts Manager role.
+              </template>
+              <template v-else>{{ listError.detail }}</template>
+            </td>
+          </tr>
+          <tr v-else-if="!rows.length && !loading">
             <td colspan="6" class="px-4 py-8 text-center text-gray-400">
               No payment requests yet. Create one to ask a customer to pay.
             </td>

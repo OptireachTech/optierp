@@ -192,8 +192,9 @@ export interface PaymentReferenceRow {
   reference_id: string;
   reference_name: string | null;
   total_amount: string;
-  outstanding_amount: string;
+  outstanding_amount: string; // the invoice's outstanding before this payment (saved with it)
   allocated_amount: string;
+  current_outstanding: string | null; // the invoice's outstanding now
 }
 
 export interface PaymentEntryDetail {
@@ -213,8 +214,19 @@ export interface PaymentEntryDetail {
   reference_date: string | null;
   clearance_date: string | null;
   status: string;
+  docstatus: number;
   remarks: string | null;
+  mode_of_payment_id: string | null;
   references: PaymentReferenceRow[];
+  deductions: PaymentDeductionRow[];
+}
+
+export interface PaymentDeductionRow {
+  idx: number;
+  account_id: string;
+  cost_center_id: string | null;
+  amount: string;
+  description: string | null;
 }
 
 export interface JournalEntryAccountRow {
@@ -237,6 +249,7 @@ export interface JournalEntryDetail {
   total_credit: string;
   clearance_date: string | null;
   remarks: string | null;
+  docstatus: number;
   accounts: JournalEntryAccountRow[];
 }
 

@@ -15,6 +15,7 @@ from app.api.v1.compliance import (
 )
 from app.api.v1.accounts import (
     bank_reconciliation,
+    bank_statements,
     budgets,
     contribution_margin as accounts_cm,
     journal_entries,
@@ -139,6 +140,7 @@ api_v1_router.include_router(subscriptions.router)
 api_v1_router.include_router(share_transfers.router)
 api_v1_router.include_router(accounts_cm.router)
 api_v1_router.include_router(bank_reconciliation.router)
+api_v1_router.include_router(bank_statements.router)
 api_v1_router.include_router(budgets.router)
 api_v1_router.include_router(accounts_reports.router)
 api_v1_router.include_router(accounts_workspace.router)

@@ -1,0 +1,68 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  @page { size: A4; margin: 16mm 14mm; }
+  body { font-family: "Helvetica Neue", Arial, sans-serif; font-size: 10px; color: #1a1a1a; }
+  .company { font-size: 11px; color: #4F46E5; font-weight: 700; }
+  h1 { font-size: 16px; margin: 2px 0 2px; }
+  h2 { font-size: 10px; margin: 14px 0 4px; text-transform: uppercase; letter-spacing: .05em; color: #444; }
+  .muted { color: #666; }
+  table { width: 100%; border-collapse: collapse; margin-top: 6px; }
+  th { background: #f3f4f6; text-align: left; padding: 4px 6px; font-size: 8.5px; text-transform: uppercase; }
+  td { padding: 4px 6px; border-bottom: 1px solid #e5e7eb; vertical-align: top; }
+  .num { text-align: right; white-space: nowrap; }
+  .total td { font-weight: 700; border-top: 1px solid #999; }
+  .summary td { padding: 5px 6px; }
+  .summary .label { width: 70%; }
+  .grand td { font-weight: 700; font-size: 11px; border-top: 2px solid #333; }
+  .ok { color: #047857; font-weight: 700; }
+  .bad { color: #b91c1c; font-weight: 700; }
+  .empty { color: #888; }
+</style>
+</head>
+<body>
+  <div class="company">{{ company.company_name }}</div>
+  <h1>Bank Reconciliation Statement</h1>
+  <div class="muted">{{ doc.account_name }} · as on {{ doc.as_of.strftime('%d-%m-%Y') }} · generated {{ generated_on }}</div>
+
+  <h2>Summary</h2>
+  <table class="summary">
+    <tbody>
+      <tr><td class="label">Balance as per books</td><td class="num">{{ money(doc.balance_per_books) }}</td></tr>
+      <tr><td class="label">Add: payments in the books not yet presented to the bank</td><td class="num">{{ money(doc.total_payments_not_presented) }}</td></tr>
+      <tr><td class="label">Less: receipts in the books not yet credited by the bank</td><td class="num">({{ money(doc.total_receipts_not_credited) }})</td></tr>
+      <tr><td class="label">Add: credits by the bank not yet in the books</td><td class="num">{{ money(doc.total_credits_not_in_books) }}</td></tr>
+      <tr><td class="label">Less: debits by the bank not yet in the books</td><td class="num">({{ money(doc.total_debits_not_in_books) }})</td></tr>
+      <tr class="grand"><td class="label">Expected balance as per bank</td><td class="num">{{ money(doc.expected_closing_balance) }}</td></tr>
+      {% if doc.statement_closing_balance is not none %}
+      <tr><td class="label">Balance as per bank statement on {{ doc.statement_date.strftime('%d-%m-%Y') }}</td><td class="num">{{ money(doc.statement_closing_balance) }}</td></tr>
+      <tr><td class="label">Difference</td>
+        <td class="num {{ 'ok' if doc.difference == 0 else 'bad' }}">{{ money(doc.difference) }}</td></tr>
+      {% else %}
+      <tr><td class="label empty" colspan="2">No statement closing balance recorded for this date.</td></tr>
+      {% endif %}
+    </tbody>
+  </table>
+
+  {% for title, rows in [
+      ("Payments not yet presented (cheques issued)", doc.payments_not_presented),
+      ("Receipts not yet credited (deposited, not cleared)", doc.receipts_not_credited),
+      ("Credits by the bank not in the books", doc.credits_not_in_books),
+      ("Debits by the bank not in the books", doc.debits_not_in_books)] %}
+  <h2>{{ title }}</h2>
+  <table>
+    <thead><tr><th>Date</th><th>Number</th><th>Reference</th><th>Particulars</th><th class="num">Amount</th></tr></thead>
+    <tbody>
+      {% for r in rows %}
+      <tr><td>{{ r.date.strftime('%d-%m-%Y') }}</td><td>{{ r.number }}</td><td>{{ r.reference or '' }}</td>
+          <td>{{ r.description or '' }}</td><td class="num">{{ money(r.amount) }}</td></tr>
+      {% else %}
+      <tr><td class="empty" colspan="5">None.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endfor %}
+</body>
+</html>

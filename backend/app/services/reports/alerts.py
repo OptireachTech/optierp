@@ -178,7 +178,7 @@ async def _stale(db, company_id, as_of, stale_days):
         await db.execute(
             select(func.count(), func.coalesce(func.sum(BankTransaction.deposit - BankTransaction.withdrawal), 0)).where(
                 BankTransaction.company_id == company_id,
-                BankTransaction.status == "Unreconciled",
+                BankTransaction.status != "Reconciled",
                 BankTransaction.date <= cutoff,
             )
         )
