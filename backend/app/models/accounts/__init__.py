@@ -63,7 +63,9 @@ from app.models.accounts.masters import (
 )
 from app.models.accounts.payments import (
     AdvanceGstAdjustment,
+    BankStatementImport,
     BankTransaction,
+    BankTransactionMatch,
     PaymentEntry,
     PaymentEntryDeduction,
     PaymentEntryReference,
@@ -98,6 +100,7 @@ __all__ = [
     "SalesInvoice", "SalesInvoiceItem", "SalesInvoiceTax",
     "PurchaseInvoice", "PurchaseInvoiceItem", "PurchaseInvoiceTax",
     "PaymentEntry", "PaymentEntryReference", "PaymentEntryDeduction", "BankTransaction",
+    "BankTransactionMatch", "BankStatementImport",
     "AdvanceGstAdjustment",
     "Budget", "BudgetAccount", "PeriodClosingVoucher",
     "RecurringCommitment", "COMMITMENT_FREQUENCIES", "COMMITMENT_KINDS",

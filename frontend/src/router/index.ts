@@ -364,6 +364,11 @@ const routes: RouteRecordRaw[] = [
         component: () => import("@/views/accounts/BankReconciliationView.vue"),
       },
       {
+        path: "bank-statement-import",
+        name: "bank-statement-import",
+        component: () => import("@/views/accounts/BankStatementImportView.vue"),
+      },
+      {
         path: "reports",
         name: "reports",
         component: () => import("@/views/accounts/ReportsView.vue"),

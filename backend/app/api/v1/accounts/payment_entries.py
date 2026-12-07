@@ -46,15 +46,18 @@ async def create(
     "",
     response_model=ListResponse[PaymentEntryListItem],
     summary="List Payment Entries",
-    description="Paginated, newest first.",
+    description="Paginated, newest first. Cancelled payments only with include_cancelled.",
 )
 async def list_entries(
     current_user: Annotated[CurrentUser, Depends(require_permission("Payment Entry", "read"))],
     db: Annotated[AsyncSession, Depends(get_tenant_db)],
     page: Annotated[int, Query(ge=1)] = 1,
     page_size: Annotated[int, Query(ge=1, le=200)] = 20,
+    include_cancelled: bool = False,
 ) -> ListResponse[PaymentEntryListItem]:
-    entries, total = await service.list_payment_entries(db, current_user.company_id, page, page_size)
+    entries, total = await service.list_payment_entries(
+        db, current_user.company_id, page, page_size, include_cancelled=include_cancelled,
+    )
     return ListResponse(
         items=[PaymentEntryListItem.model_validate(e) for e in entries],
         total=total, page=page, page_size=page_size,
@@ -98,7 +101,8 @@ async def submit(
     "/{entry_id}/cancel",
     response_model=PaymentEntryResponse,
     summary="Cancel a Payment Entry",
-    description="Reverses GL and restores invoice outstanding amounts.",
+    description="Reverses GL, restores invoice outstanding amounts, and frees any bank statement "
+    "line matched to it.",
 )
 async def cancel(
     entry_id: uuid.UUID,

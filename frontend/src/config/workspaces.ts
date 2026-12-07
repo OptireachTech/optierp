@@ -380,6 +380,7 @@ const ACCOUNTING: WorkspaceConfig = {
       items: [
         { label: "Bank", to: "/m/bank" },
         { label: "Bank Account", to: "/m/bank-account" },
+        { label: "Bank Statement Import", to: "/bank-statement-import" },
         { label: "Bank Reconciliation", to: "/bank-reconciliation" },
         { label: "Uncleared Items", to: "/reports?tab=bank-recon" },
       ],
@@ -458,6 +459,7 @@ const ACCOUNTING: WorkspaceConfig = {
       links: [
         { label: "Bank", to: "/m/bank" },
         { label: "Bank Account", to: "/m/bank-account" },
+        { label: "Bank Statement Import", to: "/bank-statement-import" },
         { label: "Bank Reconciliation", to: "/bank-reconciliation" },
         { label: "Uncleared Items", to: "/reports?tab=bank-recon" },
       ],

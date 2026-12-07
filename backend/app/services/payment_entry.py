@@ -6,6 +6,12 @@ Receive:  Dr bank/cash (paid_to)    Cr receivable (paid_from, party)
 Pay:      Dr payable (paid_to, party)  Cr bank/cash (paid_from)
 Internal: Dr paid_to                Cr paid_from
 
+Deductions (TDS or bank charges withheld) balance paid against received:
+paid_amount - received_amount = sum(deductions). A receipt of a 10,000 invoice less 1,000
+TDS: paid 10,000 (party), received 9,000 (bank), deduction +1,000 (Dr TDS Receivable). A
+payment of a 10,000 bill less 1,000 TDS: paid 9,000 (bank), received 10,000 (party),
+deduction -1,000 (Cr TDS Payable).
+
 Each invoice reference posts its own party-side GL row with
 against_voucher so AR/AP aging can attribute settlements. On submission the
 spec's outstanding formula is applied to every referenced invoice:
@@ -23,7 +29,9 @@ from sqlalchemy.orm import selectinload
 from app.core.exceptions import NotFoundError, ValidationError
 from app.core.naming import get_next_name
 from app.core.security import CurrentUser
-from app.models.accounts import PaymentEntry, PaymentEntryDeduction, PaymentEntryReference
+from app.models.accounts import (
+    PaymentEntry, PaymentEntryDeduction, PaymentEntryReference, PurchaseInvoice, SalesInvoice,
+)
 from app.models.base import DOCSTATUS_CANCELLED, DOCSTATUS_SUBMITTED
 from app.schemas.accounts import PaymentEntryCreate
 from app.services import gl
@@ -115,14 +123,17 @@ async def create_payment_entry(
         total_allocated += ref.allocated_amount
         resolved_refs.append((ref, invoice))
 
-    if total_allocated > base_paid:
+    # The party's side of the payment: what the customer paid (Receive) or what settles the
+    # supplier (Pay). Deductions (TDS, charges withheld) sit between it and the bank.
+    party_amount = base_received if payload.payment_type == "Pay" else base_paid
+    if total_allocated > party_amount + Decimal("0.005"):
         raise ValidationError("Total allocated exceeds the paid amount", field="references")
 
     # GST on advances received: the unallocated remainder of a Receive is an on-account
     # advance. For a SERVICE advance (goods advances are exempt per Notf. 66/2017), a Regular
     # dealer books inclusive output GST on it — a bare advance has no HSN, so the rate/supply
     # type are explicit. Suppressed for Composition (they issue a Bill of Supply).
-    unallocated = base_paid - total_allocated - total_deductions
+    unallocated = party_amount - total_allocated if payload.payment_type != "Internal Transfer" else ZERO
     adv_gst_amount = ZERO
     adv_gst_rate = None
     adv_inter = False
@@ -222,7 +233,22 @@ async def get_payment_entry(
     )
     if entry is None:
         raise NotFoundError("Payment Entry not found")
+    await _attach_current_outstanding(db, entry)
     return entry
+
+
+async def _attach_current_outstanding(db: AsyncSession, entry: PaymentEntry) -> None:
+    """Each reference row stores the invoice's outstanding *before* this payment, a
+    snapshot that never changes. Put the invoice's outstanding as it stands now beside
+    it (``current_outstanding``, not stored), so the screen can show both."""
+    for doctype, model in (("Sales Invoice", SalesInvoice), ("Purchase Invoice", PurchaseInvoice)):
+        ids = [r.reference_id for r in entry.references if r.reference_doctype == doctype]
+        if not ids:
+            continue
+        now = dict((await db.execute(select(model.id, model.outstanding_amount).where(model.id.in_(ids)))).all())
+        for ref in entry.references:
+            if ref.reference_doctype == doctype:
+                ref.current_outstanding = now.get(ref.reference_id)
 
 
 async def list_payment_entries(
@@ -248,7 +274,12 @@ def _party_gl_rows(entry: PaymentEntry) -> list[gl.GLRow]:
     rows: list[gl.GLRow] = []
     is_receive = entry.payment_type == "Receive"
     party_account_id = entry.paid_from_id if is_receive else entry.paid_to_id
-    base_total = entry.paid_amount * entry.source_exchange_rate
+    # the party's side: paid_amount for a receipt, received_amount for a payment; any
+    # deductions (TDS, charges withheld) balance the bank side, not the party's
+    base_total = (
+        entry.paid_amount * entry.source_exchange_rate if is_receive
+        else entry.received_amount * entry.target_exchange_rate
+    )
     remainder = base_total
 
     for ref in entry.references:
@@ -265,8 +296,6 @@ def _party_gl_rows(entry: PaymentEntry) -> list[gl.GLRow]:
                 against_voucher_id=ref.reference_id,
             )
         )
-    total_deductions = sum((d.amount for d in entry.deductions), ZERO)
-    remainder -= total_deductions
     if remainder > ZERO:
         rows.append(
             gl.GLRow(

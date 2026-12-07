@@ -88,6 +88,7 @@ from app.models.accounts import (  # noqa: E402
     DunningType,
     JournalEntry,
     JournalEntryAccount,
+    ModeOfPayment,
     PaymentEntry,
     PurchaseInvoice,
     SalesInvoice,
@@ -1039,6 +1040,43 @@ async def main() -> None:  # noqa: PLR0915 — linear demo scenario, clearer uns
             actor,
         )
 
+        # --- ledgers the bank reconciliation needs for bank-only lines ----------
+        # (charges, interest). Seeded so the demo guide's "Create & match" works on a
+        # fresh database without adding them by hand.
+        for ledger_name, groups in (
+            ("Bank Charges", ["Indirect Expenses"]),
+            ("Interest Income", ["Indirect Income", "Indirect Incomes"]),
+        ):
+            exists = await db.scalar(select(Account).where(
+                Account.company_id == company.id, Account.account_name == ledger_name,
+                Account.is_group.is_(False),
+            ))
+            if exists is None:
+                try:
+                    parent = await _group_account(db, company.id, groups)
+                except SystemExit:
+                    continue  # a chart template without that group: the guide's §2.3 covers it
+                await masters.create_account(
+                    db, AccountCreate(account_name=ledger_name, parent_account_id=parent.id), actor,
+                )
+
+        # --- modes of payment, for the payment form and Pay & match ---------------
+        cash_acct = await db.scalar(select(Account).where(
+            Account.company_id == company.id, Account.account_name == "Cash", Account.is_group.is_(False),
+        ))
+        for mode_name, mode_type, default in (
+            ("Cash", "Cash", cash_acct.id if cash_acct else None),
+            ("Cheque", "Bank", None), ("NEFT / RTGS", "Bank", None), ("UPI", "Bank", None),
+        ):
+            if await db.scalar(select(ModeOfPayment.id).where(
+                ModeOfPayment.company_id == company.id, ModeOfPayment.mode_name == mode_name,
+            )) is None:
+                db.add(ModeOfPayment(
+                    id=uuid.uuid4(), company_id=company.id, mode_name=mode_name, type=mode_type,
+                    default_account_id=default, enabled=True, owner=actor.id, modified_by=actor.id,
+                ))
+        await db.flush()
+
         # --- demo bank statement, kept COHERENT with the books -------------------
         # The bank's view = one line for each UNCLEARED payment touching HDFC (so
         # every line matches its voucher), MINUS the oldest one (an outstanding
@@ -1055,7 +1093,7 @@ async def main() -> None:  # noqa: PLR0915 — linear demo scenario, clearer uns
                 id=uuid.uuid4(), company_id=company.id, name=name,
                 bank_account_id=bank_account.id, date=on_date, description=desc,
                 reference_number=ref, deposit=deposit, withdrawal=withdrawal,
-                status="Unreconciled",
+                unallocated_amount=Decimal(deposit) + Decimal(withdrawal), status="Unreconciled",
             ))
 
         hdfc_jes = (await db.execute(
