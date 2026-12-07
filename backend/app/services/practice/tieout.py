@@ -142,18 +142,26 @@ def parse_trial_balance(file_name: str, content: bytes) -> list[SourceRow]:
             "Ledger, and Debit/Credit or Closing Balance columns."
         )
     labels = [_label(c) for c in grid[header]]
-    # Two-row headers ("Closing Balance" above "Debit | Credit"): carry the upper label across.
-    if header + 1 < len(grid):
-        below = [_label(c) for c in grid[header + 1]]
-        if any(_is_debit(b) or _is_credit(b) for b in below) and not any(
-            parse_amount(c) is not None for c in grid[header + 1]
-        ):
-            carried, merged = "", []
-            for i in range(max(len(labels), len(below))):
-                top = labels[i] if i < len(labels) else ""
-                carried = top or carried
-                merged.append(f"{carried} {below[i] if i < len(below) else ''}".strip())
-            labels, header = merged, header + 1
+    # Stacked headers: "Closing Balance" above "Debit | Credit", and Tally's Excel export
+    # puts the company name (and the period) above that again. Merge the label rows down
+    # to the one that names Debit/Credit, carrying each upper label across the columns
+    # it spans. Rows with amounts are data, so the look-ahead stops at the first one.
+    for depth in range(1, 4):
+        if header + depth >= len(grid):
+            break
+        if any(parse_amount(c) is not None for c in grid[header + depth]):
+            break
+        if any(_is_debit(_label(c)) or _is_credit(_label(c)) for c in grid[header + depth]):
+            for row in grid[header + 1:header + depth + 1]:
+                below = [_label(c) for c in row]
+                carried, merged = "", []
+                for i in range(max(len(labels), len(below))):
+                    top = labels[i] if i < len(labels) else ""
+                    carried = top or carried
+                    merged.append(f"{carried} {below[i] if i < len(below) else ''}".strip())
+                labels = merged
+            header += depth
+            break
     name_col = next(i for i, lab in enumerate(labels) if any(w in lab for w in _NAME_WORDS))
     debit_col = _pick([i for i, lab in enumerate(labels) if i != name_col and _is_debit(lab)], labels)
     credit_col = _pick([i for i, lab in enumerate(labels) if i != name_col and _is_credit(lab)], labels)

@@ -408,8 +408,11 @@ async def import_opening_stock(
             context.user,
         )
         if context.option("submit_vouchers", True):
+            # Against Temporary Opening, like the opening balances: Tally's ledger
+            # openings fall short by exactly the opening stock, so the two cancel.
             recon = await recon_service.submit_stock_reconciliation(
-                context.db, recon.id, context.user
+                context.db, recon.id, context.user,
+                difference_account_id=(await _temporary_opening_account(context)).id,
             )
     except Exception as exc:  # noqa: BLE001 - one document, many rows to tell
         # These rows are not wrapped in context.row() — they contribute to a

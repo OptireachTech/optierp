@@ -348,6 +348,12 @@ def _ledger_country(data: dict[str, Any]) -> str | None:
     return country
 
 
+def _is_round_off_ledger(name: str) -> bool:
+    """"Round Off", "Rounded Off", "Rounding Off A/c", "Round-off": Tally's usual names."""
+    folded = " ".join(name.casefold().replace("-", " ").replace("a/c", "").split())
+    return folded in {"round off", "rounded off", "rounding off", "roundoff", "round off account"}
+
+
 async def import_ledgers(context: ImportContext, records: list[MigrationStagingRecord]) -> None:
     """Every Tally ledger becomes a COA leaf account.
 
@@ -373,6 +379,11 @@ async def import_ledgers(context: ImportContext, records: list[MigrationStagingR
             # Account" under Capital Account); reusing the group would leave it
             # unpostable. A leaf of that name is created under the group instead.
             existing = await _account_by_name(context, name, leaf=True)
+            if existing is None and _is_round_off_ledger(name) and context.company.round_off_account_id:
+                # Invoices here book their rounding to the company's round-off account,
+                # so Tally's round-off ledger must be that account. A new "Round Off"
+                # beside "Rounded Off" would stay at zero and never tie out.
+                existing = await context.db.get(Account, context.company.round_off_account_id)
             if existing is not None:
                 await context.book.bind(context.db, "ledger", name, existing.id, existing.account_name)
                 context.reused(record, "Account", existing.id, existing.account_name)

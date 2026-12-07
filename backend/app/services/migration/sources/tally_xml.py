@@ -374,7 +374,7 @@ def _opening_record(
     if parse_amount(balance) == Decimal("0") and parse_amount(value) == Decimal("0"):
         return None
 
-    return {
+    record = {
         "_entity_key": opening_key,
         "_sequence": sequence,
         "guid": (master.get("guid") or None),
@@ -387,6 +387,37 @@ def _opening_record(
         "opening_rate": text_of(data, "OPENINGRATE"),
         "data": data,
     }
+    if entity_key == "ledger" and (bills := _opening_bills(data)):
+        record["bills"] = bills
+    return record
+
+
+def _opening_bills(data: dict[str, Any]) -> list[dict[str, Any]]:
+    """The unpaid bills behind a bill-wise ledger's opening balance.
+
+    Tally exports them on the ledger master as ``BILLALLOCATIONS.LIST``, each with
+    its own reference, date and signed ``OPENINGBALANCE`` (negative = debit). The
+    same shape the Excel normaliser stages, so the opening entry carries one line
+    per bill instead of one lump per party.
+    """
+    bills: list[dict[str, Any]] = []
+    for node in as_list(data.get("BILLALLOCATIONS.LIST")):
+        if not isinstance(node, dict):
+            continue
+        ref = (text_of(node, "NAME") or "").strip()
+        amount = parse_amount(text_of(node, "OPENINGBALANCE"))
+        if not ref or not amount:
+            continue
+        when = parse_date(text_of(node, "BILLDATE"))
+        bills.append({
+            "ref": ref,
+            "date": when.isoformat() if when else None,
+            "due_date": None,
+            "amount": str(abs(amount)),
+            "is_debit": amount < 0,
+            "signed": str(amount),
+        })
+    return bills
 
 
 def _voucher_record(element: ElementTree.Element, sequence: int) -> dict[str, Any] | None:

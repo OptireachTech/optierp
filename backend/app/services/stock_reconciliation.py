@@ -142,8 +142,12 @@ async def list_stock_reconciliations(
 
 
 async def submit_stock_reconciliation(
-    db: AsyncSession, recon_id: uuid.UUID, user: CurrentUser
+    db: AsyncSession, recon_id: uuid.UUID, user: CurrentUser,
+    *, difference_account_id: uuid.UUID | None = None,
 ) -> StockReconciliation:
+    """``difference_account_id`` replaces Stock Adjustment as the offset. A migration's
+    opening stock passes Temporary Opening, where the opening balances' own difference
+    sits, so the two cancel out instead of leaving equal and opposite balances."""
     recon = await get_stock_reconciliation(db, recon_id, user.company_id)
     require_draft(recon.docstatus)
     company = await get_company(db, recon.company_id)
@@ -201,7 +205,8 @@ async def submit_stock_reconciliation(
 
     # --- perpetual inventory GL: net the difference against Stock Adjustment ---
     if company.enable_perpetual_inventory and entries:
-        if company.stock_adjustment_account_id is None:
+        offset_account_id = difference_account_id or company.stock_adjustment_account_id
+        if offset_account_id is None:
             raise ValidationError("Company has no Stock Adjustment account configured")
         net: dict[uuid.UUID, Decimal] = {}
         for entry in entries:
@@ -209,8 +214,8 @@ async def submit_stock_reconciliation(
             inv_acc = inventory_account_for(company, warehouse)
             vd = entry.stock_value_difference  # +inventory up / -inventory down
             net[inv_acc] = net.get(inv_acc, ZERO) + vd
-            net[company.stock_adjustment_account_id] = (
-                net.get(company.stock_adjustment_account_id, ZERO) - vd
+            net[offset_account_id] = (
+                net.get(offset_account_id, ZERO) - vd
             )
         gl_rows = [
             gl.GLRow(
@@ -219,7 +224,7 @@ async def submit_stock_reconciliation(
                 credit=-v if v < ZERO else ZERO,
                 cost_center_id=(
                     company.default_cost_center_id
-                    if acc == company.stock_adjustment_account_id
+                    if acc == offset_account_id
                     else None
                 ),
             )
