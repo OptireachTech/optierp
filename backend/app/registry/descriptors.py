@@ -105,6 +105,17 @@ _LINK_READERS = {
     "Purchase User": ("read",),
 }
 
+# Read-only grant on what Selling owns but every invoice shows: a customer's or
+# supplier's address and contact, and the terms printed on the bill. Without it a
+# bookkeeper opening an invoice gets silent 403s for them. Migration 0126 applies it
+# to existing databases.
+_INVOICE_DETAIL_READERS = {
+    "Accounts Manager": ("read",),
+    "Accounts User": ("read",),
+    "Purchase Manager": ("read",),
+    "Purchase User": ("read",),
+}
+
 
 # --- Selling: Campaign (Phase 0 pilot) ---------------------------------------
 register(
@@ -259,7 +270,7 @@ register(
         naming="field:template_name",
         group="Selling",
         permission_name="Terms Template",
-        permissions={"Sales Manager": _SALES_MANAGER, "Sales User": _SALES_USER},
+        permissions={"Sales Manager": _SALES_MANAGER, "Sales User": _SALES_USER, **_INVOICE_DETAIL_READERS},
         fields=(
             FieldSpec("template_name", "Template Name", "Data", required=True, in_list=True, span=2, sensitivity="standard"),
             FieldSpec("terms", "Terms and Conditions", "Text", span=2, sensitivity="standard"),
@@ -327,7 +338,7 @@ register(
         naming="field:address_title",
         group="Selling",
         permission_name="Address",
-        permissions={"Sales Manager": _SALES_MANAGER, "Sales User": _SALES_USER_RW},
+        permissions={"Sales Manager": _SALES_MANAGER, "Sales User": _SALES_USER_RW, **_INVOICE_DETAIL_READERS},
         fields=(
             FieldSpec("address_title", "Address Title", "Data", required=True, in_list=True, span=2, sensitivity="standard"),
             FieldSpec("address_type", "Type", "Select",
@@ -355,7 +366,7 @@ register(
         naming="field:first_name",
         group="Selling",
         permission_name="Contact",
-        permissions={"Sales Manager": _SALES_MANAGER, "Sales User": _SALES_USER_RW},
+        permissions={"Sales Manager": _SALES_MANAGER, "Sales User": _SALES_USER_RW, **_INVOICE_DETAIL_READERS},
         fields=(
             FieldSpec("first_name", "First Name", "Data", required=True, in_list=True, sensitivity="standard"),
             FieldSpec("last_name", "Last Name", "Data", in_list=True, sensitivity="standard"),
