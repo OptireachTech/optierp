@@ -40,6 +40,7 @@ from sqlalchemy import select, update
 from app.core.database import async_session_factory, set_company_context
 from app.core.logging import get_logger
 from app.core.security import CurrentUser
+from app.models.core import Company
 from app.models.migration import MigrationImport
 
 logger = get_logger(__name__)
@@ -82,12 +83,21 @@ async def _execute(import_id: uuid.UUID, company_id: uuid.UUID, user: CurrentUse
         # backstop for anything that escaped it (a dead connection, say), so the
         # session cannot be left in "Importing" with no task behind it.
         logger.exception("migration_run_crashed", import_id=str(import_id))
-        await _mark_failed(import_id, "The import stopped unexpectedly.")
+        await _mark_failed(
+            import_id,
+            company_id,
+            "The import stopped unexpectedly. Documents already created were kept: run it "
+            "again to import what is left (records already imported are skipped), or roll it back.",
+        )
 
 
-async def _mark_failed(import_id: uuid.UUID, message: str) -> None:
+async def _mark_failed(import_id: uuid.UUID, company_id: uuid.UUID, message: str) -> None:
+    # The tenant context is not optional: ``migration_imports`` is under FORCE RLS,
+    # and without it this UPDATE matched no row at all and the run stayed
+    # "Importing" for ever.
     try:
         async with async_session_factory() as db:
+            await set_company_context(db, company_id)
             await db.execute(
                 update(MigrationImport)
                 .where(MigrationImport.id == import_id, MigrationImport.status == "Importing")
@@ -120,27 +130,35 @@ async def reap_stale_runs(*, stale_after: timedelta = STALE_AFTER) -> int:
     cutoff = datetime.now(timezone.utc) - stale_after
     retired = 0
     async with async_session_factory() as db:
-        stale = (
-            await db.execute(
-                select(MigrationImport).where(
-                    MigrationImport.status == "Importing",
-                    # A run with no heartbeat at all predates this mechanism.
-                    MigrationImport.heartbeat_at.is_(None)
-                    | (MigrationImport.heartbeat_at < cutoff),
+        # Company by company: ``migration_imports`` is under FORCE RLS, so a sweep with
+        # no tenant context saw no runs at all and never retired anything.
+        # ``companies`` itself carries no RLS (the same walk as jobs/assets.py).
+        company_ids = (await db.execute(select(Company.id))).scalars().all()
+        for company_id in company_ids:
+            await set_company_context(db, company_id)
+            stale = (
+                await db.execute(
+                    select(MigrationImport).where(
+                        MigrationImport.company_id == company_id,
+                        MigrationImport.status == "Importing",
+                        # A run with no heartbeat at all predates this mechanism.
+                        MigrationImport.heartbeat_at.is_(None)
+                        | (MigrationImport.heartbeat_at < cutoff),
+                    )
                 )
-            )
-        ).scalars().all()
-        for session in stale:
-            session.status = "Failed"
-            session.finished_at = datetime.now(timezone.utc)
-            session.error_message = (
-                "This import stopped responding and was ended automatically — "
-                "usually the server restarted mid-run. Documents already created "
-                "were kept. Roll it back to undo them, or run it again to import "
-                "what is left; records already imported will be skipped."
-            )
-            retired += 1
-        if retired:
-            await db.commit()
-            logger.warning("migration_runs_reaped", count=retired)
+            ).scalars().all()
+            for session in stale:
+                session.status = "Failed"
+                session.finished_at = datetime.now(timezone.utc)
+                session.error_message = (
+                    "This import stopped responding and was ended automatically — "
+                    "usually the server restarted mid-run. Documents already created "
+                    "were kept. Roll it back to undo them, or run it again to import "
+                    "what is left; records already imported will be skipped."
+                )
+                retired += 1
+            if stale:
+                await db.commit()
+    if retired:
+        logger.warning("migration_runs_reaped", count=retired)
     return retired

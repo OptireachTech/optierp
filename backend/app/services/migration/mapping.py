@@ -49,11 +49,15 @@ CONFIDENCE_FUZZY_MIN = 70  # below this we propose "create new" instead
 CONFIDENCE_NEW = 50  # nothing matched; a new record will be created
 
 #: Legal-form noise that stops "ABC Traders Pvt Ltd" matching "ABC Traders".
+#: Only legal forms: words like "Enterprises", "Corporation" or "& Sons" are part
+#: of an Indian trade name, and stripping them folded "Sai Enterprises" and "Sai
+#: Corporation" (two businesses) into "sai", so one was imported as the other.
 _SUFFIXES = (
     "private limited", "pvt ltd", "pvt. ltd.", "pvt limited", "p ltd",
-    "limited", "ltd", "llp", "inc", "incorporated", "corporation", "corp",
-    "company", "co", "and sons", "& sons", "enterprises", "enterprise",
+    "limited", "ltd", "llp", "inc", "incorporated", "opc",
 )
+#: Spellings of one word that should compare equal: "Trading Co" is "Trading Company".
+_SYNONYMS = {"co": "company", "corp": "corporation", "pvt": "private", "bros": "brothers"}
 _AMPERSAND = re.compile(r"\s*&\s*")
 _PUNCT = re.compile(r"[^\w\s]+")
 _SPACES = re.compile(r"\s+")
@@ -110,7 +114,7 @@ def normalise_name(name: str | None) -> str:
     for suffix in _SUFFIXES:
         if text.endswith(" " + suffix):
             text = text[: -len(suffix) - 1].strip()
-    return text
+    return " ".join(_SYNONYMS.get(word, word) for word in text.split(" "))
 
 
 def similarity(left: str, right: str) -> int:
@@ -427,6 +431,25 @@ async def auto_map_entity(
         else:
             candidate, method, confidence = best_match(cleaned, candidates)
 
+        if method == "fuzzy" and candidate is not None:
+            # A close name is a question, not an answer: "Shree Stationers" and
+            # "Yash Stationers" are two businesses, and "Sagar & Sons" is not the
+            # Salary account. Binding them silently merged parties and posted
+            # their invoices to the wrong ledger. The nearest record is offered
+            # on the mapping screen; a new one is created unless someone picks it.
+            await upsert_mapping(
+                db, company_id, user,
+                entity_key=entity_key, source_name=cleaned, source_guid=source_guid,
+                source_parent=source_parent, target_doctype=target,
+                target_id=None, target_name=cleaned,
+                match_method="suggested", confidence=confidence,
+                attributes={"suggestion": {"id": str(candidate.id), "name": candidate.name,
+                                           "confidence": confidence}},
+            )
+            result.to_create += 1
+            result.low_confidence += 1
+            continue
+
         await upsert_mapping(
             db, company_id, user,
             entity_key=entity_key, source_name=cleaned, source_guid=source_guid,
@@ -542,6 +565,10 @@ class MappingBook:
                 target_doctype=ENTITY_TARGETS.get(entity_key, "Account"),
                 match_method="created",
             )
+        # A name auto-map only offered a look-alike for is now bound to the record
+        # the import made for it: it was created, not matched to the suggestion.
+        if ref.target_id is None and ref.match_method == "suggested":
+            ref.match_method = "created"
         ref.target_id = target_id
         ref.target_name = target_name or name
         self._put(ref)
@@ -553,6 +580,7 @@ class MappingBook:
                 .values(
                     target_id=target_id,
                     target_name=ref.target_name,
+                    match_method=ref.match_method,
                     confidence=CONFIDENCE_EXACT,
                 )
             )

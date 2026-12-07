@@ -145,6 +145,9 @@ async def _target_company(db: AsyncSession) -> Company | None:
 
 
 async def main() -> None:
+    from app.core.production_guard import refuse_demo_seed  # noqa: PLC0415
+
+    refuse_demo_seed("seed_assets_demo")
     today = date.today()
     fy_start = _fy_start(today)
     async with async_session_factory() as db:

@@ -34,7 +34,7 @@ def _company(current_user: CurrentUser) -> uuid.UUID:
     "Invoices that withheld tax. Deductee PAN is derived from the supplier GSTIN.",
 )
 async def get_26q(
-    current_user: Annotated[CurrentUser, Depends(require_permission("Purchase Invoice", "report"))],
+    current_user: Annotated[CurrentUser, Depends(require_permission("TDS Return", "report"))],
     db: Annotated[AsyncSession, Depends(get_tenant_db)],
     from_date: date,
     to_date: date,
@@ -51,7 +51,7 @@ async def get_26q(
     "amounts + tax deducted.",
 )
 async def get_16a(
-    current_user: Annotated[CurrentUser, Depends(require_permission("Purchase Invoice", "report"))],
+    current_user: Annotated[CurrentUser, Depends(require_permission("TDS Return", "report"))],
     db: Annotated[AsyncSession, Depends(get_tenant_db)],
     supplier_id: uuid.UUID,
     from_date: date,

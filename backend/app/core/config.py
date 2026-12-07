@@ -55,6 +55,21 @@ class Settings(BaseSettings):
     auth_rate_limit_enabled: bool = True
     auth_rate_limit_attempts: int = 10
     auth_rate_limit_window_seconds: int = 60
+    # Per-account lockout (audit H2): failed sign-ins for one email, from any number of
+    # IPs, lock that email for the rest of the window. Same response for unknown emails.
+    login_lockout_attempts: int = 5
+    login_lockout_window_seconds: int = 900
+    # Reverse proxies whose X-Forwarded-For / -Proto are believed (audit H2): comma-separated
+    # IPs or CIDRs, e.g. the nginx container's address. Empty = trust no one, so a client
+    # reaching uvicorn directly can never choose its own IP. Never "*" while the backend
+    # port is reachable from anywhere but the proxy.
+    trusted_proxy_ips: str = ""
+
+    # --- Self sign-up (docs/CA_CS_CLIENT_ONBOARDING_PLAN.md section 12.1) ---
+    # Businesses and practices create their own organisation at /signup. Set SIGNUP_CODE to
+    # require a code (e.g. one you hand to the firms in a test); SIGNUP_ENABLED=false closes it.
+    signup_enabled: bool = True
+    signup_code: str = ""
 
     # Privacy Phase 2 — the two rate-limiting surfaces the architecture doc's own
     # table deferred to "the phase that ships the surface it protects": a single
@@ -99,6 +114,9 @@ class Settings(BaseSettings):
     # directors, who have no login (Module 13) — the link has to be absolute because
     # it is opened from an email client, not from within the app.
     public_base_url: str = "http://localhost:8080"
+    # The product's name in emails and legal text the server writes. The app is white-labelled:
+    # keep this equal to product_name in frontend/public/brand/config.json.
+    product_name: str = "OptiReach ERP"
 
     # --- Email ---
     # MANUAL_REVIEW: email provider — plain SMTP assumed (vs. SendGrid/SES).

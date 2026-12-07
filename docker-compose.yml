@@ -1,4 +1,10 @@
 # Local development stack: PostgreSQL + Redis + backend + frontend (Section 9, rule 11)
+#
+# DEVELOPMENT ONLY. Every credential below is a published default. Infrastructure ports
+# bind to 127.0.0.1 so they are not reachable from the network (audit M1); the backend
+# (8000) and frontend (8080) stay on all interfaces for testing from other devices.
+# With ENVIRONMENT=production the backend refuses to start on any of these defaults
+# (app/core/production_guard.py), and the demo seeders refuse to run.
 services:
   postgres:
     image: postgres:16-alpine
@@ -6,7 +12,7 @@ services:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./infra/init-db.sql:/docker-entrypoint-initdb.d/init-db.sql:ro
@@ -19,14 +25,14 @@ services:
   redis:
     image: redis:7-alpine
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"  # no password in dev: never expose it beyond this machine
 
   # Dev mail catcher: backend SMTP points here; view sent mail at http://localhost:8025
   mailhog:
     image: mailhog/mailhog
     ports:
-      - "1025:1025"  # SMTP
-      - "8025:8025"  # web UI
+      - "127.0.0.1:1025:1025"  # SMTP
+      - "127.0.0.1:8025:8025"  # web UI
 
   # S3-compatible object storage for attachments (Privacy Phase 2). Console at
   # http://localhost:9001 (same creds as MINIO_ROOT_USER/PASSWORD below). Production
@@ -41,8 +47,8 @@ services:
       MINIO_ROOT_USER: "minioadmin"
       MINIO_ROOT_PASSWORD: "minioadmin"
     ports:
-      - "9000:9000"  # S3 API
-      - "9001:9001"  # web console
+      - "127.0.0.1:9000:9000"  # S3 API
+      - "127.0.0.1:9001:9001"  # web console
     volumes:
       - miniodata:/data
     healthcheck:
@@ -61,6 +67,10 @@ services:
       ALLOWED_ORIGINS: "http://localhost:5173,http://localhost:8080"
       REFRESH_COOKIE_SECURE: "false"
       ENVIRONMENT: "development"
+      # Only nginx (the frontend service's fixed address below) may set the client IP via
+      # X-Forwarded-For. Requests to the published :8000 arrive from the Docker gateway,
+      # are not trusted, and cannot spoof it. Audit H2.
+      TRUSTED_PROXY_IPS: "172.28.0.10"
       # Email → Mailhog (dev). Swap for a real provider (SES/SendGrid) in prod.
       SMTP_HOST: "mailhog"
       SMTP_PORT: "1025"
@@ -132,9 +142,22 @@ services:
     build: ./frontend
     ports:
       - "8080:80"
+    networks:
+      default:
+        # Fixed so the backend can trust exactly this address (TRUSTED_PROXY_IPS).
+        ipv4_address: 172.28.0.10
     depends_on:
       backend:
         condition: service_healthy
+
+# A fixed subnet so nginx can have a fixed address the backend trusts (audit H2).
+# Changing this on an existing stack needs `docker compose down` once: compose will not
+# alter the subnet of a network that already exists.
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.28.0.0/24
 
 volumes:
   pgdata:

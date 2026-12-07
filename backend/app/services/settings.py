@@ -29,7 +29,27 @@ from app.schemas.core import (
 # --- System settings -------------------------------------------------------------
 
 
-async def upsert_setting(db: AsyncSession, payload: SystemSettingUpsert, user: CurrentUser) -> SystemSetting:
+_UNSCOPED = object()
+
+
+async def upsert_setting(
+    db: AsyncSession,
+    payload: SystemSettingUpsert,
+    user: CurrentUser,
+    scope: uuid.UUID | None | object = _UNSCOPED,
+) -> SystemSetting:
+    """Store a setting.
+
+    ``scope`` is set only on the API path: the company an administrator is confined to
+    (``permissions.admin_scope``), or ``None`` for the platform admin. ``system_settings``
+    carries no RLS policy, so without it a company admin could write the instance-wide
+    value every company inherits, or another company's. Internal callers set
+    ``company_id`` themselves and leave ``scope`` alone.
+    """
+    if scope is not _UNSCOPED and scope is not None:
+        if payload.company_id not in (None, scope):
+            raise PermissionDeniedError("You can only change your own company's settings")
+        payload = payload.model_copy(update={"company_id": scope})
     setting = await db.scalar(
         select(SystemSetting).where(
             SystemSetting.key == payload.key, SystemSetting.company_id == payload.company_id

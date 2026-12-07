@@ -106,6 +106,10 @@ async def load_imported_guids(
 
 
 #: A record we have already imported, seen again in a new export.
+#: Where Tally keeps stock when godowns are switched off, and so where a stock line
+#: that names no godown goes (unless the import names a default warehouse).
+MAIN_LOCATION = "Main Location"
+
 REPEAT_UNCHANGED = "duplicate"  # same voucher, same version — just skip it
 REPEAT_AMENDED = "amendment"  # edited in Tally since we imported it
 
@@ -169,6 +173,11 @@ class ImportContext:
     #: GUID this row added to ``imported_guids``, so a failure can take it back
     #: out — the database rollback discards the row, and the cache must agree.
     _identity_added: str | None = field(default=None, repr=False)
+    #: warehouse id -> is it a group? Settled once the godowns are in (a godown only
+    #: turns into a group while godowns import), which is before any stock posts.
+    _warehouse_is_group: dict[uuid.UUID, bool] = field(default_factory=dict, repr=False)
+    #: item id -> is it batch-tracked here?
+    _item_batches: dict[uuid.UUID, bool] = field(default_factory=dict, repr=False)
 
     # -- counters ---------------------------------------------------------------------
     def counter(self, entity_key: str) -> EntityCounters:
@@ -191,6 +200,133 @@ class ImportContext:
 
     def warn(self, text: str, field_name: str | None = None) -> None:
         self.message(self.current, "warning", text, field_name)
+
+    def warn_once(self, text: str, field_name: str | None = None) -> None:
+        """A warning about the row as a whole, said once however many lines cause it."""
+        if self.current is not None and any(
+            m.get("message") == text for m in (self.current.messages or [])
+        ):
+            return
+        self.warn(text, field_name)
+
+    # -- stock locations and batches --------------------------------------------------
+    async def stock_warehouse(self, godown: str | None) -> uuid.UUID | None:
+        """The warehouse a stock line naming ``godown`` actually posts to.
+
+        OptiERP holds stock only in a warehouse with nothing beneath it. Tally does
+        not insist: a parent godown can keep stock of its own beside its
+        sub-godowns, and a company that never switched godowns on keeps everything
+        in an implicit "Main Location". Both are translated here so every stock
+        importer gets somewhere it can post. None only when ``godown`` is named but
+        not mapped — that is reported as unresolved, not guessed.
+
+        Nothing created here is cached: it belongs to the current row's transaction,
+        and a failed row takes it back out, so the next row looks it up again.
+        """
+        from sqlalchemy import select
+
+        from app.models.stock import Warehouse
+
+        if not godown or not godown.strip():
+            return await self._default_warehouse()
+        warehouse_id = self.book.warehouse(godown)
+        if warehouse_id is None:
+            return None
+        if warehouse_id not in self._warehouse_is_group:
+            self._warehouse_is_group[warehouse_id] = bool(
+                await self.db.scalar(select(Warehouse.is_group).where(Warehouse.id == warehouse_id))
+            )
+        if not self._warehouse_is_group[warehouse_id]:
+            return warehouse_id
+        group_name = await self.db.scalar(
+            select(Warehouse.warehouse_name).where(Warehouse.id == warehouse_id)
+        )
+        own = f"{group_name} (own stock)"
+        self.warn_once(
+            f"'{godown.strip()}' holds stock of its own as well as having godowns under it. "
+            "OptiERP keeps stock only in a warehouse with nothing beneath it, so that "
+            f"stock is in '{own}', inside '{group_name}'.",
+            "warehouse",
+        )
+        return await self._leaf_warehouse(own, parent_id=warehouse_id)
+
+    async def _default_warehouse(self) -> uuid.UUID:
+        from sqlalchemy import select
+
+        from app.models.stock import Warehouse
+
+        configured = self.option("default_warehouse_id")
+        if configured:
+            return uuid.UUID(str(configured))
+        leaves = (
+            await self.db.execute(
+                select(Warehouse.id)
+                .where(Warehouse.company_id == self.company_id, Warehouse.is_group.is_(False))
+                .limit(2)
+            )
+        ).scalars().all()
+        if len(leaves) == 1:
+            return leaves[0]
+        self.warn_once(
+            f"No godown named, so the stock is in '{MAIN_LOCATION}' — where Tally keeps "
+            "it when godowns are off. Move it with a stock transfer if it belongs "
+            "somewhere else.",
+            "warehouse",
+        )
+        return await self._leaf_warehouse(MAIN_LOCATION, parent_id=None)
+
+    async def _leaf_warehouse(self, name: str, *, parent_id: uuid.UUID | None) -> uuid.UUID:
+        from sqlalchemy import select
+
+        from app.models.stock import Warehouse
+
+        name = name[:140]
+        existing = await self.db.scalar(
+            select(Warehouse.id).where(
+                Warehouse.company_id == self.company_id, Warehouse.warehouse_name == name
+            )
+        )
+        if existing is not None:
+            return existing
+        warehouse = Warehouse(
+            id=uuid.uuid4(),
+            company_id=self.company_id,
+            warehouse_name=name,
+            parent_warehouse_id=parent_id,
+            is_group=False,
+            owner=self.user.id,
+            modified_by=self.user.id,
+        )
+        self.db.add(warehouse)
+        await self.db.flush()
+        return warehouse.id
+
+    async def batch_for(self, item_id: uuid.UUID | None, batch: str | None, item_name: str) -> str | None:
+        """The batch to post, or None when the item here does not track batches.
+
+        Exports often carry a batch number on every line whether or not the item
+        is managed in batches; the stock services rightly refuse one on an item
+        that is not. The quantity is what the books need, so the line still posts
+        and the row says what was left out.
+        """
+        from sqlalchemy import select
+
+        from app.models.stock import Item
+
+        if not batch or item_id is None:
+            return batch
+        if item_id not in self._item_batches:
+            self._item_batches[item_id] = bool(
+                await self.db.scalar(select(Item.has_batch_no).where(Item.id == item_id))
+            )
+        if self._item_batches[item_id]:
+            return batch
+        self.warn_once(
+            f"Batch numbers on '{item_name}' were left out: the item is not batch-tracked "
+            "here. Turn on batch tracking for it before importing to keep them.",
+            "batch_no",
+        )
+        return None
 
     def info(self, text: str) -> None:
         self.message(self.current, "info", text)
@@ -242,7 +378,13 @@ class ImportContext:
             await self.db.flush()
             await self.db.commit()
         except (ValidationError, NotFoundError, DuplicateError) as exc:
-            await self._fail(record, str(exc), getattr(exc, "field", None))
+            text = str(exc)
+            if text.startswith("Insufficient stock") and not self.option("allow_negative_stock"):
+                text += (
+                    ". Tally lets stock go below zero and OptiERP does not, unless you tick "
+                    "'Let stock go below zero' when uploading the file."
+                )
+            await self._fail(record, text, getattr(exc, "field", None))
             counters.failed += 1
         except SQLAlchemyError as exc:
             await self._fail(record, f"Database rejected this record: {exc.__class__.__name__}")
@@ -257,6 +399,17 @@ class ImportContext:
         for obj in objects:
             if obj is not None and sa_inspect(obj).expired:
                 await self.db.refresh(obj)
+
+    async def after_rollback(self, *records: MigrationStagingRecord) -> None:
+        """Reload what a hand-written ``rollback()`` expired, before anything reads it.
+
+        For importers whose rows feed one shared document (the opening entry), so
+        they cannot use :meth:`row`. Marking those rows failed reads
+        ``record.entity_key``. On an expired object that is a lazy load from sync
+        context, which raised MissingGreenlet and failed the whole import over
+        one bad opening entry.
+        """
+        await self._reload_if_expired(*records, self.session, self.company)
 
     async def _fail(
         self, record: MigrationStagingRecord, text: str, field_name: str | None = None
@@ -347,6 +500,54 @@ class ImportContext:
             import_name=self.session.name,
         )
         self._identity_added = record.source_guid
+
+    def also_created(
+        self,
+        record: MigrationStagingRecord,
+        doctype: str,
+        target_id: uuid.UUID,
+        target_name: str | None,
+        suffix: str,
+    ) -> None:
+        """A second document one source record produced, tracked so rollback finds it.
+
+        A Tally POS invoice is one voucher but two kinds of document here: the
+        invoice, and a receipt per tender that settled it. The staging row can
+        point at one of them; the others go in the identity ledger under a
+        derived key, which is what rollback reads to know what to cancel.
+        """
+        if self.dry_run or not record.source_guid:
+            return
+        guid = f"{record.source_guid}#{suffix}"
+        if guid in self.imported_guids:
+            return
+        self.db.add(
+            MigrationImportedDocument(
+                id=uuid.uuid4(),
+                company_id=self.company_id,
+                migration_import_id=self.session.id,
+                source_guid=guid,
+                entity_key=record.entity_key,
+                voucher_number=record.voucher_number,
+                posting_date=record.posting_date,
+                target_doctype=doctype,
+                target_id=target_id,
+                target_name=target_name,
+                owner=self.user.id,
+                modified_by=self.user.id,
+            )
+        )
+        self.imported_guids[guid] = ImportedIdentity(
+            source_guid=guid,
+            entity_key=record.entity_key,
+            target_doctype=doctype,
+            target_id=target_id,
+            target_name=target_name,
+            voucher_number=record.voucher_number,
+            alter_id=None,
+            import_id=self.session.id,
+            import_name=self.session.name,
+        )
 
     def reused(
         self,

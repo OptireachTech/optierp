@@ -22,6 +22,8 @@ export interface TokenResponse {
   full_name: string;
   company_id: string | null;
   roles: string[];
+  /** Someone else chose this password (added to a team, or reset): change it first. */
+  must_change_password?: boolean;
 }
 
 export interface DocumentMeta {
@@ -70,6 +72,7 @@ export interface User extends DocumentMeta {
   time_zone: string | null;
   default_company_id: string | null;
   role_names: string[];
+  email_verified_at?: string | null;
 }
 
 export interface UserListItem {

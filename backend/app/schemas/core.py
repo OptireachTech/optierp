@@ -1,7 +1,7 @@
 """Module 01 — Core / Setup Pydantic schemas (Create / Update / Response / ListItem)."""
 
 import uuid
-from datetime import date
+from datetime import date, datetime
 
 from pydantic import BaseModel, EmailStr, Field, field_validator
 
@@ -129,6 +129,9 @@ class UserResponse(DocumentMeta):
     time_zone: str | None
     default_company_id: uuid.UUID | None
     role_names: list[str] = Field(default_factory=list)
+    # When the person proved they hold this mailbox; null until then (Phase 4 banner). A
+    # timestamp about the address, not the address: standard, despite the name.
+    email_verified_at: datetime | None = standard_field(default=None)
 
 
 class UserListItem(ORMModel):

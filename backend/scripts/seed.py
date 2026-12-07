@@ -168,12 +168,27 @@ _SECRETARIAL_PERMISSIONS: list[tuple[str, str, list[str]]] = [
     # Privacy Phase 5: the one write-capable rung in the whole ladder — an
     # accounting-scoped engagement's "ledger_write" financial_access, gated to
     # only be reachable that way (migration 0108's ck_engagement_ledger_write_scope).
-    # No cancel/amend: a delegated external party can post and correct going
-    # forward, but reversing an already-posted entry stays with the client's
-    # own team — a deliberately more conservative grant than an in-house
-    # Accounts User gets, consistent with every other rung on this ladder only
-    # ever granting the minimum the relationship actually needs.
+    # These four rows were the whole rung until 2026-11-20 (no cancel/amend). The rung
+    # is now widened by _mirror_role below to an in-house accountant's work minus
+    # delete, because a connected CA could otherwise not import data, file returns or
+    # correct a posted entry. The consent sentence the client sees says exactly that
+    # (services/secretarial/engagement.py _FINANCIAL_WORDING["ledger_write"]).
     *[("Delegated CA Bookkeeping", dt, ["read", "write", "create", "submit", "report"]) for dt in _LEDGER_DOCTYPES],
+    # Phase 3 (migration 0124): one role per return service, projected only when the owner
+    # chose that service, on top of the read rung. Bookkeeping alone does not reach them.
+    ("Delegated GST Returns", "GST Return", ["read", "report"]),
+    ("Delegated TDS Returns", "TDS Return", ["read", "report"]),
+    ("Delegated Income Tax", "Income Tax Computation", ["read", "write", "create", "submit", "report"]),
+    # Practice staff work on assigned clients: answer checklists and run tie-outs, but
+    # neither add clients nor see unassigned ones (the service filters by assignment).
+    ("Practice Staff", "Practice Client", ["read", "write", "report"]),
+    # A business's own Getting started checklist is a Practice Client row too (relationship
+    # "self"). Its accountant does the import and tie-out, its company secretary the
+    # secretarial items, and data entry can at least follow along. Visibility is still
+    # decided by assignments.can_see: a self row is visible inside its own business only.
+    ("Accounts Manager", "Practice Client", ["read", "write", "report"]),
+    ("Company Secretary", "Practice Client", ["read", "write", "report"]),
+    ("Accounts User", "Practice Client", ["read", "report"]),
 ]
 
 DEFAULT_PERMISSIONS: list[tuple[str, str, list[str]]] = [
@@ -204,6 +219,10 @@ DEFAULT_PERMISSIONS: list[tuple[str, str, list[str]]] = [
     ("Accounts Manager", "Subscription", ["read", "write", "create", "delete", "report"]),
     ("Accounts Manager", "Share Transfer", ["read", "write", "create", "submit", "cancel", "report"]),
     ("Accounts Manager", "Income Tax Computation", ["read", "write", "create", "submit", "cancel", "report"]),
+    # The return screens have their own permission (docs/CA_CS_ADVISOR_CONSENT_PLAN.md Phase 3,
+    # migration 0124): before, they rode on Sales / Purchase Invoice "report".
+    ("Accounts Manager", "GST Return", ["read", "write", "create", "submit", "report"]),
+    ("Accounts Manager", "TDS Return", ["read", "write", "create", "submit", "report"]),
     ("Accounts Manager", "Asset", ["read", "write", "create", "submit", "cancel", "report"]),
     ("Accounts Manager", "Period Closing Voucher", ["read", "create", "submit"]),
     ("Accounts Manager", "GL Entry", ["read", "report"]),
@@ -221,12 +240,17 @@ DEFAULT_PERMISSIONS: list[tuple[str, str, list[str]]] = [
     ("Accounts User", "Subscription", ["read", "write", "create", "report"]),
     ("Accounts User", "Share Transfer", ["read", "report"]),
     ("Accounts User", "Income Tax Computation", ["read", "report"]),
+    ("Accounts User", "GST Return", ["read", "report"]),
+    ("Accounts User", "TDS Return", ["read", "report"]),
     ("Accounts User", "Asset", ["read", "write", "create", "submit", "report"]),
     ("Accounts User", "GL Entry", ["read", "report"]),
     ("Sales User", "Customer", ["read", "write", "create"]),
     ("Sales User", "Sales Invoice", ["read", "create", "print", "report"]),
+    ("Sales User", "GST Return", ["read", "report"]),
     ("Purchase User", "Supplier", ["read", "write", "create"]),
     ("Purchase User", "Purchase Invoice", ["read", "create", "print", "report"]),
+    ("Purchase User", "GST Return", ["read", "report"]),
+    ("Purchase User", "TDS Return", ["read", "report"]),
     # Module 03 — Stock
     ("Stock Manager", "Item Group", ["read", "write", "create"]),
     ("Stock Manager", "Warehouse", ["read", "write", "create"]),
@@ -263,6 +287,8 @@ DEFAULT_PERMISSIONS: list[tuple[str, str, list[str]]] = [
     ("Purchase Manager", "Supplier Quotation", _ACCOUNTS_TXN_ALL),
     ("Purchase Manager", "Purchase Receipt", _ACCOUNTS_TXN_ALL),
     ("Purchase Manager", "Purchase Invoice", _ACCOUNTS_TXN_ALL),
+    ("Purchase Manager", "GST Return", ["read", "report"]),
+    ("Purchase Manager", "TDS Return", ["read", "report"]),
     ("Purchase Manager", "Material Request", _ACCOUNTS_TXN_ALL),
     ("Purchase Manager", "Stock Ledger Entry", ["read", "report"]),
     ("Purchase User", "Item", ["read"]),
@@ -281,6 +307,7 @@ DEFAULT_PERMISSIONS: list[tuple[str, str, list[str]]] = [
     ("Sales Manager", "Contribution Margin Plan", _ACCOUNTS_TXN_ALL),
     ("Sales Manager", "Delivery Note", _ACCOUNTS_TXN_ALL),
     ("Sales Manager", "Sales Invoice", _ACCOUNTS_TXN_ALL),
+    ("Sales Manager", "GST Return", ["read", "report"]),
     ("Sales Manager", "Stock Ledger Entry", ["read", "report"]),
     ("Sales User", "Item", ["read"]),
     ("Sales User", "Warehouse", ["read"]),
@@ -482,6 +509,53 @@ async def _grant(db: AsyncSession, role: str, doctype: str, actions) -> None:
         setattr(perm, f"can_{action}", True)
 
 
+# --- Practice roles (docs/CA_CS_CLIENT_ONBOARDING_PLAN.md section 12.3) -----------------
+# Mirrored from existing roles rather than listed, so they keep up as modules add
+# doctypes. `Practice Accountant` is what an assigned staff member gets in a *managed*
+# client's books (the practice holds them); `Delegated CA Bookkeeping` is the
+# `ledger_write` engagement rung in a *connected* business's books. That rung used to
+# cover only GL Entry, Journal Entry, Sales Invoice and Purchase Invoice, which left a
+# connected CA unable to import data, file GST/TDS returns, compute income tax or even
+# record a payment. The business chose `ledger_write` to have its books kept; this is
+# what keeping books takes. Delete and restricted (KYC-tier) reads stay off for an
+# outside firm.
+_ACCOUNTING_WORK_SOURCES = ("Accounts Manager", "Sales Manager", "Purchase Manager", "Stock Manager")
+_PERMISSION_FLAGS = (
+    "can_read", "can_write", "can_create", "can_delete", "can_submit", "can_cancel", "can_amend",
+    "can_print", "can_email", "can_report", "can_read_pii", "can_read_restricted", "can_download",
+    "can_export",
+)
+# Return work is a service of its own for an outside advisor (Phase 3): the bookkeeping rung
+# never mirrors it, and each return has a delegated role of its own.
+_RETURN_DOCTYPES = frozenset({"GST Return", "TDS Return", "Income Tax Computation"})
+_ROLE_MIRRORS: tuple[tuple[str, tuple[str, ...], frozenset[str], frozenset[str]], ...] = (
+    ("Practice Accountant", _ACCOUNTING_WORK_SOURCES, frozenset({"can_read_restricted"}), frozenset()),
+    ("Delegated CA Bookkeeping", _ACCOUNTING_WORK_SOURCES, frozenset({"can_delete", "can_read_restricted"}),
+     _RETURN_DOCTYPES),
+)
+
+
+async def _mirror_role(
+    db: AsyncSession, target: str, sources: tuple[str, ...], drop: frozenset[str], skip: frozenset[str]
+) -> None:
+    """Give ``target`` the union of ``sources``' global permission rows, minus the ``drop``
+    flags and the ``skip`` doctypes. Only ever turns flags on, like ``_grant``."""
+    rows = (
+        await db.scalars(
+            select(RolePermission).where(RolePermission.role.in_(sources), RolePermission.company_id.is_(None))
+        )
+    ).all()
+    union: dict[str, set[str]] = {}
+    for row in rows:
+        if row.doctype in skip:
+            continue
+        flags = union.setdefault(row.doctype, set())
+        flags.update(f for f in _PERMISSION_FLAGS if getattr(row, f) and f not in drop)
+    for doctype, flags in union.items():
+        if flags:
+            await _grant(db, target, doctype, [f.removeprefix("can_") for f in flags])
+
+
 async def seed_permissions(db: AsyncSession) -> None:
     for role, doctype, actions in DEFAULT_PERMISSIONS:
         await _grant(db, role, doctype, actions)
@@ -490,6 +564,9 @@ async def seed_permissions(db: AsyncSession) -> None:
     for descriptor in REGISTRY.values():
         for role, actions in descriptor.permissions.items():
             await _grant(db, role, descriptor.permission_name, actions)
+    await db.flush()
+    for target, sources, drop, skip in _ROLE_MIRRORS:
+        await _mirror_role(db, target, sources, drop, skip)
     await db.flush()
 
 
@@ -543,6 +620,10 @@ async def main() -> None:
     parser.add_argument("--admin-email", default=os.environ.get("ADMIN_EMAIL"))
     parser.add_argument("--admin-password", default=os.environ.get("ADMIN_PASSWORD"))
     args = parser.parse_args()
+    if args.admin_password:
+        from app.core.production_guard import check_admin_password  # noqa: PLC0415
+
+        check_admin_password(args.admin_password)
 
     async with async_session_factory() as db:
         await seed_masters(db)

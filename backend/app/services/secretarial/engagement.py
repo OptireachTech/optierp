@@ -66,6 +66,12 @@ ROLE_BANKING = "Delegated CS Banking"
 # unreachable except through an accounting- or both-scoped grant, enforced at
 # the database, not just here.
 ROLE_LEDGER_WRITE = "Delegated CA Bookkeeping"
+# Phase 3 of docs/CA_CS_ADVISOR_CONSENT_PLAN.md (migration 0124): one role per return service
+# the owner chose. Each adds the return's own permission to the read rung; none can post.
+ROLE_GST_RETURNS = "Delegated GST Returns"
+ROLE_TDS_RETURNS = "Delegated TDS Returns"
+ROLE_INCOME_TAX = "Delegated Income Tax"
+SERVICE_ROLES: dict[str, str] = {"gst": ROLE_GST_RETURNS, "tds": ROLE_TDS_RETURNS, "itr": ROLE_INCOME_TAX}
 
 # Each rung includes the rungs below it — a firm that can read the ledger can
 # obviously read the reports it was derived from.
@@ -85,6 +91,9 @@ ALL_DELEGATED_ROLES = (
     ROLE_LEDGER,
     ROLE_LEDGER_WRITE,
     ROLE_BANKING,
+    ROLE_GST_RETURNS,
+    ROLE_TDS_RETURNS,
+    ROLE_INCOME_TAX,
 )
 
 
@@ -97,6 +106,11 @@ def roles_for(engagement: Engagement) -> list[str]:
     role even if ``secretarial_access`` carries a value, and a pure
     ``secretarial`` one grants no financial role even if ``financial_access``
     does. Only ``both`` projects everything the two fields describe.
+
+    Phase 3: within the accounting half, ``financial_access`` is the rung (read or write)
+    and ``services`` adds one role per return service chosen. "GST returns" alone therefore
+    projects the read rung plus the GST role, and posting stays with "Bookkeeping". A grant
+    made before services were recorded (``services`` is null) projects its rung only.
     """
     roles: list[str] = []
     if engagement.scope in ("secretarial", "both"):
@@ -109,6 +123,8 @@ def roles_for(engagement: Engagement) -> list[str]:
         roles.extend(_FINANCIAL_ROLE_LADDER.get(engagement.financial_access, []))
         if engagement.include_banking:
             roles.append(ROLE_BANKING)
+        services = getattr(engagement, "services", None) or []
+        roles.extend(SERVICE_ROLES[s] for s in ("gst", "tds", "itr") if s in services)
     return roles
 
 
@@ -128,9 +144,13 @@ _FINANCIAL_WORDING = {
         "anything, but change nothing."
     ),
     "ledger_write": (
-        "Full bookkeeping access: can read your books and record journal entries, "
-        "sales invoices and purchase invoices on your behalf. Cannot cancel or "
-        "amend an entry once posted."
+        # Must match what the "Delegated CA Bookkeeping" role actually carries -- the client
+        # consents to this sentence. Since 2026-11-20 that role mirrors an in-house
+        # accountant's work (scripts/seed.py _ROLE_MIRRORS) minus deleting records.
+        "Full bookkeeping access: can keep your books as your own accountant would -- "
+        "import data from your old system, and record and correct invoices, payments and "
+        "journal entries (including cancelling an entry). Cannot delete records. GST, TDS "
+        "and income-tax returns are separate services."
     ),
 }
 
@@ -159,7 +179,7 @@ def access_summary(engagement: Any) -> AccessSummary:
         warnings.append("This firm will be able to read every transaction in your accounts.")
     if financial_in_scope and engagement.financial_access == "ledger_write":
         warnings.append(
-            "This firm will also be able to post journal entries and invoices on your behalf."
+            "This firm will also be able to post, cancel and correct entries on your behalf."
         )
     if financial_in_scope and engagement.include_banking:
         warnings.append(
@@ -471,8 +491,14 @@ async def create_from_invitation(
     firm_company_id: uuid.UUID,
     grant_to_user_ids: list[uuid.UUID],
     user: CurrentUser,
+    terms: dict | None = None,
+    services: list[str] | None = None,
 ) -> Engagement:
     """Create and activate a grant from redeemed invitation terms.
+
+    ``terms`` (scope, secretarial_access, financial_access, include_banking) replaces the
+    invitation's terms when the client narrowed them on the consent page. It is never wider:
+    ``services.practice.access_requests`` derives it from a subset of the proposed services.
 
     Separate from ``create_engagement`` because the two differ in who is acting: here
     the caller may be *either* party, and which one they are has already been worked
@@ -494,6 +520,13 @@ async def create_from_invitation(
 
     client = await db.get(Company, client_company_id)
     firm = await db.get(Company, firm_company_id)
+    agreed = terms or {
+        "scope": invitation.scope,
+        "secretarial_access": invitation.secretarial_access,
+        "financial_access": invitation.financial_access,
+        "include_banking": invitation.include_banking,
+    }
+    check_ledger_write_needs_accounting_scope(agreed["scope"], agreed["financial_access"])
 
     engagement = Engagement(
         client_company_id=client_company_id,
@@ -504,10 +537,11 @@ async def create_from_invitation(
         entity_registration_no=entity.registration_no,
         client_name=client.company_name if client else None,
         firm_name=firm.company_name if firm else None,
-        scope=invitation.scope,
-        secretarial_access=invitation.secretarial_access,
-        financial_access=invitation.financial_access,
-        include_banking=invitation.include_banking,
+        scope=agreed["scope"],
+        secretarial_access=agreed["secretarial_access"],
+        financial_access=agreed["financial_access"],
+        include_banking=agreed["include_banking"],
+        services=services,
         granted_user_ids=[str(u) for u in granted],
         initiated_by=invitation.side,
         status="active",

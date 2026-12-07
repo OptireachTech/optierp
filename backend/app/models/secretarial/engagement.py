@@ -148,12 +148,32 @@ class Engagement(Base, DocumentMixin):
     granted_user_ids: Mapped[list[str] | None] = mapped_column(JSONB)
     # Role names written into the client's tenant on activation.
     projected_roles: Mapped[list[str] | None] = mapped_column(JSONB)
+    # The services the client consented to (books / gst / tds / itr / secretarial), and
+    # the consent record that says so (docs/CA_CS_ADVISOR_CONSENT_PLAN.md §8.4). Null on
+    # grants made before consent records existed, or through a connection code.
+    services: Mapped[list[str] | None] = mapped_column(JSONB)
+    consent_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    # The 30-day notice before ``ends_on`` goes out once (migration 0124); cleared when the
+    # end date changes.
+    renewal_notified_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
 
     notes: Mapped[str | None] = mapped_column(Text)
 
 
 INVITATION_SIDES = ("client", "firm")
-INVITATION_STATUSES = ("pending", "redeemed", "withdrawn", "expired")
+# refused: the client said no on the consent page (0122). declined: the practice said no (0123).
+INVITATION_STATUSES = ("pending", "redeemed", "withdrawn", "expired", "refused", "declined")
+# How the invitation travels (docs/CA_CS_ADVISOR_CONSENT_PLAN.md):
+#   code             a code passed out of band (the original handshake)
+#   practice_request a practice's request emailed to the business owner, who consents
+#                    through a link (§6.5); no code exists
+#   business_request the business appoints a practice on OptiERP; the owner consents by
+#                    link, then the practice accepts (§6.2-6.4, migration 0123)
+#   email_invite     the same, for a practice not yet on OptiERP, invited by email (§6.6)
+INVITATION_FLOWS = ("code", "practice_request", "business_request", "email_invite")
+BUSINESS_FLOWS = ("business_request", "email_invite")
+# A business-started request first waits for the owner's consent, then for the practice.
+INVITATION_STAGES = ("awaiting_consent", "awaiting_firm")
 
 
 class EngagementInvitation(Base, DocumentMixin):
@@ -212,7 +232,9 @@ class EngagementInvitation(Base, DocumentMixin):
         Boolean, nullable=False, server_default=text("false")
     )
 
-    code_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    # Null for an emailed request (``flow = 'practice_request'``): the link token lives in
+    # ``email_action_tokens``. A check constraint keeps it required for codes.
+    code_hash: Mapped[str | None] = mapped_column(String(64))
     expires_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), nullable=False)
     status: Mapped[str] = mapped_column(String(20), nullable=False, server_default=text("'pending'"))
     redeemed_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
@@ -223,6 +245,40 @@ class EngagementInvitation(Base, DocumentMixin):
         UUID(as_uuid=True), ForeignKey("engagements.id", ondelete="SET NULL")
     )
     message: Mapped[str | None] = mapped_column(Text)
+
+    # --- emailed requests (migration 0122, docs/CA_CS_ADVISOR_CONSENT_PLAN.md §6.5) ---
+    flow: Mapped[str] = mapped_column(String(20), nullable=False, server_default=text("'code'"))
+    # What the practice proposed. The client may narrow it; what they consented to is on
+    # the consent record and the engagement, so this stays as the original proposal.
+    services: Mapped[list[str] | None] = mapped_column(JSONB)
+    recipient_email: Mapped[str | None] = mapped_column(String(255))
+    # The practice's own name for the business, for its list; never shown to the business.
+    client_label: Mapped[str | None] = mapped_column(String(200))
+    # ca / cs / ca_cs at the time of issue, so the consent page can name the profession
+    # without reading the practice's settings across the tenant boundary.
+    issued_by_kind: Mapped[str | None] = mapped_column(String(10))
+    consent_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    decided_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
+    decided_reason: Mapped[str | None] = mapped_column(Text)
+    reminded_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
+
+    # --- business-started requests (migration 0123, plan §6.2-6.6) ---
+    # The practice the business chose; its name and kind are copied so the business can show
+    # them without reading the practice's tenant.
+    addressed_to_company_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("companies.id", ondelete="SET NULL")
+    )
+    addressed_to_name: Mapped[str | None] = mapped_column(String(200))
+    addressed_to_kind: Mapped[str | None] = mapped_column(String(10))
+    # A practice not yet on OptiERP, invited by email; addressed_to_* is filled in when it claims.
+    invited_email: Mapped[str | None] = mapped_column(String(255))
+    invited_name: Mapped[str | None] = mapped_column(String(200))
+    stage: Mapped[str | None] = mapped_column(String(20))
+    requested_by_name: Mapped[str | None] = mapped_column(String(300))
+    # Adds services to this live engagement instead of creating one (migration 0124, plan §6.7).
+    amends_engagement_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("engagements.id", ondelete="SET NULL")
+    )
 
 
 TRANSFER_OFFER_STATUSES = ("pending", "accepted", "withdrawn", "expired")

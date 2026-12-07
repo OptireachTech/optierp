@@ -28,6 +28,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.database import async_session_factory, set_company_context
 from app.core.exceptions import NotFoundError, ValidationError
 from app.core.naming import get_next_name
 from app.core.security import CurrentUser
@@ -98,6 +99,8 @@ ENTITY_ORDER: tuple[str, ...] = (
     "godown",
     "stock_item",
     "price_list",
+    # A BOM names its item and its components, so every stock item comes first.
+    "bom",
     "voucher_type",
     "budget",
     "asset",
@@ -528,19 +531,48 @@ async def _staging_for(
 VOUCHER_BATCH = 500
 
 
-async def _heartbeat(db: AsyncSession, session: MigrationImport) -> None:
-    """Mark the run as still alive.
+async def _heartbeat(
+    db: AsyncSession, import_id: uuid.UUID, context: ImportContext | None = None
+) -> None:
+    """Mark the run as still alive, and publish its progress so far.
 
-    Written straight through rather than via the ORM object: a per-row rollback
-    may have expired ``session``, and a heartbeat must never be the thing that
-    raises inside a run.
+    Takes the import's *id*, not the ORM object: a failed row's rollback expires
+    every loaded object, and reading even ``session.id`` off an expired object
+    lazy-loads from sync context (MissingGreenlet). That is exactly how a run whose
+    last row in a stage failed used to die here, at 0%, still marked "Importing".
+
+    The per-entity counters are written as the run goes (not only at the end), so
+    the progress bar moves: ``import_progress`` reads them from the database.
+    ``total`` is left alone until the end, since mid-run it would shrink the plan.
     """
+    if context is not None:
+        for key, counters in context.counters.items():
+            await db.execute(
+                update(MigrationImportEntity)
+                .where(
+                    MigrationImportEntity.migration_import_id == import_id,
+                    MigrationImportEntity.entity_key == key,
+                )
+                .values(
+                    created=counters.created,
+                    updated=counters.updated,
+                    skipped=counters.skipped,
+                    failed=counters.failed,
+                )
+            )
     await db.execute(
         update(MigrationImport)
-        .where(MigrationImport.id == session.id)
+        .where(MigrationImport.id == import_id)
         .values(heartbeat_at=datetime.now(timezone.utc))
     )
     await db.commit()
+
+
+async def _fresh(db: AsyncSession, *objects: Any) -> None:
+    """Reload any object a failed row's rollback expired, before it is read again."""
+    for obj in objects:
+        if obj is not None and sa_inspect(obj).expired:
+            await db.refresh(obj)
 
 
 async def _count_staging(
@@ -832,6 +864,13 @@ def assert_runnable(session: MigrationImport) -> None:
         )
 
 
+_ORDER_INDEX = {key: i for i, key in enumerate(ENTITY_ORDER)}
+
+
+def _run_position(entity: MigrationImportEntity) -> int:
+    return _ORDER_INDEX.get(entity.entity_key, len(_ORDER_INDEX))
+
+
 async def import_progress(db: AsyncSession, session: MigrationImport) -> dict[str, Any]:
     """Cheap progress snapshot for polling while a run is in flight.
 
@@ -856,8 +895,10 @@ async def import_progress(db: AsyncSession, session: MigrationImport) -> dict[st
         "heartbeat_at": session.heartbeat_at,
         "finished_at": session.finished_at,
         "error_message": session.error_message,
+        # The first stage not yet started, in the order the run works through them
+        # (entities are listed by stage and label, which puts contra before sales).
         "current_entity": next(
-            (e.entity_key for e in entities if e.selected and e.total and not (
+            (e.entity_key for e in sorted(entities, key=_run_position) if e.selected and e.total and not (
                 e.created + e.updated + e.skipped + e.failed
             )),
             None,
@@ -869,6 +910,21 @@ async def run_import(
     db: AsyncSession, session: MigrationImport, user: CurrentUser
 ) -> MigrationImport:
     """Create the documents. Every row is its own transaction (see ImportContext)."""
+    from app.services.stock_common import NEGATIVE_STOCK_OVERRIDE
+
+    token = NEGATIVE_STOCK_OVERRIDE.set(bool((session.options or {}).get("allow_negative_stock")))
+    try:
+        return await _run_import(db, session, user)
+    finally:
+        NEGATIVE_STOCK_OVERRIDE.reset(token)
+
+
+async def _run_import(
+    db: AsyncSession, session: MigrationImport, user: CurrentUser
+) -> MigrationImport:
+    # Read once, while ``session`` is certainly loaded: anything below that needs
+    # the id after a row may have failed (and rolled back) uses this instead.
+    import_id = session.id
     if session.status in ("Imported", "Partially Imported"):
         raise ValidationError(
             "This import has already been run. Roll it back first if you want to redo it."
@@ -931,7 +987,8 @@ async def run_import(
                     if pending:
                         await _dispatch(context, entity_key, pending)
                         await db.commit()
-                    await _heartbeat(db, session)
+                    await _heartbeat(db, import_id, context)
+                    await _fresh(db, session, company)
                 continue
 
             rows = [
@@ -946,10 +1003,11 @@ async def run_import(
                 continue
             await _dispatch(context, entity_key, rows)
             await db.commit()
-            await _heartbeat(db, session)
+            await _heartbeat(db, import_id, context)
+            await _fresh(db, session, company)
     except Exception as exc:  # noqa: BLE001 - a phase-level failure must be reported, not lost
         await db.rollback()
-        session_row = await db.get(MigrationImport, session.id)
+        session_row = await db.get(MigrationImport, import_id)
         if session_row is not None:
             session_row.status = "Failed"
             session_row.error_message = f"{exc.__class__.__name__}: {exc}"
@@ -957,6 +1015,7 @@ async def run_import(
             await db.commit()
         raise
 
+    await _fresh(db, session, company)
     entities = await _entities(db, session)
     apply_counters(context, entities)
     await _refresh_totals(db, session)
@@ -1094,6 +1153,8 @@ async def _dispatch(
             await opening_importers.import_opening_stock(context, rows)
         case "price_list":
             await master_importers.import_price_lists(context, rows)
+        case "bom":
+            await master_importers.import_boms(context, rows)
         case "payment_terms":
             await setup_importers.import_payment_terms(context, rows)
         case "currency":
@@ -1151,12 +1212,16 @@ async def ensure_fiscal_years(
     "no fiscal year covers this date". Rather than fail thousands of rows for a
     setup detail, we open the missing years up front and log which ones — they
     are ordinary Fiscal Year records the accountant can rename or close.
+
+    The cut-off date counts too: the opening entry is booked on it. A masters-only
+    file (Tally's template puts ledgers in a file of their own) has no voucher
+    dates at all, so without it the opening balances could never post.
     """
     company = await _require_company(db, session.company_id)
-    start = session.from_date
-    end = session.to_date
-    if start is None or end is None:
+    dates = [d for d in (session.from_date, session.to_date, session.opening_date) if d]
+    if not dates:
         return []
+    start, end = min(dates), max(dates)
 
     existing = list(
         (
@@ -1300,16 +1365,21 @@ async def rollback_import(
     # iterating rows asked to cancel that entry once per ledger: the first
     # succeeded and the rest failed with "Document is not submitted", turning a
     # clean rollback into one reporting failures it never really had.
-    rows = []
+    # Plain tuples, never live ORM handles (the same reason as ``orphans`` below).
+    # The loop used to read ``row.target_doctype`` off rows a failed cancel's
+    # rollback had expired: MissingGreenlet, a 500, and the tester never learned
+    # which document could not be cancelled, or that the rest were never tried.
+    rows: list[tuple[uuid.UUID, str | None, uuid.UUID, str | None, str | None]] = []
+    shared: list[uuid.UUID] = []
     claimed: set[uuid.UUID] = set()
     for row in (await db.execute(stmt)).scalars().all():
         if row.target_id in claimed:
             # Still mark it rolled back — the document it named is being
             # cancelled, just by the row that got there first.
-            row.status = "Rolled Back"
+            shared.append(row.id)
             continue
         claimed.add(row.target_id)
-        rows.append(row)
+        rows.append((row.id, row.target_doctype, row.target_id, row.target_name, row.source_guid))
 
     # Staging status alone is not a trustworthy record of what this session
     # posted — a re-run can rewrite it, and a re-parse replaces the rows
@@ -1346,65 +1416,118 @@ async def rollback_import(
         if target_id not in seen
     ]
 
-    cancelled = 0
-    failed: list[str] = []
-    for row in rows:
-        cancel = services.get(row.target_doctype or "")
-        if cancel is None or row.target_id is None:
-            continue
-        # Read everything the failure path needs *before* attempting the cancel.
-        # A failure issues `db.rollback()`, which expires every attached object —
-        # reading these off `row` afterwards lazy-loads from sync context and
-        # raises MissingGreenlet instead of the cancellation error, so the tester
-        # gets a 500 rather than "this invoice has a payment against it".
-        row_id, doctype = row.id, row.target_doctype
-        target_id, target_name, guid = row.target_id, row.target_name, row.source_guid
-        try:
-            await cancel(db, target_id, user)
-            row.status = "Rolled Back"
-            # Release the identity: the document is cancelled, so importing this
-            # record again is now the correct thing to allow. Without this the
-            # import -> compare -> roll back -> fix -> re-import loop would skip
-            # every voucher on the second pass.
-            await db.execute(
-                delete(MigrationImportedDocument).where(
-                    MigrationImportedDocument.company_id == session.company_id,
-                    MigrationImportedDocument.source_guid == guid,
-                )
-            )
-            cancelled += 1
-            await db.commit()
-        except Exception as exc:  # noqa: BLE001 - report, keep unwinding the rest
-            await db.rollback()
-            fresh = await db.get(MigrationStagingRecord, row_id)
-            if fresh is not None:
-                messages = list(fresh.messages or [])
-                messages.append(
-                    {"level": "error", "message": f"Rollback failed: {exc}", "field": None}
-                )
-                fresh.messages = messages
-            failed.append(f"{doctype} {target_name or target_id}: {exc}")
-            await db.commit()
+    if shared:
+        # Written now, before any cancel, so nothing below can lose it.
+        await db.execute(
+            update(MigrationStagingRecord)
+            .where(MigrationStagingRecord.id.in_(shared))
+            .values(status="Rolled Back")
+        )
+        await db.commit()
 
-    # Documents this session created whose staging row no longer marks them.
-    for row_id, doctype, target_id, target_name in orphans:
+    # Every document is cancelled in a short session of its own. A cancel that fails
+    # then rolls back only itself: done in ``db``, its rollback expired everything
+    # the session held and every later cancel died with MissingGreenlet, so one
+    # invoice with a payment still against it stranded the rest of the import live
+    # in the books (480 of 501 documents, on the 500-transaction Tally sample).
+    company_id = session.company_id
+    from app.services.stock_common import NEGATIVE_STOCK_OVERRIDE
+
+    # An import that was let below zero passes back through those same negative
+    # balances on the way out.
+    negative_token = NEGATIVE_STOCK_OVERRIDE.set(
+        bool((session.options or {}).get("allow_negative_stock"))
+    )
+
+    async def attempt(doctype: str | None, target_id: uuid.UUID) -> str | None:
+        """Cancel one document; the reason it could not be, or None."""
         cancel = services.get(doctype or "")
         if cancel is None:
-            continue
-        try:
-            await cancel(db, target_id, user)
-            await db.execute(
-                delete(MigrationImportedDocument).where(MigrationImportedDocument.id == row_id)
-            )
-            cancelled += 1
-            await db.commit()
-        except Exception as exc:  # noqa: BLE001 - report, keep unwinding the rest
-            await db.rollback()
-            failed.append(f"{doctype} {target_name or target_id} ({exc})")
+            return None
+        async with async_session_factory() as cdb:
+            await set_company_context(cdb, company_id)
+            try:
+                await cancel(cdb, target_id, user)
+                await cdb.commit()
+            except Exception as exc:  # noqa: BLE001 - report, keep unwinding the rest
+                await cdb.rollback()
+                return str(exc) or exc.__class__.__name__
+        return None
 
-    # A failed cancel above issued a rollback, and that expires every attached
-    # object — including this one. Touching it now would lazy-load from sync
-    # context and raise MissingGreenlet *instead of* reporting the failure.
+    # (kind, row id, doctype, target id, target name, source guid)
+    work: list[tuple[str, uuid.UUID, str | None, uuid.UUID, str | None, str | None]] = [
+        ("row", row_id, doctype, target_id, target_name, guid)
+        for row_id, doctype, target_id, target_name, guid in rows
+        if doctype in services and target_id is not None
+    ] + [
+        # Documents this session created whose staging row no longer marks them.
+        ("orphan", row_id, doctype, target_id, target_name, None)
+        for row_id, doctype, target_id, target_name in orphans
+        if doctype in services
+    ]
+
+    cancelled = 0
+    errors: dict[uuid.UUID, str] = {}
+    # In passes: a file lists documents in its own order, not in the order they
+    # depend on each other, so an invoice can come up while a payment against it
+    # is still live. That payment is cancelled later in the same pass; the invoice
+    # goes on the next one. Stop when a pass gets nowhere.
+    while work:
+        retry = []
+        for item in work:
+            kind, row_id, doctype, target_id, target_name, guid = item
+            error = await attempt(doctype, target_id)
+            if error is not None:
+                errors[target_id] = error
+                retry.append(item)
+                continue
+            errors.pop(target_id, None)
+            if kind == "row":
+                await db.execute(
+                    update(MigrationStagingRecord)
+                    .where(MigrationStagingRecord.id == row_id)
+                    .values(status="Rolled Back")
+                )
+                # Release the identity: the document is cancelled, so importing
+                # this record again is now the correct thing to allow. Without this
+                # the import -> compare -> roll back -> fix -> re-import loop would
+                # skip every voucher on the second pass.
+                await db.execute(
+                    delete(MigrationImportedDocument).where(
+                        MigrationImportedDocument.company_id == company_id,
+                        MigrationImportedDocument.source_guid == guid,
+                    )
+                )
+            else:
+                await db.execute(
+                    delete(MigrationImportedDocument).where(MigrationImportedDocument.id == row_id)
+                )
+            await db.commit()
+            cancelled += 1
+        if len(retry) == len(work):
+            break
+        work = retry
+
+    failed: list[str] = []
+    for kind, row_id, doctype, target_id, target_name, _guid in work:
+        error = errors.get(target_id, "could not be cancelled")
+        if kind == "row":
+            fresh = await db.get(MigrationStagingRecord, row_id)
+            if fresh is not None:
+                fresh.messages = [
+                    *(fresh.messages or []),
+                    {"level": "error", "message": f"Rollback failed: {error}", "field": None},
+                ]
+            failed.append(f"{doctype} {target_name or target_id}: {error}")
+        else:
+            failed.append(f"{doctype} {target_name or target_id} ({error})")
+    if work:
+        await db.commit()
+    NEGATIVE_STOCK_OVERRIDE.reset(negative_token)
+
+    # Cancels run in sessions of their own, so ``db`` never rolls back above; kept
+    # as a guard, since reading an expired ``session`` would raise MissingGreenlet
+    # *instead of* reporting the outcome.
     if sa_inspect(session).expired:
         await db.refresh(session)
 

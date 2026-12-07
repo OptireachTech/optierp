@@ -1041,6 +1041,9 @@ async def seed_run(db: AsyncSession, actor: CurrentUser, computation_id: uuid.UU
 
 
 async def main() -> None:
+    from app.core.production_guard import refuse_demo_seed  # noqa: PLC0415
+
+    refuse_demo_seed("seed_income_tax_msme_demo")
     async with async_session_factory() as db:
         company = None
         if ARGS.company_name:  # name the tenant when the demo seeds more than one

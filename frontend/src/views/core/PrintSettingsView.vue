@@ -20,6 +20,10 @@ const THEMES: Array<{ key: PrintTheme; label: string; hint: string; accent: stri
 ];
 
 const MAX_IMAGE = 1_500_000; // ~1.5 MB before base64 overhead
+// Must match the server's allow-list (schemas/printing.py). SVG is refused there: it is a
+// document that can reference other resources, and the PDF renderer will not fetch them.
+const IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"];
+const IMAGE_ACCEPT = IMAGE_TYPES.join(",");
 
 const newAddress = reactive<CompanyAddressIn>({
   address_title: "",
@@ -54,6 +58,11 @@ async function onImage(e: Event, field: "logo_data_uri" | "signature_data_uri"):
   const input = e.target as HTMLInputElement;
   const file = input.files?.[0];
   if (!file) return;
+  if (!IMAGE_TYPES.includes(file.type)) {
+    uploadError.value = "Upload a PNG, JPEG, WebP or GIF image.";
+    input.value = "";
+    return;
+  }
   if (file.size > MAX_IMAGE) {
     uploadError.value = "Image is too large (max 1.5 MB). Please upload a smaller file.";
     input.value = "";
@@ -126,7 +135,7 @@ async function removeAddress(id: string): Promise<void> {
           <span v-else class="text-xs text-gray-400">No logo</span>
         </div>
         <div class="space-y-2">
-          <input type="file" accept="image/*" class="block text-sm" @change="(e) => onImage(e, 'logo_data_uri')" />
+          <input type="file" :accept="IMAGE_ACCEPT" class="block text-sm" @change="(e) => onImage(e, 'logo_data_uri')" />
           <button
             v-if="store.profile.logo_data_uri"
             type="button"
@@ -272,7 +281,7 @@ async function removeAddress(id: string): Promise<void> {
           <span v-else class="text-xs text-gray-400">No signature</span>
         </div>
         <div class="space-y-2">
-          <input type="file" accept="image/*" class="block text-sm" @change="(e) => onImage(e, 'signature_data_uri')" />
+          <input type="file" :accept="IMAGE_ACCEPT" class="block text-sm" @change="(e) => onImage(e, 'signature_data_uri')" />
           <button
             v-if="store.profile.signature_data_uri"
             type="button"

@@ -72,11 +72,13 @@ async def send_email(
     *,
     html: bool = False,
     attachments: list[tuple[str, bytes, str]] | None = None,
+    text_body: str | None = None,
 ) -> str | None:
     """Send an email; returns None on success or an error string on failure.
 
     ``attachments`` is a list of ``(filename, data, mimetype)`` tuples, e.g.
-    ``("INV-001.pdf", pdf_bytes, "application/pdf")``.
+    ``("INV-001.pdf", pdf_bytes, "application/pdf")``. With ``html``, ``text_body`` is the
+    plain-text part shown by clients that do not render HTML (and weighed by spam filters).
     """
     settings = get_settings()
     message = EmailMessage()
@@ -84,7 +86,7 @@ async def send_email(
     message["To"] = ", ".join(to)
     message["Subject"] = subject
     if html:
-        message.set_content("This message requires an HTML-capable mail client.")
+        message.set_content(text_body or "This message requires an HTML-capable mail client.")
         message.add_alternative(body, subtype="html")
     else:
         message.set_content(body)

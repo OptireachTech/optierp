@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ValidationError
-from app.core.permissions import require_permission
+from app.core.permissions import require_any_permission, require_permission
 from app.core.security import CurrentUser, get_tenant_db
 from app.services import module_flags as module_flags_service
 from app.services import module_workspace as svc
@@ -21,7 +21,8 @@ router = APIRouter(prefix="/taxation", tags=["taxation: workspace"])
 )
 async def workspace_stats(
     current_user: Annotated[
-        CurrentUser, Depends(require_permission("Income Tax Computation", "read"))
+        CurrentUser, Depends(require_any_permission(
+        ("Income Tax Computation", "read"), ("GST Return", "report"), ("TDS Return", "report")))
     ],
     db: Annotated[AsyncSession, Depends(get_tenant_db)],
 ) -> dict[str, Any]:

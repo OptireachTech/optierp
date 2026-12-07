@@ -5,8 +5,9 @@ The ``PrintProfile`` is persisted as the ``print_settings`` JSONB value on
 the ``Address`` table (rows flagged ``is_company_address``).
 """
 
+import re
 import uuid
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, EmailStr, Field, field_validator
 
@@ -16,6 +17,31 @@ from app.schemas.common import ORMModel
 # Roughly 1.5 MB once base64-encoded — rejects oversized logo/signature uploads
 # that would bloat the settings row.
 _MAX_DATA_URI = 2_000_000
+
+# The only shape an image may take: an inline base64 raster. Anything else goes into
+# <img src> for WeasyPrint, which would fetch a URL (SSRF, local file reads — audit H1).
+# SVG is excluded on purpose: it is a document that can reference other resources.
+_SAFE_IMAGE_DATA_URI = re.compile(r"data:image/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+={0,2}")
+IMAGE_FIELDS = ("logo_data_uri", "signature_data_uri")
+
+
+def is_safe_image_data_uri(value: str) -> bool:
+    return _SAFE_IMAGE_DATA_URI.fullmatch(value) is not None
+
+
+def drop_unsafe_images(value: dict[str, Any]) -> dict[str, Any]:
+    """A stored profile with its unsafe image fields removed and everything else kept.
+
+    For values that reached the database around the schema (older rows, the raw settings
+    route): failing the whole profile would silently strip bank details and signatory from
+    every document the company prints.
+    """
+    cleaned = dict(value)
+    for name in IMAGE_FIELDS:
+        image = cleaned.get(name)
+        if image is not None and not (isinstance(image, str) and is_safe_image_data_uri(image)):
+            cleaned[name] = None
+    return cleaned
 
 
 class BankDetails(BaseModel):
@@ -54,9 +80,13 @@ class PrintProfile(BaseModel):
 
     @field_validator("logo_data_uri", "signature_data_uri")
     @classmethod
-    def _within_size(cls, v: str | None) -> str | None:
-        if v and len(v) > _MAX_DATA_URI:
+    def _safe_image(cls, v: str | None) -> str | None:
+        if not v:
+            return None
+        if len(v) > _MAX_DATA_URI:
             raise ValueError("Image is too large (max ~1.5 MB). Please upload a smaller file.")
+        if not is_safe_image_data_uri(v):
+            raise ValueError("Upload a PNG, JPEG, WebP or GIF image.")
         return v
 
 

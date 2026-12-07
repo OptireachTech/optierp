@@ -938,6 +938,31 @@ const SECRETARIAL: WorkspaceConfig = {
   ],
 };
 
+// Practice workspace (CA/CS client onboarding POC). Rendered by its own views, not
+// ModuleWorkspace; listed here so /practice/* gets this sidebar.
+const PRACTICE: WorkspaceConfig = {
+  key: "practice",
+  title: "Practice",
+  statsEndpoint: "/practice/firm",
+  sidebar: [
+    {
+      items: [
+        { label: "Home", to: "/", icon: "⌂" },
+        { label: "Clients", to: "/practice", icon: "👥" },
+        { label: "Team", to: "/team", icon: "🧑‍🤝‍🧑" },
+      ],
+    },
+    {
+      title: "Guides",
+      items: [
+        { label: "Exporting from Tally", to: "/data-migration/guides/tally" },
+        { label: "What can be imported", to: "/data-migration/coverage" },
+      ],
+    },
+  ],
+  cards: [],
+};
+
 export const WORKSPACES: Record<string, WorkspaceConfig> = {
   selling: withDataImport(SELLING, "selling"),
   buying: withDataImport(BUYING, "buying"),
@@ -948,4 +973,5 @@ export const WORKSPACES: Record<string, WorkspaceConfig> = {
   manufacturing: withDataImport(MANUFACTURING, "manufacturing"),
   migration: MIGRATION,
   secretarial: SECRETARIAL,
+  practice: PRACTICE,
 };

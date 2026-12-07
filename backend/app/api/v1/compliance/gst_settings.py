@@ -5,7 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.permissions import require_permission
+from app.core.permissions import require_any_permission, require_permission
 from app.core.security import CurrentUser, get_tenant_db
 from app.schemas.compliance import GstSettings
 from app.services import gst_settings as service
@@ -21,7 +21,7 @@ router = APIRouter(prefix="/gst-settings", tags=["compliance: gst settings"])
     "applicability, SEZ). GSTIN + place-of-supply state are derived from the company.",
 )
 async def get_gst_settings(
-    current_user: Annotated[CurrentUser, Depends(require_permission("System Settings", "read"))],
+    current_user: Annotated[CurrentUser, Depends(require_any_permission(("System Settings", "read"), ("GST Return", "read")))],
     db: Annotated[AsyncSession, Depends(get_tenant_db)],
 ) -> GstSettings:
     return await service.get_gst_settings(db, current_user.company_id)

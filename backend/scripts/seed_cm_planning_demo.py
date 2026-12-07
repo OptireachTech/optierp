@@ -610,6 +610,9 @@ async def _run(
 
 
 def main() -> None:
+    from app.core.production_guard import refuse_demo_seed  # noqa: PLC0415
+
+    refuse_demo_seed("seed_cm_planning_demo")
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument(
         "--database-url",

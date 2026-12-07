@@ -24,6 +24,8 @@ Archived Cursor `.plan.md` briefs → **[`plans/`](plans/README.md)**.
 | [SELLING_BUYING_PARITY.md](SELLING_BUYING_PARITY.md) | Selling ↔ Buying parity |
 | [DATA_MIGRATION.md](DATA_MIGRATION.md) | Data migration — sources (Tally XML, Excel from any system), entity/group/voucher mapping reference (engineers) |
 | [DATA_MIGRATION_HOW_IT_WORKS.md](DATA_MIGRATION_HOW_IT_WORKS.md) | Data migration — plain-language walkthrough (everyone) |
+| [migration/TEST_DATA_SOURCES.md](migration/TEST_DATA_SOURCES.md) | Data migration — where to get Tally / Busy / Zoho / Marg sample data, what's downloaded in `migration/test-data/`, and how to turn it into real exports (testers) |
+| [migration/TALLY_FIELD_MAPPING.md](migration/TALLY_FIELD_MAPPING.md) | Data migration — every TallyPrime Excel template column and the OptiERP column it lands in (or why not), wizard settings for Tally's free-form layouts, and the 48-file end-to-end run (engineers, testers) |
 | [SECRETARIAL_GAP_AND_PLAN.md](SECRETARIAL_GAP_AND_PLAN.md) | Company Secretarial & Governance (Phases 0–4 built; 5–6 not started) |
 | [SECRETARIAL_VERIFY.md](SECRETARIAL_VERIFY.md) | Secretarial — hand verification + demo logins |
 | [OCR.md](OCR.md) | OCR line-item extraction (scanned invoice / PO → grid) |
@@ -34,6 +36,10 @@ Archived Cursor `.plan.md` briefs → **[`plans/`](plans/README.md)**.
 |-----|--------|
 | [DATA_PRIVACY_ARCHITECTURE.md](DATA_PRIVACY_ARCHITECTURE.md) | Tenant isolation, data-sensitivity tiers, RBAC/CA-CS delegation, document & OCR/AI governance, machine identity, vendor trust (engineers) |
 | [PRIVACY_IMPLEMENTATION_PLAN.md](PRIVACY_IMPLEMENTATION_PLAN.md) | Execution phases, CI enforcement gates, data-principal-rights workstream, DPDP alignment map |
+| [CA_CS_CLIENT_ONBOARDING_PLAN.md](CA_CS_CLIENT_ONBOARDING_PLAN.md) | CA/CS pilot — where the app stands for onboarding a practice's clients, migration tie-out, guided validation, build phases (design only) |
+| [CA_CS_ADVISOR_CONSENT_PLAN.md](CA_CS_ADVISOR_CONSENT_PLAN.md) | Appointing a CA/CS: business picks services and the practice, owner consents through an emailed link (formal letter, terms, consent record), practice accepts; ICAI/ICSI listing rules, service-shaped access, phases (Phases 1–4 built: consent by link or in-app code, email confirmation, password reset, team invites, abuse reports) |
+| [ADVISOR_CONSENT_DEMO_GUIDE.md](ADVISOR_CONSENT_DEMO_GUIDE.md) | Test and demo steps for advisor consent and appointment, with every demo login, the mail catcher and setup (testers, demos) |
+| [PRACTICE_POC_TESTER_GUIDE.md](PRACTICE_POC_TESTER_GUIDE.md) | Guide for testers: businesses, CA firms and CS firms — sign-up, onboarding, data import, tie-out, team, advisors (everyone) |
 | [USP_AND_FUTURE_SCOPE.md](USP_AND_FUTURE_SCOPE.md) | Product differentiators (vision) |
 | [metadata_engine_plan.md](metadata_engine_plan.md) | Metadata / “machine” engine plan |
 | [ENGINE_GUIDE.md](ENGINE_GUIDE.md) | How to use descriptors |

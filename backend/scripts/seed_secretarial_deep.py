@@ -1084,6 +1084,9 @@ async def _deepen_practice(db, firm_id, admin_id, admin_email: str) -> None:
 
 
 async def main() -> None:
+    from app.core.production_guard import refuse_demo_seed  # noqa: PLC0415
+
+    refuse_demo_seed("seed_secretarial_deep")
     async with async_session_factory() as db:
         mango = await _company(db, "Mango Appliances Demo")
         firm = await _company(db, "OptiReach Demo Pvt Ltd")

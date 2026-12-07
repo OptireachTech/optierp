@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import set_company_context
 from app.core.exceptions import DuplicateError, NotFoundError, ValidationError
+from app.core.permissions import is_platform_admin
 from app.core.security import CurrentUser
 from app.models.accounts import CostCenter, FiscalYear
 from app.models.core import Company, Currency, UserRole
@@ -138,24 +139,44 @@ async def get_company(db: AsyncSession, company_id: uuid.UUID) -> Company:
     return company
 
 
+def _accessible_ids(user_id: uuid.UUID):
+    return select(UserRole.company_id).where(UserRole.user_id == user_id, UserRole.company_id.is_not(None))
+
+
 async def list_companies(
     db: AsyncSession, user: CurrentUser, page: int = 1, page_size: int = 20
 ) -> tuple[list[Company], int]:
-    """Companies the user can access: any with a company-scoped role, or all
-    for global System Managers."""
+    """Companies the user holds a role in; every company only for the platform admin.
+
+    ``companies`` is the tenant table and carries no RLS, so this filter is the only thing
+    keeping one organisation's name and identifiers from every other. It must not test
+    ``"System Manager" in user.roles``: every company's creator holds a company-scoped
+    System Manager (docs/SECURITY_AUDIT_2026-11-13.md C1-C3).
+    """
     stmt = select(Company).order_by(Company.company_name)
-    if "System Manager" not in user.roles:
-        accessible = select(UserRole.company_id).where(
-            UserRole.user_id == user.id, UserRole.company_id.is_not(None)
-        )
-        stmt = stmt.where(Company.id.in_(accessible))
+    if not await is_platform_admin(db, user.id):
+        stmt = stmt.where(Company.id.in_(_accessible_ids(user.id)))
     return await paginate(db, stmt, page, page_size)
+
+
+async def get_company_for(db: AsyncSession, company_id: uuid.UUID, user: CurrentUser) -> Company:
+    """``get_company`` for a request: someone without a role in the company gets the same
+    404 as for a company that does not exist, so ids cannot be probed."""
+    if not await is_platform_admin(db, user.id):
+        allowed = await db.scalar(
+            select(UserRole.user_id)
+            .where(UserRole.user_id == user.id, UserRole.company_id == company_id)
+            .limit(1)
+        )
+        if allowed is None:
+            raise NotFoundError("Company not found")
+    return await get_company(db, company_id)
 
 
 async def update_company(
     db: AsyncSession, company_id: uuid.UUID, payload: CompanyUpdate, user: CurrentUser
 ) -> Company:
-    company = await get_company(db, company_id)
+    company = await get_company_for(db, company_id, user)
     before = serialize_document(company)
     for field, value in payload.model_dump(exclude_unset=True).items():
         setattr(company, field, value)

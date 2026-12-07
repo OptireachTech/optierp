@@ -15,7 +15,7 @@ from app.core.exceptions import DuplicateError, NotFoundError
 from app.core.security import CurrentUser
 from app.models.selling import Address
 from app.schemas.core import SystemSettingUpsert
-from app.schemas.printing import CompanyAddressIn, PrintProfile
+from app.schemas.printing import CompanyAddressIn, PrintProfile, drop_unsafe_images
 from app.services import settings as settings_service
 
 PRINT_SETTINGS_KEY = "print_settings"
@@ -30,7 +30,7 @@ async def get_print_profile(db: AsyncSession, company_id: uuid.UUID | None) -> P
     if not isinstance(setting.value, dict):
         return PrintProfile()
     try:
-        return PrintProfile.model_validate(setting.value)
+        return PrintProfile.model_validate(drop_unsafe_images(setting.value))
     except ValidationError:
         return PrintProfile()
 

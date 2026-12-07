@@ -31,6 +31,11 @@ api.interceptors.request.use((config: InternalAxiosRequestConfig) => {
 
 let refreshPromise: Promise<string> | null = null;
 
+// Refreshed, but back in the user's own company: the grant behind a client visit has ended.
+// The request that triggered the refresh must not be retried, or it would run against the
+// user's own company (a save meant for the client landing in the firm's own books).
+class CompanyAccessEnded extends Error {}
+
 async function refreshAccessToken(): Promise<string> {
   refreshPromise ??= (async () => {
     const resp = await axios.post<TokenResponse>("/api/v1/auth/refresh", null, {
@@ -55,9 +60,11 @@ async function refreshAccessToken(): Promise<string> {
         );
         token = switched.data;
       } catch {
-        // The grant behind the visit is gone (paused or revoked): the user really is
+        // The grant behind the visit is gone (ended, paused or revoked): the user really is
         // back in their own company, and the app has to say so rather than guess.
+        setAccessToken(token.access_token);
         window.dispatchEvent(new CustomEvent("auth:company-changed", { detail: token }));
+        throw new CompanyAccessEnded();
       }
     }
     setAccessToken(token.access_token);
@@ -98,7 +105,14 @@ api.interceptors.response.use(
         original._retried = true;
         await refreshAccessToken();
         return api.request(original);
-      } catch {
+      } catch (e) {
+        if (e instanceof CompanyAccessEnded) {
+          return Promise.reject({
+            detail: "Your access to this organisation has ended. You are back in your own.",
+            code: "ERR_COMPANY_ACCESS_ENDED",
+            field: null,
+          } as ErrorEnvelope);
+        }
         // fall through: session expired — surface the original error
         window.dispatchEvent(new CustomEvent("auth:expired"));
       }

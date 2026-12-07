@@ -133,5 +133,30 @@
     "name": "Delegated CA Bookkeeping",
     "description": "Engagement projection: write journal entries and invoices on an accounting-scoped client's books. The one write-capable rung in the ladder. Not assigned by hand.",
     "is_system": true
+  },
+  {
+    "name": "Practice Staff",
+    "description": "Works on the practice clients a partner assigned to them, and nothing else.",
+    "is_system": true
+  },
+  {
+    "name": "Practice Accountant",
+    "description": "Projected into a managed client's books for an assigned staff member: the full accounting, sales, purchase and stock work. Not assigned by hand.",
+    "is_system": true
+  },
+  {
+    "name": "Delegated GST Returns",
+    "description": "Engagement projection: prepare GST returns and the GSTR-2B reconciliation, with read access to the books. Not assigned by hand.",
+    "is_system": true
+  },
+  {
+    "name": "Delegated TDS Returns",
+    "description": "Engagement projection: prepare TDS returns (26Q, 16A), with read access to the books. Not assigned by hand.",
+    "is_system": true
+  },
+  {
+    "name": "Delegated Income Tax",
+    "description": "Engagement projection: prepare the income-tax computation and return, with read access to the books. Not assigned by hand.",
+    "is_system": true
   }
 ]
