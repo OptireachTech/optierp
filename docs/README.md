@@ -36,6 +36,8 @@ Archived Cursor `.plan.md` briefs → **[`plans/`](plans/README.md)**.
 |-----|--------|
 | [DATA_PRIVACY_ARCHITECTURE.md](DATA_PRIVACY_ARCHITECTURE.md) | Tenant isolation, data-sensitivity tiers, RBAC/CA-CS delegation, document & OCR/AI governance, machine identity, vendor trust (engineers) |
 | [PRIVACY_IMPLEMENTATION_PLAN.md](PRIVACY_IMPLEMENTATION_PLAN.md) | Execution phases, CI enforcement gates, data-principal-rights workstream, DPDP alignment map |
+| [REPORTS_CA_CS_TAX_GST_GAP_AND_PLAN.md](REPORTS_CA_CS_TAX_GST_GAP_AND_PLAN.md) | Reports for CA / CS / income-tax / GST users — module-wise inventory, 50 proposed reports, data additions, build waves (design only) |
+| [GST_AND_MCA_FILING_PLAN.md](GST_AND_MCA_FILING_PLAN.md) | Filing GST (via a GSP, as an ASP) and MCA (prepare + track, no public API) from OptiERP — research and step-by-step plan (design only) |
 | [CA_CS_CLIENT_ONBOARDING_PLAN.md](CA_CS_CLIENT_ONBOARDING_PLAN.md) | CA/CS pilot — where the app stands for onboarding a practice's clients, migration tie-out, guided validation, build phases (design only) |
 | [CA_CS_ADVISOR_CONSENT_PLAN.md](CA_CS_ADVISOR_CONSENT_PLAN.md) | Appointing a CA/CS: business picks services and the practice, owner consents through an emailed link (formal letter, terms, consent record), practice accepts; ICAI/ICSI listing rules, service-shaped access, phases (Phases 1–4 built: consent by link or in-app code, email confirmation, password reset, team invites, abuse reports) |
 | [ADVISOR_CONSENT_DEMO_GUIDE.md](ADVISOR_CONSENT_DEMO_GUIDE.md) | Test and demo steps for advisor consent and appointment, with every demo login, the mail catcher and setup (testers, demos) |
@@ -43,6 +45,7 @@ Archived Cursor `.plan.md` briefs → **[`plans/`](plans/README.md)**.
 | [PAYMENTS_AND_BANK_RECONCILIATION_DEMO_GUIDE.md](PAYMENTS_AND_BANK_RECONCILIATION_DEMO_GUIDE.md) | Test and demo steps for bank statement import (CSV, Excel, MT940, with dummy HDFC and ICICI statements in `demo-data/bank-statements/`), matching (split, short receipts, auto-match, transfers, returned cheques), the reconciliation statement and its PDF, receiving and paying, deductions, cancelling, payment requests and reminders, on the seeded Mango Appliances company; how to run it in Docker on the local database (testers, demos) |
 | [PAYMENTS_AND_BANK_RECONCILIATION_COMPLETION_PLAN.md](PAYMENTS_AND_BANK_RECONCILIATION_COMPLETION_PLAN.md) | Design of the completed bank reconciliation: statement imports, split matches, the BRS, payment form and cancel, PDF fallback, no-access messages; built 2026-12-04 (developers) |
 | [PRACTICE_POC_TESTER_GUIDE.md](PRACTICE_POC_TESTER_GUIDE.md) | Guide for testers: businesses, CA firms and CS firms — sign-up, onboarding, data import, tie-out, team, advisors (everyone) |
+| [AI_BUSINESS_ANALYST_SPEC.md](AI_BUSINESS_ANALYST_SPEC.md) | AI Business Analyst — intents, clarification gate, CrewAI agents/tools, fact-ref validation, privacy gateway, token-cost levers, phases (engineers) |
 | [USP_AND_FUTURE_SCOPE.md](USP_AND_FUTURE_SCOPE.md) | Product differentiators (vision) |
 | [metadata_engine_plan.md](metadata_engine_plan.md) | Metadata / “machine” engine plan |
 | [ENGINE_GUIDE.md](ENGINE_GUIDE.md) | How to use descriptors |
