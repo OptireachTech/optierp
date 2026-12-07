@@ -27,6 +27,9 @@ dependencies = [
     # PDF engine for document printing (Section 4.5). Needs native libs (Pango/Cairo/
     # gdk-pixbuf) — installed in the Docker image. MANUAL_REVIEW: WeasyPrint (vs. wkhtmltopdf).
     "weasyprint>=63",
+    # Pure-Python PDF fallback where WeasyPrint's native libraries are missing (Windows/macOS
+    # without GTK), so PDFs and emailed attachments work outside Docker.
+    "xhtml2pdf>=0.2.16",
     # Word output for the Secretarial module's content packs (plan §2.6). Pure
     # Python and MIT-licensed, so unlike WeasyPrint it adds nothing to the CI image.
     # The mature option rather than a hand-rolled OOXML writer: a .docx is a zip of
