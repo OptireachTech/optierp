@@ -29,7 +29,7 @@ const cfg = computed(() => CONFIG[props.kind]);
 const printDoctype = computed(() =>
   props.kind === "delivery-note" ? "Delivery Note" : "Purchase Receipt",
 );
-const { items, total, page, pageSize, loading, filters, fetchList, goToPage, reset } =
+const { error: listError, items, total, page, pageSize, loading, filters, fetchList, goToPage, reset } =
   useList<FulfilmentListItem>(() => cfg.value.endpoint);
 
 const statusFilter = ref("");
@@ -223,7 +223,7 @@ watch(
           </button>
         </div>
       </div>
-      <DataTable
+      <DataTable :error="listError"
         :columns="columns"
         :rows="items"
         :loading="loading"

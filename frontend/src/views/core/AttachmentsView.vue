@@ -10,7 +10,7 @@ import { useList } from "@/composables/useList";
 import type { ErrorEnvelope } from "@/types/core";
 import type { Attachment, AttachmentDownloadResponse, AttachmentExportItem, AttachmentExportResponse } from "@/types/attachments";
 
-const { items, total, page, pageSize, loading, filters, fetchList, goToPage } = useList<Attachment>("/attachments");
+const { error: listError, items, total, page, pageSize, loading, filters, fetchList, goToPage } = useList<Attachment>("/attachments");
 pageSize.value = 50;
 
 const ACCEPTED_TYPES =
@@ -379,6 +379,9 @@ async function runRateTest(): Promise<void> {
           <tbody class="divide-y divide-gray-100">
             <tr v-if="loading">
               <td colspan="5" class="px-4 py-8 text-center text-sm text-gray-400">Loading…</td>
+            </tr>
+            <tr v-else-if="listError && items.length === 0">
+              <td colspan="5" class="px-4 py-8 text-center text-sm text-red-600">Could not load attachments: {{ listError.detail }}</td>
             </tr>
             <tr v-else-if="items.length === 0">
               <td colspan="5" class="px-4 py-8 text-center text-sm text-gray-400">No attachments yet — upload one above.</td>
