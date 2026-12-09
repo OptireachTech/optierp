@@ -7,7 +7,7 @@ from decimal import Decimal
 from sqlalchemy import (
     Boolean, Date, ForeignKey, Index, Integer, Numeric, String, UniqueConstraint, text,
 )
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base, CompanyScopedMixin, DocumentMixin
@@ -111,6 +111,24 @@ class PaymentEntryDeduction(Base, DocumentMixin):
     cost_center_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("cost_centers.id"))
     amount: Mapped[Decimal] = mapped_column(Numeric(21, 6), nullable=False, default=0, server_default=text("0"))
     description: Mapped[str | None] = mapped_column(String(300))
+    # What the deduction is (app.services.settlement.KINDS): TDS, GST TDS, GST TCS, Discount,
+    # Interest, Bank Charges, Write Off, Round Off, Retention, Other. Null on old rows.
+    kind: Mapped[str | None] = mapped_column(String(30))
+    reference_doctype: Mapped[str | None] = mapped_column(String(60))  # the invoice it belongs to
+    reference_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    section_code: Mapped[str | None] = mapped_column(String(20))  # 194J, 194C, ...
+    rate: Mapped[Decimal | None] = mapped_column(Numeric(8, 4))
+    base_amount: Mapped[Decimal | None] = mapped_column(Numeric(21, 6))  # taxable value it was worked on
+    # GST inside the amount (₹59 of bank charges = ₹50 + ₹9 input GST): posted to gst_account_id.
+    gst_amount: Mapped[Decimal] = mapped_column(Numeric(21, 6), nullable=False, default=0, server_default=text("0"))
+    gst_account_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("accounts.id"))
+    # A document the settlement made for this row (a GST credit note for a discount, an
+    # interest invoice); amount is then 0 and the document carries the money.
+    created_doctype: Mapped[str | None] = mapped_column(String(60))
+    created_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    # The loop this row opened is closed: TDS seen in 26AS, GST-TDS credited, retention released.
+    closed_on: Mapped[date | None] = mapped_column(Date)
+    closure_ref: Mapped[str | None] = mapped_column(String(140))
 
     payment_entry: Mapped[PaymentEntry] = relationship(back_populates="deductions")
 
@@ -264,3 +282,29 @@ class BankTransactionMatch(Base, DocumentMixin, CompanyScopedMixin):
     bank_transaction: Mapped[BankTransaction] = relationship(back_populates="matches")
 
 
+
+
+class TaxPayment(Base, DocumentMixin, CompanyScopedMixin):
+    """A TDS, TCS or GST deposit paid from the bank (challan 281 / GST PMT-06).
+
+    Clears the liability it pays (TDS/TCS payable, or the GST heads) through a journal
+    entry matched to the bank line. ``heads`` lists ``{"account_id", "label", "amount"}``."""
+
+    __tablename__ = "tax_payments"
+    __table_args__ = (Index("ix_tax_payments_kind_period", "company_id", "kind", "period_to"),)
+
+    kind: Mapped[str] = mapped_column(String(10), nullable=False)  # TDS | TCS | GST
+    payment_date: Mapped[date] = mapped_column(Date, nullable=False)
+    period_from: Mapped[date] = mapped_column(Date, nullable=False)
+    period_to: Mapped[date] = mapped_column(Date, nullable=False)
+    section_code: Mapped[str | None] = mapped_column(String(20))
+    challan_no: Mapped[str | None] = mapped_column(String(40))  # challan serial no. / CPIN
+    bsr_code: Mapped[str | None] = mapped_column(String(20))
+    cin: Mapped[str | None] = mapped_column(String(40))
+    amount: Mapped[Decimal] = mapped_column(Numeric(21, 6), nullable=False)
+    heads: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb"))
+    bank_transaction_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("bank_transactions.id", ondelete="SET NULL")
+    )
+    journal_entry_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    remarks: Mapped[str | None] = mapped_column(String(300))

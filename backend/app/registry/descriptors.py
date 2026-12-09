@@ -416,6 +416,19 @@ register(
                 help="Overrides the company default receivable account for this customer.", sensitivity="standard",
             ),
             FieldSpec("credit_limit", "Credit Limit", "Float", sensitivity="standard"),
+            FieldSpec(
+                "tds_category_id", "TDS this customer deducts", "Link", options="tax-withholding-category",
+                help="The TDS section the customer deducts when paying you (e.g. 194J 10%). Bank "
+                "reconciliation then expects the invoice less this TDS on the taxable value (never on GST), "
+                "and books the TDS as receivable until Form 26AS shows it.", sensitivity="standard",
+            ),
+            FieldSpec("tan", "Customer's TAN", "Data",
+                      help="10-character TAN of the customer, to find their TDS in Form 26AS.", sensitivity="standard"),
+            FieldSpec("deducts_gst_tds", "Deducts GST-TDS (2%, s.51)", "Check",
+                      help="Government departments and notified bodies deduct 2% GST-TDS on the taxable value.",
+                      sensitivity="standard"),
+            FieldSpec("is_ecommerce_operator", "E-commerce operator (s.52 TCS + 194-O)", "Check",
+                      help="The marketplace pays out net of GST-TCS (0.5%) and 194-O TDS (0.1%).", sensitivity="standard"),
             FieldSpec("disabled", "Disabled", "Check", in_list=True, sensitivity="standard"),
             FieldSpec("notes", "Notes", "Text", span=2, sensitivity="standard"),
         ),
@@ -480,6 +493,10 @@ register(
                       "tracker report watches them.", sensitivity="standard"),
             FieldSpec("udyam_number", "Udyam Registration No.", "Data", depends_on="msme_category",
                       help="Format UDYAM-XX-00-0000000.", sensitivity="standard"),
+            FieldSpec(
+                "tax_withholding_category_id", "TDS on this supplier", "Link", options="tax-withholding-category",
+                help="The TDS section you deduct from this supplier's bills (e.g. 194C 2%).", sensitivity="standard",
+            ),
             FieldSpec("default_currency", "Billing Currency", "Data", sensitivity="standard"),
             FieldSpec(
                 "payment_terms_template_id", "Default Payment Terms", "Link",
@@ -585,6 +602,24 @@ register(
                 required=True, in_list=True, span=2, unique=True,
                 help="A short name you'll pick on orders/invoices, e.g. \"50/50\" or \"Net 30\".", sensitivity="standard",
             ),
+            FieldSpec(
+                "discount_percentage", "Early-payment discount (%)", "Float",
+                help="e.g. 2 for \"2/10 net 30\": 2% off what is open when paid within the discount days.",
+                sensitivity="standard",
+            ),
+            FieldSpec("discount_days", "Discount if paid within (days)", "Int",
+                      help="Days from the invoice date.", sensitivity="standard"),
+            FieldSpec(
+                "discount_gst_mode", "Discount booked as", "Select", options="Credit Note\nFinancial",
+                help="Credit Note: a GST credit note reduces the GST too (the discount must be agreed before "
+                "the sale, s.15(3)(b)). Financial: Discount Allowed/Received only; GST stays as invoiced.",
+                sensitivity="standard",
+            ),
+            FieldSpec("interest_rate", "Late-payment interest (% a year)", "Float",
+                      help="Charged on what is open after the due date. GST applies to it (s.15(2)(d)).",
+                      sensitivity="standard"),
+            FieldSpec("interest_grace_days", "Interest grace (days)", "Int",
+                      help="Days after the due date before interest starts.", sensitivity="standard"),
         ),
         list_fields=("template_name",),
         children=(

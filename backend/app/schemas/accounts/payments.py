@@ -16,11 +16,35 @@ class PaymentReferenceIn(BaseModel):
     allocated_amount: Decimal = Field(gt=0)
 
 
+DEDUCTION_KINDS = (
+    "TDS", "GST TDS", "GST TCS", "Discount", "Interest", "Bank Charges",
+    "Write Off", "Round Off", "Retention", "Other",
+)
+_KIND_PATTERN = "^(" + "|".join(DEDUCTION_KINDS) + ")$"
+
+
 class PaymentDeductionIn(BaseModel):
+    """A deduction between the party's side and the bank (Dr +, Cr −).
+
+    ``kind`` says what it is, and ``reference_*`` which invoice it belongs to, so the
+    invoice closes and the loop it opens (TDS → 26AS, GST-TDS → cash ledger) is followed.
+    ``gst_amount`` is the GST inside ``amount`` (bank charges with GST), posted to
+    ``gst_account_id``."""
+
     account_id: uuid.UUID
     cost_center_id: uuid.UUID | None = None
     amount: Decimal
     description: str | None = None
+    kind: str | None = Field(default=None, pattern=_KIND_PATTERN)
+    reference_doctype: str | None = Field(default=None, pattern="^(Sales Invoice|Purchase Invoice)$")
+    reference_id: uuid.UUID | None = None
+    section_code: str | None = Field(default=None, max_length=20)
+    rate: Decimal | None = None
+    base_amount: Decimal | None = None
+    gst_amount: Decimal = Decimal("0")
+    gst_account_id: uuid.UUID | None = None
+    created_doctype: str | None = None
+    created_id: uuid.UUID | None = None
 
 
 class PaymentEntryCreate(BaseModel):
@@ -58,11 +82,24 @@ class PaymentReferenceResponse(DocumentMeta):
 
 
 class PaymentDeductionResponse(ORMModel):
+    id: uuid.UUID
     idx: int
     account_id: uuid.UUID
     cost_center_id: uuid.UUID | None = None
     amount: Decimal
     description: str | None = None
+    kind: str | None = None
+    reference_doctype: str | None = None
+    reference_id: uuid.UUID | None = None
+    section_code: str | None = None
+    rate: Decimal | None = None
+    base_amount: Decimal | None = None
+    gst_amount: Decimal = Decimal("0")
+    gst_account_id: uuid.UUID | None = None
+    created_doctype: str | None = None
+    created_id: uuid.UUID | None = None
+    closed_on: date | None = None
+    closure_ref: str | None = None
 
 
 class PaymentEntryResponse(DocumentMeta):
@@ -280,6 +317,9 @@ class InvoiceMatchSuggestion(BaseModel):
     outstanding_amount: Decimal
     party_in_line: bool = False  # the line's description/reference names this party or invoice
     amount_matches: bool = False  # the line's amount equals the outstanding, to the cent
+    expected_net: Decimal | None = None  # outstanding less what the party withholds (TDS, GST-TDS)
+    net_matches: bool = False  # the line equals that net (within the rupee rounding of TDS)
+    expected_deductions: str | None = None  # e.g. "TDS 1,000.00"
 
 
 class BankTransactionPayInvoiceIn(BaseModel):
@@ -298,16 +338,189 @@ class InvoiceAllocationIn(BaseModel):
     amount: Decimal = Field(gt=0)
 
 
+class SettlementAdjustmentIn(BaseModel):
+    """Why the bank amount differs from what it settles (docs/BANK_RECONCILIATION_SETTLEMENT_PLAN.md §2.3).
+
+    ``amount`` > 0: the bank shows less than what is settled (TDS, discount, charges taken
+    off); < 0: the bank shows more (interest, charges added). ``invoice_id`` ties it to one
+    of the allocated invoices. ``gst_mode`` for a Discount or Interest: "Credit Note" /
+    "Invoice" makes the GST document (a credit note against the invoice, an interest
+    invoice), "None" books it without GST. ``gst_rate`` > 0 on Bank Charges splits the GST
+    out as input credit."""
+
+    kind: str = Field(pattern=_KIND_PATTERN)
+    amount: Decimal
+    invoice_id: uuid.UUID | None = None
+    account_id: uuid.UUID | None = None  # defaults to the kind's settlement ledger
+    section_code: str | None = Field(default=None, max_length=20)
+    rate: Decimal | None = None
+    base_amount: Decimal | None = None
+    gst_mode: str | None = Field(default=None, pattern="^(Credit Note|Invoice|None)$")
+    gst_rate: Decimal | None = None
+    description: str | None = Field(default=None, max_length=300)
+
+
 class BankTransactionRecordPaymentIn(BaseModel):
     """Record a receipt (deposit) or payment (withdrawal) from a line: settle any number
-    of the party's invoices; what is left of the line stays on account as an advance."""
+    of the party's invoices; what is left of the line stays on account as an advance.
+
+    With ``adjustments`` an invoice's allocation is its share of the bank amount plus the
+    adjustments that belong to it (TDS, discount, ...), so it closes."""
 
     party_type: str = Field(pattern="^(Customer|Supplier)$")
     party_id: uuid.UUID
     allocations: list[InvoiceAllocationIn] = Field(default_factory=list)
+    adjustments: list[SettlementAdjustmentIn] = Field(default_factory=list)
     mode_of_payment_id: uuid.UUID | None = None
     remarks: str | None = None
     confirm_mismatch: bool = False
+
+
+class SettlementProposalIn(BaseModel):
+    """Which party (and optionally which invoices) a line settles; the server proposes the
+    invoices and explains the difference."""
+
+    party_type: str | None = Field(default=None, pattern="^(Customer|Supplier)$")
+    party_id: uuid.UUID | None = None
+    invoice_ids: list[uuid.UUID] | None = None
+
+
+class InvoiceSplit(BaseModel):
+    """One invoice taken apart: what the bank should show, and what closes elsewhere."""
+
+    invoice_type: str
+    invoice_id: uuid.UUID
+    name: str
+    party_id: uuid.UUID
+    party_name: str | None
+    posting_date: date
+    due_date: date | None
+    grand_total: Decimal
+    outstanding_amount: Decimal  # open now
+    taxable_open: Decimal  # the taxable value in what is open (pro rata)
+    gst_open: Decimal  # the GST in what is open
+    tcs_open: Decimal = Decimal("0")  # income-tax TCS on a sales invoice
+    tds_booked: Decimal = Decimal("0")  # purchase: TDS already deducted on the bill
+    expected_tds: Decimal = Decimal("0")  # sales: TDS the customer will deduct
+    expected_gst_tds: Decimal = Decimal("0")
+    expected_gst_tcs: Decimal = Decimal("0")
+    expected_ecom_tds: Decimal = Decimal("0")  # 194-O
+    expected_net: Decimal  # what the bank should show for it
+    tds_section: str | None = None
+    tds_rate: Decimal | None = None
+    discount_until: date | None = None
+    discount_amount: Decimal = Decimal("0")  # early-payment discount if paid in time
+    discount_gst_mode: str | None = None  # Credit Note | Financial (from the payment terms)
+    days_late: int = 0
+    interest_due: Decimal = Decimal("0")  # late-payment interest to date
+    selected: bool = False
+    allocate: Decimal = Decimal("0")  # proposed: bank share + its adjustments
+
+
+class SettlementAdjustmentOut(BaseModel):
+    kind: str
+    amount: Decimal  # > 0 bank shows less, < 0 bank shows more
+    invoice_id: uuid.UUID | None = None
+    invoice_name: str | None = None
+    account_id: uuid.UUID | None = None
+    account_name: str | None = None
+    section_code: str | None = None
+    rate: Decimal | None = None
+    base_amount: Decimal | None = None
+    gst_mode: str | None = None
+    gst_rate: Decimal | None = None
+    description: str
+    guessed: bool = False  # worked out from a common rate, not the party's settings
+
+
+class SettlementProposal(BaseModel):
+    line_amount: Decimal  # absolute, what is open of the line
+    party_type: str
+    party_id: uuid.UUID | None
+    party_name: str | None
+    invoices: list[InvoiceSplit]
+    adjustments: list[SettlementAdjustmentOut]
+    settles: Decimal  # sum of allocations
+    on_account: Decimal  # line + adjustments - settles (left as an advance)
+    unexplained: Decimal  # > 0 short, < 0 excess, after the adjustments
+    explained: bool  # the line, the invoices and the adjustments agree
+    notes: list[str] = Field(default_factory=list)
+
+
+class TaxDueHead(BaseModel):
+    account_id: uuid.UUID
+    label: str
+    amount: Decimal
+
+
+class TaxDues(BaseModel):
+    kind: str
+    period_from: date
+    period_to: date
+    due_date: date | None
+    heads: list[TaxDueHead]
+    total: Decimal
+    already_paid: Decimal
+    notes: list[str] = Field(default_factory=list)
+
+
+class BankTransactionTaxPaymentIn(BaseModel):
+    """A TDS/TCS (challan 281) or GST (PMT-06) deposit from a withdrawal line."""
+
+    kind: str = Field(pattern="^(TDS|TCS|GST)$")
+    period_from: date
+    period_to: date
+    heads: list[TaxDueHead] = Field(min_length=1)
+    section_code: str | None = Field(default=None, max_length=20)
+    challan_no: str | None = Field(default=None, max_length=40)
+    bsr_code: str | None = Field(default=None, max_length=20)
+    cin: str | None = Field(default=None, max_length=40)
+    remarks: str | None = Field(default=None, max_length=300)
+
+
+class BankTransactionChargesIn(BaseModel):
+    """A bank-only line split between an account and the GST inside it (₹59 = ₹50 + ₹9),
+    or for interest credited, grossed up by the TDS the bank deducted."""
+
+    account_id: uuid.UUID
+    gst_rate: Decimal = Decimal("0")
+    tds_amount: Decimal = Decimal("0")  # interest credited: TDS the bank kept back (194A)
+    cost_center_id: uuid.UUID | None = None
+    remarks: str | None = None
+
+
+class OpenItem(BaseModel):
+    loop: str  # which loop: "TDS receivable", "TDS payable", ...
+    reference: str  # the voucher / invoice / period
+    reference_type: str | None = None
+    reference_id: uuid.UUID | None = None
+    deduction_id: uuid.UUID | None = None
+    party_name: str | None = None
+    detail: str | None = None
+    posting_date: date | None = None
+    due_date: date | None = None
+    amount: Decimal
+    age_days: int = 0
+    overdue: bool = False
+    action: str  # what closes it
+
+
+class OpenItemsGroup(BaseModel):
+    loop: str
+    explanation: str
+    count: int
+    total: Decimal
+    items: list[OpenItem]
+
+
+class OpenItemsReport(BaseModel):
+    as_of: date
+    groups: list[OpenItemsGroup]
+
+
+class CloseDeductionIn(BaseModel):
+    closed_on: date
+    closure_ref: str | None = Field(default=None, max_length=140)
 
 
 class BankTransactionTransferIn(BaseModel):

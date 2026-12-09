@@ -94,6 +94,17 @@ async def create_payment_entry(
     base_paid = payload.paid_amount * payload.source_exchange_rate
     base_received = received_amount * payload.target_exchange_rate
     total_deductions = sum((d.amount for d in payload.deductions), ZERO)
+    for d in payload.deductions:
+        if d.gst_amount and (d.gst_account_id is None or abs(d.gst_amount) > abs(d.amount)
+                             or (d.gst_amount > ZERO) != (d.amount > ZERO)):
+            raise ValidationError(
+                "The GST inside a deduction needs a GST account and must be part of its amount",
+                field="deductions",
+            )
+        if d.reference_id is not None and all(r.reference_id != d.reference_id for r in payload.references):
+            raise ValidationError(
+                "A deduction belongs to an invoice this payment does not settle", field="deductions",
+            )
     if abs(base_paid - base_received - total_deductions) > Decimal("0.01"):
         raise ValidationError(
             "Unbalanced payment: paid != received + deductions. Use a deduction row "
@@ -212,6 +223,16 @@ async def create_payment_entry(
                 cost_center_id=ded.cost_center_id,
                 amount=ded.amount,
                 description=ded.description,
+                kind=ded.kind,
+                reference_doctype=ded.reference_doctype,
+                reference_id=ded.reference_id,
+                section_code=ded.section_code,
+                rate=ded.rate,
+                base_amount=ded.base_amount,
+                gst_amount=ded.gst_amount,
+                gst_account_id=ded.gst_account_id,
+                created_doctype=ded.created_doctype,
+                created_id=ded.created_id,
             )
         )
     await db.flush()
@@ -325,15 +346,24 @@ def _build_gl_rows(entry: PaymentEntry) -> list[gl.GLRow]:
         rows.append(gl.GLRow(account_id=entry.paid_from_id, credit=base_paid))
 
     for ded in entry.deductions:
-        rows.append(
-            gl.GLRow(
-                account_id=ded.account_id,
-                debit=ded.amount if ded.amount > ZERO else ZERO,
-                credit=-ded.amount if ded.amount < ZERO else ZERO,
-                cost_center_id=ded.cost_center_id,
-                remarks=ded.description,
+        # A row that only records a document the settlement made (a credit note, an
+        # interest invoice) carries no money of its own.
+        gst = Decimal(ded.gst_amount or 0)
+        for account_id, amount, remarks in (
+            (ded.account_id, Decimal(ded.amount) - gst, ded.description),
+            (ded.gst_account_id, gst, f"Input GST in {ded.description or 'deduction'}"),
+        ):
+            if not amount or account_id is None:
+                continue
+            rows.append(
+                gl.GLRow(
+                    account_id=account_id,
+                    debit=amount if amount > ZERO else ZERO,
+                    credit=-amount if amount < ZERO else ZERO,
+                    cost_center_id=ded.cost_center_id,
+                    remarks=remarks,
+                )
             )
-        )
     return rows
 
 
@@ -434,12 +464,33 @@ async def cancel_payment_entry(
     await bank_reconciliation_tool.release_matched_transactions(
         db, "Payment Entry", entry.id, user_id=user.id
     )
+    await _cancel_created_documents(db, entry, user)
     await log_audit(
         db, doctype="Payment Entry", document_id=entry.id, action="CANCEL",
         user_id=user.id, company_id=entry.company_id,
     )
     await db.commit()
     return await get_payment_entry(db, entry.id, user.company_id)
+
+
+async def _cancel_created_documents(db: AsyncSession, entry: PaymentEntry, user: CurrentUser) -> None:
+    """The settlement made a credit note for a discount or an interest invoice for this
+    payment: without the payment they have no reason to exist, so they are cancelled too
+    (the interest invoice is unpaid again by now, the credit note gives the invoice back its
+    outstanding)."""
+    from app.services import purchase_invoice as pi_service  # noqa: PLC0415
+    from app.services import sales_invoice as si_service  # noqa: PLC0415
+
+    for ded in entry.deductions:
+        if ded.created_id is None:
+            continue
+        model, svc_cancel = (
+            (SalesInvoice, si_service.cancel_sales_invoice) if ded.created_doctype == "Sales Invoice"
+            else (PurchaseInvoice, pi_service.cancel_purchase_invoice)
+        )
+        doc = await db.get(model, ded.created_id)
+        if doc is not None and doc.docstatus == DOCSTATUS_SUBMITTED:
+            await svc_cancel(db, doc.id, user)
 
 
 async def set_clearance_date(

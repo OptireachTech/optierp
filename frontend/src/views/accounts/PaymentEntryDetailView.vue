@@ -169,9 +169,22 @@ onMounted(async () => {
         </p>
         <div v-if="doc.deductions?.length" class="mt-3 border-t border-gray-100 pt-2">
           <div class="text-xs uppercase text-gray-500">Deductions</div>
-          <div v-for="d in doc.deductions" :key="d.idx" class="flex justify-between">
-            <span>{{ accountName(d.account_id) }}<span v-if="d.description" class="text-gray-500"> — {{ d.description }}</span></span>
-            <span class="tabular-nums">{{ money(Math.abs(Number(d.amount))) }}</span>
+          <div v-for="d in doc.deductions" :key="d.idx" class="flex justify-between gap-2" data-testid="deduction-row">
+            <span>
+              <span v-if="d.kind" class="mr-1 rounded bg-gray-100 px-1.5 py-0.5 text-xs font-medium">{{ d.kind }}<template v-if="d.section_code"> {{ d.section_code }}</template></span>
+              <template v-if="d.created_id">
+                <router-link :to="d.created_doctype === 'Purchase Invoice' ? `/purchase-invoices/${d.created_id}` : `/sales-invoices/${d.created_id}`"
+                             class="text-primary hover:underline">{{ d.description }}</router-link>
+              </template>
+              <template v-else>
+                {{ accountName(d.account_id) }}<span v-if="d.description" class="text-gray-500"> — {{ d.description }}</span>
+                <span v-if="Number(d.gst_amount)" class="text-gray-500"> (incl. GST {{ money(Math.abs(Number(d.gst_amount))) }} to {{ accountName(d.gst_account_id ?? null) }})</span>
+              </template>
+              <span v-if="d.closed_on" class="ml-1 rounded bg-green-50 px-1 text-xs text-green-700">closed {{ d.closed_on }}{{ d.closure_ref ? ` · ${d.closure_ref}` : "" }}</span>
+              <span v-else-if="['TDS', 'GST TDS', 'GST TCS', 'Retention'].includes(d.kind ?? '') && doc.payment_type === 'Receive'"
+                    class="ml-1 rounded bg-amber-50 px-1 text-xs text-amber-700">open: see Settlement control</span>
+            </span>
+            <span v-if="!d.created_id" class="tabular-nums">{{ money(Math.abs(Number(d.amount))) }}</span>
           </div>
           <p class="mt-1 text-xs text-gray-500">
             {{ doc.payment_type === "Receive" ? "The party paid" : "The party was settled for" }}
