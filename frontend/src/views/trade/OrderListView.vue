@@ -4,12 +4,16 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import DataTable, { type Column } from "@/components/shared/DataTable.vue";
+import OwnDocumentsNote from "@/components/shared/OwnDocumentsNote.vue";
 import PaginationFooter from "@/components/shared/PaginationFooter.vue";
 import StatusBadge from "@/components/shared/StatusBadge.vue";
 import { useList } from "@/composables/useList";
 import { useCompanyCurrency } from "@/composables/useCompanyCurrency";
 import { formatCurrency, formatDate, formatQty } from "@/utils/format";
 import type { OrderListItem } from "@/types/trade";
+import { useAccessStore } from "@/stores/access";
+
+const access = useAccessStore();
 
 export type OrderKind = "quotation" | "sales-order" | "purchase-order";
 
@@ -113,11 +117,12 @@ watch(
           <option value="">All statuses</option>
           <option v-for="s in cfg.statuses" :key="s" :value="s">{{ s }}</option>
         </select>
-        <button class="btn-primary" @click="router.push(`${cfg.endpoint}/new`)">
+        <button v-if="access.canOpen(`${cfg.endpoint}/new`)" class="btn-primary" @click="router.push(`${cfg.endpoint}/new`)">
           New {{ cfg.title.slice(0, -1) }}
         </button>
       </div>
     </div>
+    <OwnDocumentsNote :area="kind === 'purchase-order' ? 'buying' : 'selling'" />
     <DataTable :error="listError"
       :columns="columns"
       :rows="items"

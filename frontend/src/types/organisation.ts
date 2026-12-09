@@ -7,6 +7,46 @@ export interface AccessProfile {
   key: string;
   label: string;
   description: string;
+  // The roles the preset gives: a preset only fills in the Team grid.
+  roles: string[];
+  admin: boolean;
+}
+
+export interface AccessRole {
+  name: string;
+  description: string | null;
+  module: string | null;
+}
+
+// One row of the Team grid: No access / User / Manager.
+export interface AccessModule {
+  key: string;
+  label: string;
+  manager: AccessRole | null;
+  user: AccessRole | null;
+  enabled: boolean;
+}
+
+export interface AccessOptions {
+  // False for a practice: its team gets a profile (partner / staff), not the grid.
+  grid: boolean;
+  owner_role: string;
+  modules: AccessModule[];
+  extra_roles: AccessRole[];
+  presets: AccessProfile[];
+}
+
+export type AccessLevel = "none" | "lookup" | "view" | "enter" | "manage" | "full";
+
+export interface MemberAccess {
+  user_id: string;
+  full_name: string;
+  owner: boolean;
+  roles: string[];
+  modules: { module: string; label: string; level: AccessLevel; doctypes: { doctype: string; actions: string[] }[] }[];
+  sees_personal_data: string[];
+  /** Areas where they see only the documents they raised (plan §20). */
+  own_documents: DocumentArea[];
 }
 
 export interface Organisation {
@@ -45,13 +85,17 @@ export interface TeamMember {
   user_id: string;
   full_name: string;
   email: string;
+  // The preset they match exactly, or "custom".
   profile: string | null;
+  // Their roles here that Team manages.
+  roles: string[];
   is_active: boolean;
   is_me: boolean;
   assigned_clients: number;
   // Added by an emailed invitation and not accepted yet (Phase 4).
   invite_status?: "pending" | "expired" | null;
   invite_sent?: boolean | null;
+  own_documents: DocumentArea[];
 }
 
 export interface Advisor {
@@ -61,6 +105,7 @@ export interface Advisor {
   status: string;
   summary: string[];
   people: string[];
+  team: { name: string; email: string; access_level: ClientLevel }[];
   since: string | null;
   services: string[];
   services_recorded: boolean;
@@ -153,12 +198,29 @@ export interface PendingAdvisorRequest {
   requested_by: string | null;
 }
 
+// What a practice member may do on one client (docs/USER_AND_ACCESS_MANAGEMENT_PLAN.md §8).
+export type ClientLevel = "view" | "prepare" | "full";
+
+export const ACCESS_LEVEL_LABEL: Record<ClientLevel, string> = {
+  view: "View",
+  prepare: "Prepare",
+  full: "Full",
+};
+
+export const ACCESS_LEVEL_HINT: Record<ClientLevel, string> = {
+  view: "reads, prints and reports; changes nothing",
+  prepare: "enters drafts; cannot submit, cancel or amend",
+  full: "everything the client's access allows",
+};
+
 export interface ClientTeamMember {
   user_id: string;
   full_name: string;
   email: string;
   profile: string | null;
   assigned: boolean;
+  access_level: ClientLevel;
+  max_level: ClientLevel;
 }
 
 export const ORG_TYPE_LABEL: Record<OrgType, string> = {
@@ -275,3 +337,44 @@ export interface PracticeInvitePreview {
   invited_email: string;
   invited_kind: PracticeKind;
 }
+
+// Customising a built-in role for this company (docs/USER_AND_ACCESS_MANAGEMENT_PLAN.md §6).
+export interface CustomRole {
+  name: string;
+  description: string | null;
+  kind: string;
+  module: string | null;
+  level: string | null;
+  customised: boolean;
+  customised_at: string | null;
+  holders: number;
+  new_count: number;
+}
+
+export interface RoleRow {
+  doctype: string;
+  module: string;
+  actions: string[];
+  default: string[];
+  current: string[];
+  differs: boolean;
+  new: boolean;
+  needs_read: string[];
+  sensitive: boolean;
+}
+
+export interface CustomRoleDetail extends CustomRole {
+  note: string | null;
+  summary: string[];
+  rows: RoleRow[];
+  modules: Record<string, string>;
+}
+
+/** Own documents only (plan §20): an area where someone sees only the documents they raised. */
+export type DocumentArea = "selling" | "buying";
+export const DOCUMENT_AREAS: { key: DocumentArea; label: string; documents: string }[] = [
+  { key: "selling", label: "Sales documents", documents: "quotations, sales orders, delivery notes and sales invoices" },
+  { key: "buying", label: "Purchase documents",
+    documents: "material requests, RFQs, supplier quotations, purchase orders, receipts and invoices" },
+];
+

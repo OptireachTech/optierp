@@ -8,6 +8,7 @@ import { useRouter } from "vue-router";
 import { api } from "@/api/client";
 import { brand } from "@/brand";
 import type { PracticeClient } from "@/types/practice";
+import { useAccessStore } from "@/stores/access";
 import { useAuthStore } from "@/stores/auth";
 import { useModuleFlagsStore, type ModuleFlags } from "@/stores/moduleFlags";
 import { useOrganisationStore } from "@/stores/organisation";
@@ -19,21 +20,34 @@ interface Tile {
   to: string;
   icon: string;
   flag?: keyof ModuleFlags;
+  // The access module whose documents the tile opens (Phase 2): hidden without them.
+  module?: string;
 }
 
 const ALL_TILES: Tile[] = [
-  { label: "Sales", to: "/selling", icon: "🧭" },
-  { label: "Purchase", to: "/buying", icon: "🛍" },
-  { label: "Inventory", to: "/stock", icon: "📦" },
-  { label: "Manufacturing", to: "/manufacturing", icon: "🏭", flag: "manufacturing" },
-  { label: "Accounting", to: "/accounting", icon: "📊" },
-  { label: "Taxation", to: "/taxation", icon: "🧾", flag: "taxation" },
-  { label: "Assets", to: "/assets", icon: "🏗" },
-  { label: "Secretarial", to: "/secretarial", icon: "⚖", flag: "secretarial" },
-  { label: "Data Migration", to: "/data-migration", icon: "⇥" },
+  { label: "Sales", to: "/selling", icon: "🧭", module: "selling" },
+  { label: "Purchase", to: "/buying", icon: "🛍", module: "buying" },
+  { label: "Inventory", to: "/stock", icon: "📦", module: "stock" },
+  { label: "Manufacturing", to: "/manufacturing", icon: "🏭", flag: "manufacturing", module: "manufacturing" },
+  { label: "Accounting", to: "/accounting", icon: "📊", module: "accounting" },
+  { label: "Taxation", to: "/taxation", icon: "🧾", flag: "taxation", module: "taxation" },
+  { label: "Assets", to: "/assets", icon: "🏗", module: "assets" },
+  { label: "Secretarial", to: "/secretarial", icon: "⚖", flag: "secretarial", module: "secretarial" },
+  { label: "Data Migration", to: "/data-migration", icon: "⇥", module: "data_migration" },
   { label: "Setup", to: "/companies", icon: "⚙" },
   { label: "Reports", to: "/reports", icon: "📈" },
 ];
+
+const BUSINESS_MODULES = ["selling", "buying", "stock", "manufacturing", "accounting", "taxation", "assets"];
+
+// Setup (users, roles, attachments, settings) for those who can open one of its screens;
+// Reports for anyone who works in a business module.
+function allowed(t: Tile): boolean {
+  if (t.module) return access.showsModule(t.module);
+  if (t.to === "/companies") return access.isOwner || ["/users", "/roles", "/attachments"].some((p) => access.canOpen(p));
+  if (t.to === "/reports") return BUSINESS_MODULES.some((m) => access.showsModule(m));
+  return true;
+}
 
 const router = useRouter();
 const auth = useAuthStore();
@@ -41,6 +55,7 @@ const flags = useModuleFlagsStore();
 const secretarial = useSecretarialStore();
 
 const org = useOrganisationStore();
+const access = useAccessStore();
 
 // The organisation's own tiles come first: a practice works from Practice; a business
 // starts from Getting started and manages its CA / CS under Advisors. An advisor visiting
@@ -58,7 +73,7 @@ const orgTiles = computed<Tile[]>(() => {
 
 const tiles = computed(() => [
   ...orgTiles.value,
-  ...ALL_TILES.filter((t) => !t.flag || flags.flags[t.flag] !== false),
+  ...ALL_TILES.filter((t) => (!t.flag || flags.flags[t.flag] !== false) && allowed(t)),
 ]);
 
 // A business part-way through setting up gets a way straight back to it.
@@ -78,6 +93,7 @@ async function loadSetup(): Promise<void> {
 
 onMounted(() => {
   void flags.load();
+  void access.load();
   void loadSetup();
 });
 

@@ -7,6 +7,9 @@ import { formatDate, formatQty } from "@/utils/format";
 import StatusBadge from "@/components/shared/StatusBadge.vue";
 import type { ErrorEnvelope, ListResponse } from "@/types/core";
 import type { BomListItem, ManufacturingSettings, SubcontractJobListItem } from "@/types/manufacturing";
+import { useAccessStore } from "@/stores/access";
+
+const access = useAccessStore();
 
 interface WarehouseOpt { id: string; warehouse_name: string; is_group?: boolean }
 interface SupplierOpt { id: string; supplier_name: string }
@@ -109,7 +112,7 @@ onMounted(async () => {
         <h1 class="text-xl font-semibold text-gray-900">Subcontract Jobs</h1>
         <p class="text-sm text-gray-500">Send materials to a vendor and receive finished goods back.</p>
       </div>
-      <button type="button" class="btn-primary" @click="showForm = !showForm">
+      <button v-if="access.can('Subcontract Job', 'create')" type="button" class="btn-primary" @click="showForm = !showForm">
         {{ showForm ? "Cancel" : "New Subcontract Job" }}
       </button>
     </div>

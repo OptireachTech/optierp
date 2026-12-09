@@ -9,6 +9,7 @@
 import { computed, nextTick, onMounted, ref, unref, watch, type Component } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
 import { api } from "@/api/client";
+import { useAccessStore } from "@/stores/access";
 import CommandPalette from "@/components/shared/CommandPalette.vue";
 import type { CommandAction } from "@/components/shared/CommandPalette.vue";
 import InfoTip from "@/components/shared/InfoTip.vue";
@@ -127,8 +128,13 @@ const submitBlockedReason = computed(() => {
   return `${blockingCount.value} issue(s) must be resolved in Review & Validate before this computation can be submitted.`;
 });
 
+// Submitting and cancelling a computation need write on it (the server checks again).
+const access = useAccessStore();
+const canChange = computed(() => access.can("Income Tax Computation", "write"));
+
 /** Single gate for the header button, the command palette and the keyboard shortcut. */
 async function attemptSubmit(): Promise<void> {
+  if (!canChange.value) return;
   if (submitBlockedReason.value) {
     viewError.value = submitBlockedReason.value;
     viewErrorField.value = null;
@@ -705,6 +711,7 @@ onMounted(async () => {
         <button
           type="button"
           class="btn-secondary"
+          v-if="canChange"
           :disabled="!isDraft || busy || blockingCount > 0"
           :title="submitBlockedReason"
           data-testid="tax-ws-submit"
@@ -729,6 +736,7 @@ onMounted(async () => {
             <button
               type="button"
               class="block w-full px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              v-if="canChange"
               :disabled="!isDraft || cancelling"
               @click="cancelComputation"
             >

@@ -12,6 +12,9 @@ const { error, saving, create } = useDocument<User>("/users");
 
 const form = ref<Record<string, unknown>>({});
 const selectedRoles = ref<string[]>([]);
+// Delegated / projected roles come from engagements and assignments, never by hand; the
+// server refuses them (docs/USER_AND_ACCESS_MANAGEMENT_PLAN.md §7.1).
+const assignableRoles = computed(() => core.roles.filter((r) => r.assignable && !r.disabled));
 
 const fields = computed<FieldConfig[]>(() => [
   { name: "email", label: "Email", type: "email", required: true, span: 2 },
@@ -53,7 +56,7 @@ onMounted(() => {
         <span class="form-label">Roles</span>
         <div class="mt-1 grid grid-cols-2 gap-2 sm:grid-cols-3">
           <label
-            v-for="role in core.roles"
+            v-for="role in assignableRoles"
             :key="role.name"
             class="flex items-center gap-2 rounded-md border border-gray-200 px-3 py-2 text-sm"
             :class="selectedRoles.includes(role.name) ? 'border-primary bg-primary/5' : ''"

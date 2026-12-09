@@ -11,6 +11,9 @@ import type {
   SubcontractJobListItem,
   WorkOrderListItem,
 } from "@/types/manufacturing";
+import { useAccessStore } from "@/stores/access";
+
+const access = useAccessStore();
 
 interface ItemOpt { id: string; item_code: string; item_name: string }
 
@@ -164,7 +167,7 @@ onMounted(async () => {
           Accept before finishing a Work Order or receiving a Subcontract Job when the FG requires inspection.
         </p>
       </div>
-      <button type="button" class="btn-primary" @click="showForm = !showForm">
+      <button v-if="access.can('Quality Inspection', 'create')" type="button" class="btn-primary" @click="showForm = !showForm">
         {{ showForm ? "Cancel" : "New Inspection" }}
       </button>
     </div>

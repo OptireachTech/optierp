@@ -11,6 +11,9 @@ import TreeView from "@/components/shared/TreeView.vue";
 import { useList } from "@/composables/useList";
 import type { DocTypeMeta } from "@/types/registry";
 import { SLUG_TO_MIGRATION_ENTITY } from "@/types/migration";
+import { useAccessStore } from "@/stores/access";
+
+const access = useAccessStore();
 
 const route = useRoute();
 const router = useRouter();
@@ -55,7 +58,7 @@ function openRow(row: { id: string }): void {
           :module="tallySource.module"
           :entity="tallySource.entity"
         />
-        <button
+        <button v-if="access.canOpen(`/m/${doctype}/new`)"
           class="rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-white hover:opacity-90"
           @click="openNew"
         >

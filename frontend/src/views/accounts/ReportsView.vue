@@ -13,6 +13,7 @@ import { api } from "@/api/client";
 import InfoTip from "@/components/shared/InfoTip.vue";
 import ReportTable from "@/components/shared/ReportTable.vue";
 import { useAccountsStore } from "@/stores/accounts";
+import { useAccessStore } from "@/stores/access";
 import { useCompanyCurrency } from "@/composables/useCompanyCurrency";
 import { formatCurrency, formatNumber } from "@/utils/format";
 import type { AccountNode, ErrorEnvelope, ListResponse } from "@/types/core";
@@ -34,13 +35,16 @@ import type {
   StatementRow,
   TrialBalanceRow,
 } from "@/types/accounts";
-import { FIN_BY_KEY, FIN_GROUPS, FIN_REPORTS, type FinTab } from "./financialReportCatalog";
+import { FIN_BY_KEY, FIN_GROUPS, FIN_REPORTS, type FinReport, type FinTab } from "./financialReportCatalog";
 
 type Row = Record<string, unknown>;
 
 const route = useRoute();
 const router = useRouter();
 const store = useAccountsStore();
+const access = useAccessStore();
+// Only the reports this person may run (each report's API checks `report` on one doctype).
+const mayRun = (r: FinReport): boolean => access.can(r.needs, "report");
 const companyCurrency = useCompanyCurrency();
 
 // Local calendar dates (toISOString() would hand an Indian user yesterday's date before 05:30).
@@ -615,7 +619,7 @@ const menu = computed(() => {
   const q = menuSearch.value.trim().toLowerCase();
   const match = (r: (typeof FIN_REPORTS)[number]) =>
     !q || r.label.toLowerCase().includes(q) || r.summary.toLowerCase().includes(q) || r.group.toLowerCase().includes(q);
-  return FIN_GROUPS.map((g) => ({ group: g, reports: FIN_REPORTS.filter((r) => r.group === g && match(r)) })).filter(
+  return FIN_GROUPS.map((g) => ({ group: g, reports: FIN_REPORTS.filter((r) => r.group === g && match(r) && mayRun(r)) })).filter(
     (g) => g.reports.length,
   );
 });
@@ -627,7 +631,8 @@ function applyRoute(): void {
   if (route.name !== "reports") return; // leaving the page — don't fire a report on the way out
   const q = route.query;
   const t = str(q.tab);
-  const next: FinTab = t in FIN_BY_KEY ? (t as FinTab) : DEFAULT_TAB;
+  let next: FinTab = t in FIN_BY_KEY ? (t as FinTab) : DEFAULT_TAB;
+  if (!mayRun(FIN_BY_KEY[next])) next = FIN_REPORTS.find(mayRun)?.key ?? next;
   if (next !== tab.value) {
     collapsed.value = new Set();
     groupsOnly.value = false;
@@ -661,8 +666,8 @@ onMounted(async () => {
   } catch {
     fiscalYears.value = [];
   }
-  await store.fetchAccounts();
-  await store.fetchCostCenters();
+  // Pickers someone may not read (a sales user and the chart of accounts) stay empty; the page still opens.
+  await Promise.allSettled([store.fetchAccounts(), store.fetchCostCenters()]);
   try {
     cmTemplates.value = (await api.get("/contribution-margin/templates")).data;
   } catch {

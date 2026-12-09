@@ -8,6 +8,9 @@ import { useAccountsStore } from "@/stores/accounts";
 import { formatDate } from "@/utils/format";
 import StatusBadge from "@/components/shared/StatusBadge.vue";
 import type { ErrorEnvelope, ListResponse } from "@/types/core";
+import { useAccessStore } from "@/stores/access";
+
+const access = useAccessStore();
 
 interface SubscriptionRow {
   id: string;
@@ -160,7 +163,7 @@ onMounted(async () => {
           <RouterLink to="/m/subscription-plan" class="text-blue-600 hover:underline">Subscription Plan</RouterLink>.
         </p>
       </div>
-      <button class="btn-primary" @click="showForm = !showForm">
+      <button v-if="access.can('Subscription', 'create')" class="btn-primary" @click="showForm = !showForm">
         {{ showForm ? "Close" : "New Subscription" }}
       </button>
     </div>

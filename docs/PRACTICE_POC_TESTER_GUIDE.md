@@ -132,12 +132,20 @@ Tie-out and **Details**.
 | Profile | Can do |
 |---|---|
 | Partner | Everything: add and connect clients, manage the team, see every client |
-| Staff | Only the clients a partner assigns to them; they land on Practice when they sign in |
+| Practice manager | Sees every client and decides who works on which; opens a client once on its team; no Team or settings |
+| Staff | Only the clients assigned to them, at the level set for each; they land on Practice when they sign in |
+| Article | Like Staff, at View or Prepare only |
 
-**To assign staff:** open the client → **Details → Who works on this client** → tick → **Save team**.
-- Assigned staff can open that client's books and secretarial record.
+**To assign staff:** open the client → **Details → Who works on this client** → tick → pick a level →
+**Save team**. A partner or practice manager does this.
+- **View**: reads, prints and reports; changes nothing. **Prepare**: enters drafts; cannot submit,
+  cancel or amend. **Full**: everything the client's access allows.
+- Assigned staff can open that client's books and secretarial record at that level.
 - Staff taken off lose access straight away.
-- For a *connected* business, the business sees your staff's names under Advisors.
+- For a *connected* business, the level never goes beyond what the business granted, and the
+  business sees your people's names and levels under Advisors.
+- Walk-through with demo logins: [ACCESS_MANAGEMENT_DEMO_GUIDE.md](ACCESS_MANAGEMENT_DEMO_GUIDE.md)
+  A18–A22.
 
 **Reset password** on the Team page works as for a business.
 

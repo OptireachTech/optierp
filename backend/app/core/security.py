@@ -139,6 +139,9 @@ class CurrentUser:
         self.acting_company_id: uuid.UUID | None = (
             uuid.UUID(payload["acting_company_id"]) if payload.get("acting_company_id") else None
         )
+        # Areas where an owner limited this person to their own documents (plan §20); set per
+        # request by get_tenant_db.
+        self.own_documents: list[str] = []
 
 
 async def get_current_user(
@@ -193,7 +196,30 @@ async def get_tenant_db(
     request.state.current_user = current_user
     request.state.acting_company_id = current_user.acting_company_id
     await set_company_context(db, current_user.company_id)
+    await _apply_document_scope(db, current_user)
     return db
+
+
+async def _apply_document_scope(db: AsyncSession, current_user: CurrentUser) -> None:
+    """Own documents only (plan §20): limit the session to the user's own documents in the
+    areas an owner set for them here. Owners are never limited. One small read per request,
+    after the tenant is set (``member_document_scopes`` is company-isolated)."""
+    from sqlalchemy import select
+
+    from app.core.database import set_document_scope
+    from app.core.document_scopes import own_only_setting
+    from app.core.permissions import SUPERUSER_ROLE
+    from app.models.core import MemberDocumentScope
+
+    if current_user.company_id is None or SUPERUSER_ROLE in (current_user.roles or []):
+        return
+    areas = (await db.scalars(select(MemberDocumentScope.area).where(
+        MemberDocumentScope.company_id == current_user.company_id,
+        MemberDocumentScope.user_id == current_user.id,
+    ))).all()
+    current_user.own_documents = sorted(areas)
+    if areas:
+        await set_document_scope(db, current_user.id, own_only_setting(set(areas)))
 
 
 def get_refresh_token_from_cookie(request: Request) -> str:

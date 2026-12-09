@@ -8,6 +8,9 @@ import { formatCurrency } from "@/utils/format";
 import { api } from "@/api/client";
 import type { AccountNode, ErrorEnvelope, ListResponse } from "@/types/core";
 import type { Budget, FiscalYearInfo } from "@/types/accounts";
+import { useAccessStore } from "@/stores/access";
+
+const access = useAccessStore();
 
 const store = useAccountsStore();
 
@@ -111,7 +114,7 @@ onMounted(async () => {
           Submitted budgets stop or warn on expense postings beyond the cap.
         </p>
       </div>
-      <button class="btn-primary" @click="showForm = !showForm">
+      <button v-if="access.can('Budget', 'create')" class="btn-primary" @click="showForm = !showForm">
         {{ showForm ? "Close" : "New Budget" }}
       </button>
     </div>

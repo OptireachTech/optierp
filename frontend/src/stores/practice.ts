@@ -287,6 +287,9 @@ export async function clientTeam(clientId: string): Promise<ClientTeamMember[]> 
   return (await api.get<ClientTeamMember[]>(`/practice/clients/${clientId}/team`)).data;
 }
 
-export async function setClientTeam(clientId: string, userIds: string[]): Promise<ClientTeamMember[]> {
-  return (await api.put<ClientTeamMember[]>(`/practice/clients/${clientId}/team`, { user_ids: userIds })).data;
+export async function setClientTeam(
+  clientId: string,
+  members: { user_id: string; access_level: string }[],
+): Promise<ClientTeamMember[]> {
+  return (await api.put<ClientTeamMember[]>(`/practice/clients/${clientId}/team`, { members })).data;
 }

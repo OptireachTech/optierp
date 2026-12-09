@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.core.database import async_session_factory  # noqa: E402
+from app.core.permission_catalogue import CATALOGUE  # noqa: E402
 from app.core.security import hash_password  # noqa: E402
 from app.models.core import (  # noqa: E402
     Country,
@@ -35,6 +36,7 @@ from app.registry import REGISTRY  # noqa: E402 — descriptor-declared default 
 from app.services.system_actor import SYSTEM_ACTOR_EMAIL, SYSTEM_ACTOR_FULL_NAME  # noqa: E402
 
 SEED_DIR = Path(__file__).resolve().parent.parent / "data" / "seeds"
+ROLE_CLASSIFICATION_FIELDS = ("kind", "module", "level", "assignable")
 
 # Default permission matrix: (role, doctype, allowed actions).
 # Extended by later modules as their doctypes are migrated.
@@ -83,6 +85,72 @@ _CS_TRAINEE = ["read", "report"]
 # engagement projections and are created/destroyed by the grant lifecycle — never
 # assigned by hand. `can_read` and nothing else, by construction: there is no code
 # path that could turn a delegated grant into write access on the books.
+_PREREQUISITE_READS: list[tuple[str, str, list[str]]] = [
+    (role, doctype, ["read"])
+    for role, doctypes in (
+        # Delivery Note / Purchase Receipt pick a customer or supplier, address and contact.
+        ("Stock User", ("Customer", "Supplier", "Address", "Contact")),
+        ("Stock Manager", ("Customer", "Supplier", "Address", "Contact")),
+        # BOM, Work Order, Production Plan, Subcontract Job pick items, warehouses, suppliers,
+        # and a Work Order its operating cost account.
+        ("Manufacturing Manager", ("Item", "Warehouse", "Supplier", "Account")),
+        # The Customer / Supplier forms pick a group and a territory.
+        ("Accounts Manager", ("Customer Group", "Territory", "Supplier Group")),
+        # Baseline (permission_catalogue.BASELINE_READ): every assignable role reads the company.
+        *(
+            (role, ("Company",))
+            for role in (
+                "Stock Manager", "Stock User", "Purchase Manager", "Purchase User", "Sales Manager",
+                "Sales User", "Manufacturing Manager", "Company Secretary", "CS Associate", "CS Trainee",
+                "Compliance Reviewer", "Practice Staff",
+            )
+        ),
+    )
+    for doctype in doctypes
+]
+
+# Phase 1 (migration 0130, docs/USER_AND_ACCESS_MANAGEMENT_PLAN.md §5): the shop-floor half of the
+# manufacturing pair. Enters and submits work orders, job cards, stock entries and inspections;
+# reads BOMs, plans and subcontract jobs; cancels, amends and sets up nothing (the Manager does).
+_MANUFACTURING_USER_PERMISSIONS: list[tuple[str, str, list[str]]] = [
+    *[("Manufacturing User", dt, _ACCOUNTS_TXN_USER)
+      for dt in ("Work Order", "Job Card", "Stock Entry", "Quality Inspection")],
+    *[("Manufacturing User", dt, ["read", "report", "print"])
+      for dt in ("BOM", "Production Plan", "Subcontract Job")],
+    *[("Manufacturing User", dt, ["read", "report"]) for dt in ("Routing", "Operation", "Workstation")],
+    *[("Manufacturing User", dt, ["read"]) for dt in ("Item", "Warehouse", "Account", "Company")],
+]
+
+# Viewer (migration 0130): reads and prints every business record, changes nothing. No PII or
+# restricted fields (masked), no export, nothing secretarial, practice or administrative.
+# Phase 4 (migration 0132, docs/USER_AND_ACCESS_MANAGEMENT_PLAN.md §8): the firm's own roles. A
+# Practice Manager sees every client and assigns staff through two permission-only doctypes
+# (services/practice/assignments.can_see_all / can_assign); an Article works on assigned clients
+# at View or Prepare. Partners stay System Manager.
+_PRACTICE_FIRM_PERMISSIONS: list[tuple[str, str, list[str]]] = [
+    ("Practice Manager", "Practice Client", ["read", "write", "report"]),
+    ("Practice Manager", "Client Assignment", ["read", "write"]),
+    ("Practice Manager", "All Practice Clients", ["read"]),
+    ("Practice Manager", "Company", ["read"]),
+    ("Practice Article", "Practice Client", ["read", "write", "report"]),
+    ("Practice Article", "Company", ["read"]),
+]
+
+VIEWER_MODULES = ("selling", "buying", "stock", "manufacturing", "accounting", "taxation", "assets")
+_VIEWER_SETUP_READS = ("Company", "Currency", "Address", "Contact")
+
+
+def viewer_permissions() -> list[tuple[str, str, list[str]]]:
+    """Viewer's rows, from the catalogue: a doctype added to a business module is readable by a
+    Viewer on new databases without another rule (existing ones need a migration)."""
+    rows = [
+        ("Viewer", e.doctype, ["read", "report", "print"] if e.submittable else ["read", "report"])
+        for e in sorted(CATALOGUE.values(), key=lambda e: e.doctype)
+        if e.module in VIEWER_MODULES
+    ]
+    return [*rows, *(("Viewer", dt, ["read"]) for dt in _VIEWER_SETUP_READS)]
+
+
 _LEDGER_DOCTYPES = ("GL Entry", "Journal Entry", "Sales Invoice", "Purchase Invoice")
 _REPORT_DOCTYPES = ("Account", "Cost Center", "Fiscal Year")
 _BANKING_DOCTYPES = ("Bank Account", "Bank Transaction", "Payment Entry")
@@ -346,6 +414,13 @@ DEFAULT_PERMISSIONS: list[tuple[str, str, list[str]]] = [
     ("Purchase Manager", "Data Migration", ["read", "report"]),
     # Module 13 — Company Secretarial & Governance.
     *_SECRETARIAL_PERMISSIONS,
+    # Prerequisite reads (migration 0129, app/core/permission_catalogue.py `needs_read`): a role
+    # that can raise a document must be able to read the masters its form picks from. Read
+    # only; PII fields stay masked (no can_read_pii).
+    *_PREREQUISITE_READS,
+    *_MANUFACTURING_USER_PERMISSIONS,
+    *viewer_permissions(),
+    *_PRACTICE_FIRM_PERMISSIONS,
 ]
 
 
@@ -369,10 +444,16 @@ async def seed_masters(db: AsyncSession) -> None:
         if row["uom_name"] not in existing_uoms:
             db.add(UOM(**row))
 
-    existing_roles = set((await db.execute(select(Role.name))).scalars().all())
+    existing_roles = {r.name: r for r in (await db.execute(select(Role))).scalars().all()}
     for row in _load("roles.json"):
-        if row["name"] not in existing_roles:
+        role = existing_roles.get(row["name"])
+        if role is None:
             db.add(Role(**row))
+        else:
+            # The classification is the product's, not the tenant's: keep it in step with
+            # roles.json on every seed (migration 0129 set it on existing databases).
+            for key in ROLE_CLASSIFICATION_FIELDS:
+                setattr(role, key, row[key])
     await db.flush()
 
     await _seed_hsn_codes(db)
@@ -528,10 +609,17 @@ _PERMISSION_FLAGS = (
 # Return work is a service of its own for an outside advisor (Phase 3): the bookkeeping rung
 # never mirrors it, and each return has a delegated role of its own.
 _RETURN_DOCTYPES = frozenset({"GST Return", "TDS Return", "Income Tax Computation"})
+# Phase 4 (migration 0132): the lower per-client levels. *Prepare* enters drafts (no submit,
+# cancel, amend or delete); *View* reads, prints and reports.
+_UNDO_FLAGS = frozenset({"can_submit", "can_cancel", "can_amend", "can_delete"})
 _ROLE_MIRRORS: tuple[tuple[str, tuple[str, ...], frozenset[str], frozenset[str]], ...] = (
     ("Practice Accountant", _ACCOUNTING_WORK_SOURCES, frozenset({"can_read_restricted"}), frozenset()),
     ("Delegated CA Bookkeeping", _ACCOUNTING_WORK_SOURCES, frozenset({"can_delete", "can_read_restricted"}),
      _RETURN_DOCTYPES),
+    ("Practice Preparer", _ACCOUNTING_WORK_SOURCES, _UNDO_FLAGS | {"can_read_restricted"}, frozenset()),
+    ("Practice Viewer", _ACCOUNTING_WORK_SOURCES,
+     _UNDO_FLAGS | {"can_read_restricted", "can_write", "can_create", "can_email"}, frozenset()),
+    ("Delegated CA Preparer", _ACCOUNTING_WORK_SOURCES, _UNDO_FLAGS | {"can_read_restricted"}, _RETURN_DOCTYPES),
 )
 
 
@@ -554,6 +642,30 @@ async def _mirror_role(
     for doctype, flags in union.items():
         if flags:
             await _grant(db, target, doctype, [f.removeprefix("can_") for f in flags])
+
+
+def seed_permission_matrix() -> dict[str, dict[str, set[str]]]:
+    """``{role: {doctype: {action, ...}}}`` exactly as ``seed_permissions`` would write the
+    global rows on an empty database, without one: the default list, the descriptors' own
+    permissions, then the mirrors. Actions include the field gates ``read_pii`` /
+    ``read_restricted``. For tests (tests/unit/test_permission_catalogue.py)."""
+    matrix: dict[str, dict[str, set[str]]] = {}
+
+    def grant(role: str, doctype: str, actions) -> None:
+        matrix.setdefault(role, {}).setdefault(doctype, set()).update(actions)
+
+    for role, doctype, actions in DEFAULT_PERMISSIONS:
+        grant(role, doctype, actions)
+    for descriptor in REGISTRY.values():
+        for role, actions in descriptor.permissions.items():
+            grant(role, descriptor.permission_name, actions)
+    for target, sources, drop, skip in _ROLE_MIRRORS:
+        dropped = {f.removeprefix("can_") for f in drop}
+        for source in sources:
+            for doctype, actions in matrix.get(source, {}).items():
+                if doctype not in skip and actions - dropped:
+                    grant(target, doctype, actions - dropped)
+    return matrix
 
 
 async def seed_permissions(db: AsyncSession) -> None:
@@ -634,6 +746,14 @@ async def main() -> None:
         else:
             print("No --admin-email/--admin-password given — skipping admin creation")
         await db.commit()
+    # A release that added a doctype to a built-in role reaches each company's own copy of it
+    # (docs/USER_AND_ACCESS_MANAGEMENT_PLAN.md §6.3). Its own session: it sets each company's
+    # RLS context in turn.
+    from app.services.role_customisation import sync_all  # noqa: PLC0415
+
+    async with async_session_factory() as db:
+        for result in await sync_all(db):
+            print(f"Customised {result.role} in company {result.company_id}: added {', '.join(result.added)}")
     print("Seeding complete.")
 
 

@@ -9,6 +9,9 @@ import { formatQty } from "@/utils/format";
 import StatusBadge from "@/components/shared/StatusBadge.vue";
 import type { ErrorEnvelope, ListResponse } from "@/types/core";
 import type { BomListItem, ManufacturingSettings, WorkOrderListItem } from "@/types/manufacturing";
+import { useAccessStore } from "@/stores/access";
+
+const access = useAccessStore();
 
 interface WarehouseOpt { id: string; warehouse_name: string; is_group?: boolean }
 interface AccountOpt { value: string; label: string }
@@ -114,7 +117,7 @@ onMounted(async () => {
           Order consumes the raw materials and produces the finished good into stock at its input cost.
         </p>
       </div>
-      <button class="btn-primary" @click="showForm = !showForm">
+      <button v-if="access.can('Work Order', 'create')" class="btn-primary" @click="showForm = !showForm">
         {{ showForm ? "Close" : "New Work Order" }}
       </button>
     </div>

@@ -7,6 +7,9 @@ import { formatDate } from "@/utils/format";
 import StatusBadge from "@/components/shared/StatusBadge.vue";
 import type { ErrorEnvelope, ListResponse } from "@/types/core";
 import type { ManufacturingSettings, ProductionPlanListItem } from "@/types/manufacturing";
+import { useAccessStore } from "@/stores/access";
+
+const access = useAccessStore();
 
 interface WarehouseOpt { id: string; warehouse_name: string; is_group?: boolean }
 
@@ -90,7 +93,7 @@ onMounted(async () => {
           Pull demand from Sales Orders, propose Work Orders and Material Requests for shortfalls.
         </p>
       </div>
-      <button class="btn-primary" @click="showForm = !showForm">
+      <button v-if="access.can('Production Plan', 'create')" class="btn-primary" @click="showForm = !showForm">
         {{ showForm ? "Close" : "New Production Plan" }}
       </button>
     </div>

@@ -6,11 +6,20 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ValidationError
+from app.core.permissions import require_any_permission
 from app.core.security import CurrentUser, get_current_user, get_tenant_db
 from app.schemas.ocr import OcrExtractRequest, OcrExtractResponse, OcrStatusResponse
 from app.services import ocr as ocr_service
 
 router = APIRouter(prefix="/ocr", tags=["core: ocr"])
+
+_OCR_DOCUMENTS = tuple(
+    (doctype, "create")
+    for doctype in (
+        "Sales Invoice", "Purchase Invoice", "Quotation", "Sales Order", "Supplier Quotation",
+        "Purchase Order", "Delivery Note", "Purchase Receipt",
+    )
+)
 
 
 @router.get(
@@ -37,7 +46,9 @@ async def ocr_status(
 )
 async def extract(
     payload: OcrExtractRequest,
-    current_user: Annotated[CurrentUser, Depends(get_current_user)],
+    # Fills the item rows of a document being created, so only someone who may create one of
+    # the documents the scan button is on (frontend DataEntry.vue) may spend the vision API.
+    current_user: Annotated[CurrentUser, Depends(require_any_permission(*_OCR_DOCUMENTS))],
     db: Annotated[AsyncSession, Depends(get_tenant_db)],
 ) -> OcrExtractResponse:
     company_id = current_user.company_id

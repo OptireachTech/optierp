@@ -215,14 +215,15 @@ async def get_client(db: AsyncSession, client_id: uuid.UUID, user: CurrentUser) 
 async def list_clients(
     db: AsyncSession, user: CurrentUser, *, search: str | None = None, status: str | None = None
 ) -> list[PracticeClient]:
-    """A partner sees every client; staff see the clients assigned to them. Accepted
-    connections appear here on their own (``connections.sync_connected``)."""
+    """Partners and practice managers see every client; staff and articles see the clients
+    assigned to them. Accepted connections appear here on their own
+    (``connections.sync_connected``)."""
     from app.services.practice import assignments, connections  # noqa: PLC0415
 
     firm_id = _firm_id(user)
     await connections.sync_connected(db, firm_id, user)
     stmt = select(PracticeClient).where(PracticeClient.company_id == firm_id, PracticeClient.relationship != "self")
-    if not await assignments.is_partner(db, user, firm_id):
+    if not await assignments.can_see_all(db, user, firm_id):
         stmt = stmt.where(PracticeClient.id.in_(await assignments.assigned_client_ids(db, firm_id, user.id)))
     if search:
         stmt = stmt.where(func.lower(PracticeClient.client_name).contains(search.lower()))
@@ -287,6 +288,10 @@ async def open_targets(db: AsyncSession, client: PracticeClient, user: CurrentUs
     from app.services.practice import assignments  # noqa: PLC0415
 
     await assignments.ensure_partner_books_access(db, client, user)
+    if (client.relationship != "self" and not await assignments.is_partner(db, user, client.company_id)
+            and client.id not in await assignments.assigned_client_ids(db, client.company_id, user.id)):
+        # A practice manager sees every client but works on the ones they are on.
+        raise ValidationError("Add yourself to this client's team to open its records")
     secretarial_company_id = None
     if client.secretarial_entity_id is not None:
         if client.relationship == "connected" and client.engagement_id is not None:

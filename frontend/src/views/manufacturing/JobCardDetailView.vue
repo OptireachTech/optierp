@@ -2,12 +2,14 @@
 // Job Card detail — start/stop time logs and record completed qty.
 import { computed, onMounted, ref } from "vue";
 import { api } from "@/api/client";
+import { useAccessStore } from "@/stores/access";
 import { formatDate, formatQty } from "@/utils/format";
 import StatusBadge from "@/components/shared/StatusBadge.vue";
 import type { ErrorEnvelope } from "@/types/core";
 import type { JobCardDetail } from "@/types/manufacturing";
 
 const props = defineProps<{ id: string }>();
+const access = useAccessStore();
 
 const jc = ref<JobCardDetail | null>(null);
 const busy = ref(false);
@@ -18,11 +20,13 @@ const completeQty = ref<number>(0);
 const canStart = computed(
   () => !!jc.value && jc.value.status !== "Completed" && jc.value.status !== "Cancelled"
     && jc.value.docstatus !== 2
-    && !jc.value.time_logs.some((t) => !t.to_time),
+    && !jc.value.time_logs.some((t) => !t.to_time)
+    && access.can("Job Card", "write"),
 );
 const canComplete = computed(
   () => !!jc.value && jc.value.status !== "Completed" && jc.value.status !== "Cancelled"
-    && jc.value.docstatus !== 2,
+    && jc.value.docstatus !== 2
+    && access.can("Job Card", "write"),
 );
 
 async function refresh(): Promise<void> {
@@ -111,7 +115,7 @@ onMounted(refresh);
         </RouterLink>
         <button v-if="canStart" class="btn-primary" :disabled="busy" @click="start">Start</button>
         <button
-          v-if="jc.docstatus !== 2 && jc.status !== 'Cancelled' && Number(jc.total_completed_qty) === 0"
+          v-if="jc.docstatus !== 2 && jc.status !== 'Cancelled' && Number(jc.total_completed_qty) === 0 && access.can('Job Card', 'cancel')"
           class="rounded-md border border-red-200 px-3 py-1.5 text-sm font-medium text-red-600 hover:bg-red-50"
           :disabled="busy"
           @click="cancel"

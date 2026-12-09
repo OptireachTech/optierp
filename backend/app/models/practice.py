@@ -18,7 +18,7 @@ from __future__ import annotations
 import uuid
 from datetime import date, datetime
 
-from sqlalchemy import Date, ForeignKey, String, Text, UniqueConstraint, text
+from sqlalchemy import CheckConstraint, Date, ForeignKey, String, Text, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import JSONB, TIMESTAMP, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -62,11 +62,19 @@ class PracticeClient(Base, DocumentMixin, CompanyScopedMixin):
     progress_total: Mapped[int] = mapped_column(nullable=False, server_default=text("0"))
 
 
+ACCESS_LEVELS = ("view", "prepare", "full")
+
+
 class PracticeClientMember(Base, DocumentMixin, CompanyScopedMixin):
-    """A practice staff member assigned to work on a client (section 12.3)."""
+    """A practice staff member assigned to work on a client (section 12.3), at a level
+    (docs/USER_AND_ACCESS_MANAGEMENT_PLAN.md §8, migration 0132): ``view``, ``prepare`` or
+    ``full``. What each level projects is in ``services/practice/assignments.py``."""
 
     __tablename__ = "practice_client_members"
-    __table_args__ = (UniqueConstraint("practice_client_id", "user_id", name="uq_practice_client_member"),)
+    __table_args__ = (
+        UniqueConstraint("practice_client_id", "user_id", name="uq_practice_client_member"),
+        CheckConstraint("access_level IN ('view', 'prepare', 'full')", name="ck_practice_client_member_level"),
+    )
 
     practice_client_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("practice_clients.id", ondelete="CASCADE"), nullable=False
@@ -74,6 +82,7 @@ class PracticeClientMember(Base, DocumentMixin, CompanyScopedMixin):
     user_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
     )
+    access_level: Mapped[str] = mapped_column(String(10), nullable=False, server_default=text("'full'"))
 
 
 class PracticeChecklistResult(Base, DocumentMixin, CompanyScopedMixin):

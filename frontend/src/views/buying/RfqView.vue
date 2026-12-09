@@ -4,6 +4,7 @@
 import { onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import DataTable, { type Column } from "@/components/shared/DataTable.vue";
+import OwnDocumentsNote from "@/components/shared/OwnDocumentsNote.vue";
 import ItemSelect from "@/components/shared/ItemSelect.vue";
 import PaginationFooter from "@/components/shared/PaginationFooter.vue";
 import StatusBadge from "@/components/shared/StatusBadge.vue";
@@ -292,6 +293,7 @@ onMounted(async () => {
           </div>
         </div>
       </div>
+      <OwnDocumentsNote :area="'buying'" />
       <DataTable :columns="rfqColumns" :rows="rfqList.items.value" :loading="rfqList.loading.value" :error="rfqList.error.value"
                  @row-click="openRfq">
         <template #cell-name="{ row }">

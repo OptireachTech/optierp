@@ -4,6 +4,7 @@
 import { onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import DataTable, { type Column } from "@/components/shared/DataTable.vue";
+import OwnDocumentsNote from "@/components/shared/OwnDocumentsNote.vue";
 import PaginationFooter from "@/components/shared/PaginationFooter.vue";
 import StatusBadge from "@/components/shared/StatusBadge.vue";
 import { useList } from "@/composables/useList";
@@ -11,6 +12,9 @@ import { api } from "@/api/client";
 import { formatDate, formatQty } from "@/utils/format";
 import type { ErrorEnvelope } from "@/types/core";
 import type { MaterialRequestListItem } from "@/types/stock";
+import { useAccessStore } from "@/stores/access";
+
+const access = useAccessStore();
 
 const router = useRouter();
 const route = useRoute();
@@ -64,7 +68,7 @@ onMounted(fetchList);
         <h1 class="text-xl font-semibold text-gray-900">Material Requests</h1>
         <p class="text-sm text-gray-500">{{ total }} total</p>
       </div>
-      <button class="btn-primary" @click="router.push('/material-requests/new')">New Request</button>
+      <button v-if="access.can('Material Request', 'create')" class="btn-primary" @click="router.push('/material-requests/new')">New Request</button>
     </div>
 
     <div v-if="createdNotice"
@@ -74,6 +78,7 @@ onMounted(fetchList);
     </div>
     <p v-if="error" class="mb-2 text-sm text-red-600">{{ error.detail }}</p>
 
+    <OwnDocumentsNote :area="'buying'" />
     <DataTable :error="listError" :columns="columns" :rows="items" :loading="loading">
       <template #cell-name="{ row }">
         <button class="font-medium text-primary hover:underline" @click="open(row)">{{ row.name }}</button>

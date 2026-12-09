@@ -3,12 +3,14 @@
 import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { api } from "@/api/client";
+import { useAccessStore } from "@/stores/access";
 import { formatCurrency, formatDate, formatQty } from "@/utils/format";
 import StatusBadge from "@/components/shared/StatusBadge.vue";
 import type { ErrorEnvelope } from "@/types/core";
 import type { SubcontractJobDetail } from "@/types/manufacturing";
 
 const props = defineProps<{ id: string }>();
+const access = useAccessStore();
 const router = useRouter();
 
 const job = ref<SubcontractJobDetail | null>(null);
@@ -24,20 +26,23 @@ const recvDate = ref(today);
 const showSend = ref(false);
 const showRecv = ref(false);
 
-const canSubmit = computed(() => job.value?.docstatus === 0);
+const canSubmit = computed(() => job.value?.docstatus === 0 && access.can("Subcontract Job", "submit"));
 const canCancel = computed(
   () =>
     job.value?.docstatus === 1 &&
     Number(job.value.sent_qty) === 0 &&
-    Number(job.value.received_qty) === 0,
+    Number(job.value.received_qty) === 0 &&
+    access.can("Subcontract Job", "cancel"),
 );
 const canSend = computed(
-  () => job.value?.docstatus === 1 && Number(job.value.sent_qty) < Number(job.value.qty),
+  () => job.value?.docstatus === 1 && Number(job.value.sent_qty) < Number(job.value.qty)
+    && access.can("Subcontract Job", "write"),
 );
 const canRecv = computed(
   () =>
     job.value?.docstatus === 1 &&
-    Number(job.value.sent_qty) > Number(job.value.received_qty),
+    Number(job.value.sent_qty) > Number(job.value.received_qty) &&
+    access.can("Subcontract Job", "write"),
 );
 
 async function load(): Promise<void> {

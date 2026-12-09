@@ -2,20 +2,22 @@
 import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { api } from "@/api/client";
+import { useAccessStore } from "@/stores/access";
 import { formatDate, formatQty } from "@/utils/format";
 import StatusBadge from "@/components/shared/StatusBadge.vue";
 import type { ErrorEnvelope } from "@/types/core";
 import type { QualityInspectionDetail } from "@/types/manufacturing";
 
 const props = defineProps<{ id: string }>();
+const access = useAccessStore();
 const router = useRouter();
 const qi = ref<QualityInspectionDetail | null>(null);
 const error = ref<ErrorEnvelope | null>(null);
 const notice = ref<string | null>(null);
 const busy = ref(false);
 
-const canSubmit = computed(() => qi.value?.docstatus === 0);
-const canCancel = computed(() => qi.value?.docstatus === 1);
+const canSubmit = computed(() => qi.value?.docstatus === 0 && access.can("Quality Inspection", "submit"));
+const canCancel = computed(() => qi.value?.docstatus === 1 && access.can("Quality Inspection", "cancel"));
 
 async function load(): Promise<void> {
   error.value = null;

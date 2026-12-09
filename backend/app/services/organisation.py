@@ -28,13 +28,22 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import get_settings
 from app.core.database import set_company_context
 from app.core.exceptions import DuplicateError, PermissionDeniedError, ValidationError
-from app.core.permissions import is_platform_admin
+from app.core.permission_catalogue import CATALOGUE, MODULES, doctypes_in
+from app.core.permissions import SUPERUSER_ROLE, effective_permissions, is_platform_admin
 from app.core.security import CurrentUser, hash_password
-from app.models.core import Company, SystemSetting, User, UserRole
+from app.models.core import Company, Role, SystemSetting, User, UserRole
+from app.registry import REGISTRY
 from app.models.practice import PracticeClient, PracticeClientMember
 from app.schemas.core import CompanyCreate, SystemSettingUpsert, UserCreate
 from app.schemas.organisation import (
+    AccessModuleOut,
+    AccessOptionsOut,
     AccessProfileOut,
+    AccessRoleOut,
+    DoctypeAccessOut,
+    MemberAccessOut,
+    ModuleAccessOut,
+    MyAccessOut,
     OrganisationOut,
     SignupIn,
     TeamMemberIn,
@@ -47,6 +56,7 @@ from app.services import module_flags as module_flags_service
 from app.services import settings as settings_service
 from app.services import user as user_service
 from app.services.audit import log_audit
+from app.services.document_scope import scopes_in
 from app.services.secretarial.engagement import ALL_DELEGATED_ROLES
 
 ORG_KEY = "organisation_profile"
@@ -72,14 +82,37 @@ BUSINESS_PROFILES: tuple[Profile, ...] = (
             ("Accounts Manager", "Sales Manager", "Purchase Manager", "Stock Manager")),
     Profile("data_entry", "Data entry", "Enters invoices, payments, orders and stock; cannot cancel or set up.",
             ("Accounts User", "Sales User", "Purchase User", "Stock User")),
+    # Narrower presets (docs/USER_AND_ACCESS_MANAGEMENT_PLAN.md §5.3): one job each. A preset only
+    # fills in the Team grid; what is stored is the roles, which the owner can then adjust.
+    Profile("accounts_assistant", "Accounts assistant",
+            "Enters invoices, payments and journal entries; cannot cancel or set up.", ("Accounts User",)),
+    Profile("sales_executive", "Sales executive",
+            "Quotations and sales orders for customers; cannot cancel or set up.", ("Sales User",)),
+    Profile("purchase_executive", "Purchase executive",
+            "Material requests, quotations and purchase orders; cannot cancel or set up.", ("Purchase User",)),
+    Profile("store_keeper", "Store keeper",
+            "Receipts, deliveries, stock entries and counts; cannot cancel or set up.", ("Stock User",)),
+    Profile("production_supervisor", "Production supervisor",
+            "Plans and runs production (BOMs, work orders, job cards) and moves stock for it.",
+            ("Manufacturing Manager", "Stock User")),
+    Profile("production_operator", "Production operator",
+            "Works on the shop floor: work orders, job cards, stock entries, inspections.",
+            ("Manufacturing User",)),
     Profile("company_secretary", "Company secretary (in-house)",
             "Meetings, registers, filings and the compliance calendar.", ("Company Secretary",)),
+    Profile("viewer", "Viewer", "Reads and prints every business record; changes nothing.", ("Viewer",)),
 )
 PRACTICE_PROFILES: tuple[Profile, ...] = (
     Profile("partner", "Partner",
             "Adds clients, connects businesses, manages the team and sees every client.",
             ("System Manager",), admin=True),
-    Profile("staff", "Staff", "Works only on the clients a partner assigns.", ("Practice Staff",)),
+    Profile("manager", "Practice manager",
+            "Sees every client and decides who works on which; works on the clients they are on.",
+            ("Practice Manager",)),
+    Profile("staff", "Staff", "Works on the clients assigned to them, at the level set for each.",
+            ("Practice Staff",)),
+    Profile("article", "Article", "An article or trainee: works on assigned clients at View or Prepare only.",
+            ("Practice Article",)),
 )
 _ALL_PROFILE_ROLES = frozenset(r for p in (*BUSINESS_PROFILES, *PRACTICE_PROFILES) for r in p.roles)
 
@@ -124,6 +157,29 @@ def profile_of(org_type: str, roles: set[str]) -> Profile | None:
         if set(profile.roles) <= roles:
             return profile
     return None
+
+
+CUSTOM = "custom"
+
+
+def preset_key(org_type: str, roles: set[str]) -> str | None:
+    """What Team shows for a member: in a business, ``owner`` for anyone holding System Manager,
+    else the preset whose roles they hold exactly, else ``custom``. A practice keeps its
+    partner / staff profiles (its staff also hold roles their client assignments project)."""
+    if org_type in PRACTICE_TYPES:
+        profile = profile_of(org_type, roles)
+        return profile.key if profile else None
+    if SUPERUSER_ROLE in roles:
+        return "owner"
+    for profile in BUSINESS_PROFILES:
+        if set(profile.roles) == roles:
+            return profile.key
+    return CUSTOM if roles else None
+
+
+def _profile_out(p: Profile) -> AccessProfileOut:
+    return AccessProfileOut(key=p.key, label=p.label, description=p.description, roles=list(p.roles),
+                            admin=p.admin)
 
 
 # --- organisation profile --------------------------------------------------------
@@ -192,7 +248,7 @@ async def get_organisation(db: AsyncSession, user: CurrentUser) -> OrganisationO
         is_admin=bool(profile and profile.admin),
         acting_as_advisor=advisor,
         is_platform_admin=platform,
-        profiles=[AccessProfileOut(key=p.key, label=p.label, description=p.description) for p in profiles_for(kind)],
+        profiles=[_profile_out(p) for p in profiles_for(kind)],
         signup_open=settings.signup_enabled,
     )
 
@@ -384,19 +440,67 @@ async def list_team(db: AsyncSession, user: CurrentUser) -> list[TeamMemberOut]:
     from app.services import account_links  # noqa: PLC0415
 
     invites = await account_links.invite_states(db, company_id)
+    assignable = await _assignable_roles(db)
+    scoped = await scopes_in(db, company_id)
     out = []
     for u, roles in by_user.values():
         if not roles - DELEGATED_ROLES:
             continue  # an advisor from another firm: shown on Advisors, not here
-        profile = profile_of(kind, roles)
+        managed = _managed(kind, roles, assignable)
         out.append(
             TeamMemberOut(
-                user_id=u.id, full_name=u.full_name, email=u.email, profile=profile.key if profile else None,
-                is_active=u.is_active, is_me=u.id == user.id, assigned_clients=counts.get(u.id, 0),
-                invite_status=invites.get(u.id),
+                user_id=u.id, full_name=u.full_name, email=u.email, profile=preset_key(kind, managed),
+                roles=sorted(managed), is_active=u.is_active, is_me=u.id == user.id,
+                assigned_clients=counts.get(u.id, 0), invite_status=invites.get(u.id),
+                own_documents=scoped.get(u.id, []),
             )
         )
     return sorted(out, key=lambda m: (not m.is_me, m.full_name.lower()))
+
+
+# Roles the Team grid gives in a business: the owner role, a module's Manager / User, extras.
+_GRID_KINDS = frozenset({"owner", "module", "extra"})
+
+
+async def _assignable_roles(db: AsyncSession) -> dict[str, Role]:
+    rows = await db.scalars(select(Role).where(Role.assignable.is_(True), Role.disabled.is_(False)))
+    return {r.name: r for r in rows}
+
+
+def _managed(kind: str, roles: set[str], assignable: dict[str, Role]) -> set[str]:
+    """The roles here that Team manages: assignable ones. Delegated and projected roles come
+    from engagements and client assignments, and so does a practice staff member's CS Associate."""
+    from app.services.practice.assignments import STAFF_CS_ROLE  # noqa: PLC0415
+
+    managed = {r for r in roles if r in assignable and r not in DELEGATED_ROLES}
+    if kind in PRACTICE_TYPES:
+        managed.discard(STAFF_CS_ROLE)
+    return managed
+
+
+async def _wanted_roles(
+    db: AsyncSession, kind: str, profile_key: str | None, roles: list[str] | None
+) -> tuple[list[str], str, str]:
+    """The roles to give, and how to name them in an invitation: from a preset, or (a business
+    only) straight from the Team grid. Owner covers everything, so it is stored alone."""
+    if profile_key is not None:
+        profile = _profile(kind, profile_key)
+        return list(profile.roles), profile.label, profile.description
+    assert roles is not None
+    if kind in PRACTICE_TYPES:
+        raise ValidationError("A practice gives each member a profile: partner or staff", field="roles")
+    assignable = await _assignable_roles(db)
+    wanted = list(dict.fromkeys(roles))
+    refused = [r for r in wanted if r not in assignable or assignable[r].kind not in _GRID_KINDS]
+    if refused:
+        raise ValidationError(f"These roles cannot be given on Team: {', '.join(refused)}", field="roles")
+    if SUPERUSER_ROLE in wanted:
+        wanted = [SUPERUSER_ROLE]
+    key = preset_key(kind, set(wanted))
+    preset = next((p for p in BUSINESS_PROFILES if p.key == key), None)
+    if preset is not None:
+        return wanted, preset.label, preset.description
+    return wanted, "a team member", "Your access: " + ", ".join(wanted) + "."
 
 
 def _profile(kind: str, key: str) -> Profile:
@@ -413,7 +517,7 @@ async def add_member(db: AsyncSession, payload: TeamMemberIn, user: CurrentUser)
 
     company_id = await _require_admin(db, user)
     kind = await org_type(db, company_id)
-    profile = _profile(kind, payload.profile)
+    roles, label, note = await _wanted_roles(db, kind, payload.profile, payload.roles)
     if await db.scalar(select(User.id).where(func.lower(User.email) == payload.email.lower())):
         raise DuplicateError("Someone already has an account with this email", field="email")
     invite = payload.password is None
@@ -422,7 +526,7 @@ async def add_member(db: AsyncSession, payload: TeamMemberIn, user: CurrentUser)
         UserCreate(
             email=payload.email, first_name=payload.first_name, last_name=payload.last_name,
             password=account_links.unusable_password() if invite else payload.password,
-            default_company_id=company_id, roles=list(profile.roles),
+            default_company_id=company_id, roles=roles,
         ),
         user,
         scope=company_id,
@@ -432,14 +536,14 @@ async def add_member(db: AsyncSession, payload: TeamMemberIn, user: CurrentUser)
     assert member is not None
     sent: bool | None = None
     if invite:
-        sent = await account_links.send_team_invite(db, member, company_id, user, profile=profile.label,
-                                                    note=profile.description)
+        sent = await account_links.send_team_invite(db, member, company_id, user, profile=label, note=note)
     else:  # the admin chose this password, so the member must replace it
         member.must_change_password = True
     await db.commit()
     return TeamMemberOut(
-        user_id=created.id, full_name=created.full_name, email=created.email, profile=profile.key,
-        is_active=created.is_active, is_me=False, invite_status="pending" if invite else None, invite_sent=sent,
+        user_id=created.id, full_name=created.full_name, email=created.email,
+        profile=preset_key(kind, set(roles)), roles=sorted(roles), is_active=created.is_active, is_me=False,
+        invite_status="pending" if invite else None, invite_sent=sent,
     )
 
 
@@ -465,15 +569,16 @@ async def resend_invite(db: AsyncSession, member_id: uuid.UUID, user: CurrentUse
     if state is None:
         raise ValidationError("This person has already joined. Send a password reset link instead.")
     kind = await org_type(db, company_id)
-    profile = profile_of(kind, await _roles_here(db, member.id, company_id))
+    managed = _managed(kind, await _roles_here(db, member.id, company_id), await _assignable_roles(db))
+    profile = profile_of(kind, managed)
     sent = await account_links.send_team_invite(
         db, member, company_id, user, profile=profile.label if profile else "a team member",
         note=profile.description if profile else "",
     )
     await db.commit()
     return TeamMemberOut(user_id=member.id, full_name=member.full_name, email=member.email,
-                         profile=profile.key if profile else None, is_active=member.is_active, is_me=False,
-                         invite_status="pending", invite_sent=sent)
+                         profile=preset_key(kind, managed), roles=sorted(managed), is_active=member.is_active,
+                         is_me=False, invite_status="pending", invite_sent=sent)
 
 
 async def send_member_reset_link(
@@ -543,32 +648,128 @@ async def _admins(db: AsyncSession, company_id: uuid.UUID) -> set[uuid.UUID]:
 async def change_member(
     db: AsyncSession, member_id: uuid.UUID, payload: TeamMemberUpdate, user: CurrentUser
 ) -> TeamMemberOut:
+    """Give a member a preset or the roles from the Team grid. Replaces the roles Team manages;
+    roles projected by client assignments and delegated by engagements are left alone."""
     company_id = await _require_admin(db, user)
     kind = await org_type(db, company_id)
-    profile = _profile(kind, payload.profile)
+    wanted, _label, _note = await _wanted_roles(db, kind, payload.profile, payload.roles)
     roles = await _roles_here(db, member_id, company_id)
     if not roles - DELEGATED_ROLES:
         raise ValidationError("This person is not on your team")
     admins = await _admins(db, company_id)
-    if member_id in admins and not profile.admin and len(admins) <= 1:
+    if member_id in admins and SUPERUSER_ROLE not in wanted and len(admins) <= 1:
         raise ValidationError("Keep at least one owner or partner")
-    # Swap profile roles only; projected roles (assignments) are managed elsewhere.
+    assignable = await _assignable_roles(db)
+    # A practice swaps its profile roles only (its staff's CS Associate comes from assignments).
+    replaceable = _ALL_PROFILE_ROLES if kind in PRACTICE_TYPES else frozenset(assignable) - DELEGATED_ROLES
+    before = sorted(_managed(kind, roles, assignable))
     await db.execute(
         delete(UserRole).where(
-            UserRole.user_id == member_id, UserRole.company_id == company_id,
-            UserRole.role.in_(_ALL_PROFILE_ROLES),
+            UserRole.user_id == member_id, UserRole.company_id == company_id, UserRole.role.in_(replaceable),
         )
     )
-    for role in profile.roles:
+    for role in wanted:
         db.add(UserRole(user_id=member_id, role=role, company_id=company_id))
     await db.flush()
+    key = preset_key(kind, set(wanted))
     await log_audit(db, doctype="Team Member", document_id=member_id, action="UPDATE", user_id=user.id,
-                    company_id=company_id, data_after={"profile": profile.key})
+                    company_id=company_id, data_before={"roles": before},
+                    data_after={"profile": key, "roles": sorted(wanted)})
     await db.commit()
     member = await db.get(User, member_id)
     assert member is not None
-    return TeamMemberOut(user_id=member.id, full_name=member.full_name, email=member.email, profile=profile.key,
-                         is_active=member.is_active, is_me=member.id == user.id)
+    return TeamMemberOut(user_id=member.id, full_name=member.full_name, email=member.email, profile=key,
+                         roles=sorted(wanted), is_active=member.is_active, is_me=member.id == user.id)
+
+
+# --- access options and "what can they do" ---------------------------------------------
+
+
+def _role_out(role: Role | None) -> AccessRoleOut | None:
+    return AccessRoleOut(name=role.name, description=role.description, module=role.module) if role else None
+
+
+async def access_options(db: AsyncSession, user: CurrentUser) -> AccessOptionsOut:
+    """What the Team screen offers: the module grid (from the roles' classification), extra
+    roles and presets. A practice gets its profiles only."""
+    company_id = await _require_admin(db, user)
+    kind = await org_type(db, company_id)
+    presets = [_profile_out(p) for p in profiles_for(kind)]
+    if kind in PRACTICE_TYPES:
+        return AccessOptionsOut(grid=False, owner_role=SUPERUSER_ROLE, presets=presets)
+    assignable = await _assignable_roles(db)
+    cells = {(r.module, r.level): r for r in assignable.values() if r.kind == "module" and r.module and r.level}
+    flags = await module_flags_service.get_module_flags(db, company_id)
+    modules = [
+        AccessModuleOut(key=key, label=label, manager=_role_out(cells.get((key, "manager"))),
+                        user=_role_out(cells.get((key, "user"))), enabled=flags.get(key, True))
+        for key, label in MODULES.items()
+        if (key, "manager") in cells or (key, "user") in cells
+    ]
+    extras = sorted((r for r in assignable.values() if r.kind == "extra" and r.is_system), key=lambda r: r.name)
+    return AccessOptionsOut(grid=True, owner_role=SUPERUSER_ROLE, modules=modules,
+                            extra_roles=[AccessRoleOut(name=r.name, description=r.description, module=r.module)
+                                         for r in extras],
+                            presets=presets)
+
+
+_UNDO = frozenset({"cancel", "amend", "delete"})
+_ENTER = frozenset({"create", "write", "submit"})
+_FIELD_GATES = frozenset({"read_pii", "read_restricted"})
+
+
+def module_level(module: str, permissions: dict[str, set[str]]) -> str:
+    """How much of a module ``permissions`` open, in the words Team uses:
+
+    * ``manage``: can cancel, amend or delete something in it;
+    * ``enter``: can create, edit or submit;
+    * ``view``: reads its documents;
+    * ``lookup``: reads only its lists (masters) that other work picks from, e.g. a store
+      keeper reading customers for a Delivery Note;
+    * ``none``.
+    """
+    held = {d: permissions.get(d, set()) for d in doctypes_in(module)}
+    if any(actions & _UNDO for actions in held.values()):
+        return "manage"
+    if any(actions & _ENTER for actions in held.values()):
+        return "enter"
+    readable = {d for d, actions in held.items() if "read" in actions}
+    if not readable:
+        return "none"
+    documents = {d for d in held if CATALOGUE[d].submittable}
+    if documents and not documents & readable:
+        return "lookup"
+    return "view"
+
+
+async def member_access(db: AsyncSession, member_id: uuid.UUID, user: CurrentUser) -> MemberAccessOut:
+    """What a member can do here, module by module, from the roles they hold (an owner or
+    partner may ask about anyone on the team; anyone may ask about themselves)."""
+    if user.company_id is None:
+        raise ValidationError("No organisation is open")
+    company_id = user.company_id
+    if member_id != user.id and not await is_admin(db, user):
+        raise PermissionDeniedError("Only an owner or partner can see another member's access")
+    roles = await _roles_here(db, member_id, company_id)
+    member = await db.get(User, member_id) if roles - DELEGATED_ROLES else None
+    if member is None:
+        raise ValidationError("This person is not on your team")
+    owner = SUPERUSER_ROLE in roles
+    permissions = {} if owner else await effective_permissions(db, roles, company_id)
+    modules = []
+    for key, label in MODULES.items():
+        rows = [
+            DoctypeAccessOut(doctype=d, actions=sorted(permissions[d] - _FIELD_GATES))
+            for d in sorted(doctypes_in(key))
+            if permissions.get(d, set()) - _FIELD_GATES
+        ]
+        modules.append(ModuleAccessOut(module=key, label=label, level="full" if owner else module_level(key, permissions),
+                                       doctypes=rows))
+    return MemberAccessOut(
+        user_id=member.id, full_name=member.full_name, owner=owner, roles=sorted(roles), modules=modules,
+        sees_personal_data=sorted(d for d, actions in permissions.items() if "read_pii" in actions),
+        own_documents=(await scopes_in(db, company_id)).get(member.id, []),
+    )
 
 
 async def remove_member(db: AsyncSession, member_id: uuid.UUID, user: CurrentUser) -> None:
@@ -592,9 +793,41 @@ async def remove_member(db: AsyncSession, member_id: uuid.UUID, user: CurrentUse
     await db.flush()
     remaining = await db.scalar(select(func.count()).select_from(UserRole).where(UserRole.user_id == member_id))
     if not remaining:
+        # Access here already ends on their next request (get_tenant_db re-reads roles). An
+        # account left with no organisation at all is closed, and signed out everywhere.
+        from app.services import auth_sessions  # noqa: PLC0415
+
         member = await db.get(User, member_id)
         if member is not None:
             member.is_active = False
+            await auth_sessions.revoke_all_for_user(db, member_id, reason="removed_from_team")
     await log_audit(db, doctype="Team Member", document_id=member_id, action="DELETE", user_id=user.id,
                     company_id=company_id, data_after={"removed": True})
     await db.commit()
+
+
+async def my_access(db: AsyncSession, user: CurrentUser) -> MyAccessOut:
+    """The signed-in user's access in the open company, from the roles ``get_tenant_db``
+    re-read for this request (so it matches what the server will allow)."""
+    company_id = user.company_id
+    roles = set(user.roles or [])
+    owner = SUPERUSER_ROLE in roles
+    permissions = {} if owner else await effective_permissions(db, roles, company_id)
+    owners: list[str] = []
+    if company_id is not None:
+        rows = await db.scalars(
+            select(User)
+            .join(UserRole, UserRole.user_id == User.id)
+            .where(UserRole.company_id == company_id, UserRole.role == SUPERUSER_ROLE, User.is_active.is_(True))
+        )
+        owners = sorted({u.full_name for u in rows.unique()})
+    return MyAccessOut(
+        company_id=company_id,
+        is_owner=owner,
+        modules={key: "full" if owner else module_level(key, permissions) for key in MODULES},
+        doctypes={d: sorted(a - _FIELD_GATES) for d, a in sorted(permissions.items()) if a - _FIELD_GATES},
+        owners=owners,
+        masters={slug: d.permission_name for slug, d in sorted(REGISTRY.items())},
+        own_documents=list(getattr(user, "own_documents", []) or []),
+    )
+

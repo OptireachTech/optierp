@@ -11,6 +11,7 @@ from typing import Any
 from sqlalchemy import (
     BigInteger,
     Boolean,
+    CheckConstraint,
     Date,
     ForeignKey,
     Index,
@@ -142,11 +143,33 @@ class Role(Base, DocumentMixin):
     """Source: frappe/core/doctype/role."""
 
     __tablename__ = "roles"
+    __table_args__ = (
+        CheckConstraint(
+            "kind IN ('owner', 'module', 'extra', 'practice', 'delegated', 'projected', 'inactive')",
+            name="ck_roles_kind",
+        ),
+        CheckConstraint("level IS NULL OR level IN ('manager', 'user')", name="ck_roles_level"),
+    )
 
     name: Mapped[str] = mapped_column(String(100), unique=True, nullable=False)
     description: Mapped[str | None] = mapped_column(Text)
     is_system: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     disabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    # Classification (migration 0129, docs/USER_AND_ACCESS_MANAGEMENT_PLAN.md §7.1):
+    #   kind       owner | module | extra | practice | delegated | projected | inactive
+    #   module     a permission_catalogue.MODULES key for module roles, else null
+    #   level      manager | user for the module grid, else null
+    #   assignable whether a person may be given it by hand (Team, /users). Delegated and
+    #              projected roles are written only by engagement / assignment code, and
+    #              inactive ones (no module yet) are not offered at all.
+    kind: Mapped[str] = mapped_column(String(20), nullable=False, server_default=text("'extra'"))
+    module: Mapped[str | None] = mapped_column(String(30))
+    level: Mapped[str | None] = mapped_column(String(10))
+    assignable: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+
+
+ROLE_KINDS = ("owner", "module", "extra", "practice", "delegated", "projected", "inactive")
+ROLE_LEVELS = ("manager", "user")
 
 
 class UserRole(Base, DocumentMixin):
@@ -239,6 +262,49 @@ class RolePermission(Base, DocumentMixin):
     company_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("companies.id", ondelete="CASCADE")
     )
+
+
+class CompanyRoleCustomisation(Base, DocumentMixin, CompanyScopedMixin):
+    """A company's own copy of a built-in role (docs/USER_AND_ACCESS_MANAGEMENT_PLAN.md §6.1).
+
+    Present = in this company the role's permissions are its ``role_permissions`` rows with this
+    ``company_id`` *instead of* the global defaults (``app.core.permissions``). Absent = the
+    defaults, plus any company rows on top (the older widen-only rows). ``seen_doctypes`` lists
+    the default's doctypes when the copy was made or last synced, so a release that adds a
+    screen to the default reaches the copy (``new_doctypes``, shown as "New" until the owner
+    next saves) while a doctype the owner took out stays out (plan §6.3). Who and when:
+    ``modified_by`` / ``modified``.
+    """
+
+    __tablename__ = "company_role_customisations"
+    __table_args__ = (UniqueConstraint("company_id", "role", name="uq_company_role_customisation"),)
+
+    role: Mapped[str] = mapped_column(
+        String(100), ForeignKey("roles.name", onupdate="CASCADE", ondelete="CASCADE"), nullable=False
+    )
+    seen_doctypes: Mapped[list[str]] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+    new_doctypes: Mapped[list[str]] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+    note: Mapped[str | None] = mapped_column(Text)
+
+
+class MemberDocumentScope(Base, DocumentMixin, CompanyScopedMixin):
+    """A team member limited to the documents they raised in one area (plan §20, Phase 6).
+
+    ``area`` is a key of ``app.core.document_scopes.OWN_DOCUMENT_AREAS`` (selling, buying). The
+    restrictive ``own_documents_*`` policies of migration 0133 do the limiting; this row only
+    says who is limited where. Who set it and when: ``modified_by`` / ``modified``.
+    """
+
+    __tablename__ = "member_document_scopes"
+    __table_args__ = (
+        UniqueConstraint("company_id", "user_id", "area", name="uq_member_document_scope"),
+        CheckConstraint("area IN ('selling', 'buying')", name="ck_member_document_scope_area"),
+    )
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    area: Mapped[str] = mapped_column(String(20), nullable=False)
 
 
 class UserPermission(Base, DocumentMixin):

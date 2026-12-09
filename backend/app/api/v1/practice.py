@@ -151,14 +151,16 @@ async def client_team(client_id: uuid.UUID, user: Reader, db: Db) -> list[Client
 
 @router.put("/clients/{client_id}/team", response_model=list[ClientTeamMemberOut],
             summary="Assign staff to a client",
-            description="Partner only. Assigned staff get access to this client's books and secretarial "
-            "record; staff taken off lose it. For a connected business, the business sees every name on "
-            "its Advisors page.")
+            description="Partners and practice managers. Each person at a level: view, prepare (drafts, "
+            "nothing posted) or full; an article at view or prepare. Assigned staff get that access to "
+            "this client's books and secretarial record; staff taken off lose it. For a connected "
+            "business the levels never exceed what the business granted, and it sees every name and "
+            "level on its Advisors page.")
 async def set_client_team(
     client_id: uuid.UUID, payload: ClientTeamIn, user: Writer, db: Db
 ) -> list[ClientTeamMemberOut]:
     client = await client_service.get_client(db, client_id, user)
-    await assignments.set_client_team(db, client, payload.user_ids, user)
+    await assignments.set_client_team(db, client, payload.levels(), user)
     return await assignments.team_for_client(db, client)
 
 

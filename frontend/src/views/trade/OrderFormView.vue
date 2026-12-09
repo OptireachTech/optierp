@@ -25,6 +25,7 @@ import { useStockStore } from "@/stores/stock";
 import { useCoreStore } from "@/stores/core";
 import { useAuthStore } from "@/stores/auth";
 import { api } from "@/api/client";
+import { useAccessStore } from "@/stores/access";
 import { formatCurrency, formatDate, formatQty } from "@/utils/format";
 import type { ErrorEnvelope } from "@/types/core";
 import type { OrderDetail, OrderFulfillment, OrderItemIn, SalesOrderDeliveryEstimate } from "@/types/trade";
@@ -39,6 +40,8 @@ const accounts = useAccountsStore();
 const stock = useStockStore();
 const core = useCoreStore();
 const auth = useAuthStore();
+const access = useAccessStore();
+const missing = ref(false);
 if (!core.companies.length) void core.fetchCompanies();
 
 const CONFIG = {
@@ -676,7 +679,9 @@ watch(
 );
 
 onMounted(async () => {
-  await Promise.all([
+  // Lookup lists load independently: one this person may not read stays empty and must not stop
+  // the document itself from loading.
+  await Promise.allSettled([
     cfg.value.buying ? accounts.fetchSuppliers() : accounts.fetchCustomers(),
     accounts.fetchAccounts(),
     accounts.fetchTaxTemplates(cfg.value.buying ? "purchase" : "sales"),
@@ -687,7 +692,11 @@ onMounted(async () => {
     fetchPaymentTermsTemplates(),
   ]);
   if (props.id) {
-    doc.value = (await api.get<OrderDetail>(`${cfg.value.endpoint}/${props.id}`)).data;
+    try {
+      doc.value = (await api.get<OrderDetail>(`${cfg.value.endpoint}/${props.id}`)).data;
+    } catch {
+      missing.value = true;
+    }
   } else {
     await prefill();
   }
@@ -707,7 +716,7 @@ onMounted(async () => {
           <StatusBadge :status="doc.status" />
           <PrintButton :path="`/print/${encodeURIComponent(cfg.title)}/${doc.id}`" :title="`${doc.name} — Preview`" />
           <SendEmailButton :doctype="cfg.title" :doc-id="doc.id" :doc-name="doc.name" />
-          <button v-if="doc.docstatus === 0" class="btn-primary" @click="action('submit')">Submit</button>
+          <button v-if="doc.docstatus === 0 && access.can(cfg.title, 'submit')" class="btn-primary" @click="action('submit')">Submit</button>
           <button
             v-if="(kind === 'quotation' || kind === 'sales-order') && doc.docstatus === 0"
             type="button"
@@ -726,15 +735,17 @@ onMounted(async () => {
           >
             Estimate CM
           </button>
-          <button v-if="kind === 'quotation' && doc.status === 'Open'" class="btn-primary"
+          <button v-if="kind === 'quotation' && doc.status === 'Open' && access.can('Sales Order', 'create')" class="btn-primary"
                   @click="createSalesOrder">Create Sales Order</button>
-          <button v-if="kind !== 'quotation' && doc.docstatus === 1 && pendingRows.length"
+          <button v-if="kind !== 'quotation' && doc.docstatus === 1 && pendingRows.length
+                  && access.can(kind === 'sales-order' ? 'Delivery Note' : 'Purchase Receipt', 'create')"
                   class="btn-primary" @click="openFulfil">
             {{ kind === "sales-order" ? "Create Delivery Note" : "Create Receipt" }}
           </button>
-          <button v-if="kind !== 'quotation' && doc.docstatus === 1 && Number(doc.per_billed) < 99.999"
+          <button v-if="kind !== 'quotation' && doc.docstatus === 1 && Number(doc.per_billed) < 99.999
+                  && access.can(kind === 'sales-order' ? 'Sales Invoice' : 'Purchase Invoice', 'create')"
                   class="btn-secondary" @click="createInvoice">Create Invoice</button>
-          <button v-if="doc.docstatus === 1" class="btn-secondary" @click="action('cancel')">Cancel</button>
+          <button v-if="doc.docstatus === 1 && access.can(cfg.title, 'cancel')" class="btn-secondary" @click="action('cancel')">Cancel</button>
         </div>
       </div>
       <p v-if="error" class="mb-3 text-sm text-red-600">{{ error.detail }}</p>
@@ -1050,6 +1061,15 @@ onMounted(async () => {
           />
         </div>
       </div>
+    </div>
+
+    <!-- an address for a document that is not there, or not one this person may see (another
+         company's, or someone else's under "own documents only"): say so, never the new form -->
+    <div v-else-if="missing" class="mx-auto mt-16 max-w-lg rounded-xl border border-gray-200 bg-white p-8 text-center"
+         data-testid="document-missing">
+      <h1 class="text-lg font-semibold text-gray-900">This document is not available</h1>
+      <p class="mt-2 text-sm text-gray-600">It does not exist, or it is not one you can see.</p>
+      <button class="btn-primary mt-5" @click="router.push(cfg.endpoint)">Back to the list</button>
     </div>
 
     <!-- new document form (ERPNext-style) -->

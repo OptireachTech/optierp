@@ -27,7 +27,13 @@ from app.core.security import CurrentUser
 from app.models.core import User
 from app.models.practice import AdvisorConsent, PracticeClient
 from app.models.secretarial import Engagement, SecretarialEntity
-from app.schemas.organisation import AdvisorOut, AdvisorPreviewOut, ConnectionCodeIn, ConnectionCodeOut
+from app.schemas.organisation import (
+    AdvisorOut,
+    AdvisorPersonOut,
+    AdvisorPreviewOut,
+    ConnectionCodeIn,
+    ConnectionCodeOut,
+)
 from app.schemas.secretarial import EngagementEndIn, EngagementInvitationCreate, EngagementRedeemIn
 from app.services import module_flags as module_flags_service
 from app.services.secretarial import engagement as engagement_service
@@ -198,6 +204,9 @@ async def list_advisors(db: AsyncSession, user: CurrentUser) -> list[AdvisorOut]
         out.append(AdvisorOut(
             engagement_id=g.id, firm_name=g.firm_name, scope=g.scope, status=g.status,
             summary=_summary_lines(g), people=[f"{p.full_name} <{p.email}>" for p in people],
+            team=[AdvisorPersonOut(name=p.full_name, email=p.email,
+                                   access_level=engagement_service.member_level(g, p.id))
+                  for p in people],
             since=g.accepted_at, services=list(g.services or _SERVICES_FOR_SCOPE.get(g.scope, [])),
             services_recorded=g.services is not None,
             consent_reference=references.get(g.consent_id) if g.consent_id else None,

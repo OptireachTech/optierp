@@ -10,6 +10,9 @@ import { formatCurrency } from "@/utils/format";
 import { useCompanyCurrency } from "@/composables/useCompanyCurrency";
 import type { ItemListItem } from "@/types/stock";
 import ImportDataButton from "@/components/shared/ImportDataButton.vue";
+import { useAccessStore } from "@/stores/access";
+
+const access = useAccessStore();
 
 const router = useRouter();
 const companyCurrency = useCompanyCurrency();
@@ -51,7 +54,7 @@ onMounted(fetchList);
         <input v-model="search" class="form-input w-56" placeholder="Search code or name…"
                @keyup.enter="applySearch" />
         <ImportDataButton module="stock" entity="stock_item" />
-        <button class="btn-primary" @click="router.push('/items/new')">New Product / Service</button>
+        <button v-if="access.can('Item', 'create')" class="btn-primary" @click="router.push('/items/new')">New Product / Service</button>
       </div>
     </div>
 

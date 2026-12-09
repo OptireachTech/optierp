@@ -66,6 +66,9 @@ ROLE_BANKING = "Delegated CS Banking"
 # unreachable except through an accounting- or both-scoped grant, enforced at
 # the database, not just here.
 ROLE_LEDGER_WRITE = "Delegated CA Bookkeeping"
+# docs/USER_AND_ACCESS_MANAGEMENT_PLAN.md §8 (migration 0132): what a firm member at *Prepare*
+# gets in place of the bookkeeping rung — the same work without submit, cancel or amend.
+ROLE_LEDGER_PREPARE = "Delegated CA Preparer"
 # Phase 3 of docs/CA_CS_ADVISOR_CONSENT_PLAN.md (migration 0124): one role per return service
 # the owner chose. Each adds the return's own permission to the read rung; none can post.
 ROLE_GST_RETURNS = "Delegated GST Returns"
@@ -90,6 +93,7 @@ ALL_DELEGATED_ROLES = (
     ROLE_REPORTS,
     ROLE_LEDGER,
     ROLE_LEDGER_WRITE,
+    ROLE_LEDGER_PREPARE,
     ROLE_BANKING,
     ROLE_GST_RETURNS,
     ROLE_TDS_RETURNS,
@@ -126,6 +130,43 @@ def roles_for(engagement: Engagement) -> list[str]:
         services = getattr(engagement, "services", None) or []
         roles.extend(SERVICE_ROLES[s] for s in ("gst", "tds", "itr") if s in services)
     return roles
+
+
+MEMBER_LEVELS = ("view", "prepare", "full")
+
+
+def roles_for_member(engagement: Engagement, level: str) -> list[str]:
+    """The roles one firm member gets from this grant at the firm's ``level`` for them
+    (docs/USER_AND_ACCESS_MANAGEMENT_PLAN.md §8). ``roles_for`` stays the ceiling: every level
+    gives a subset of what the business consented to, never more
+    (tests/unit/test_member_levels.py checks it permission by permission).
+
+    * ``full``: the grant as it stands.
+    * ``prepare``: the bookkeeping rung becomes ``Delegated CA Preparer`` (drafts only); return
+      services and secretarial write stay, since preparing them is the work.
+    * ``view``: the read rungs only — no bookkeeping, no return services, secretarial read-only.
+    """
+    roles = roles_for(engagement)
+    if level == "full":
+        return roles
+    out: list[str] = []
+    for role in roles:
+        if role == ROLE_LEDGER_WRITE:
+            if level == "prepare":
+                out.append(ROLE_LEDGER_PREPARE)
+        elif role in SERVICE_ROLES.values():
+            if level == "prepare":
+                out.append(role)
+        elif role == ROLE_SECRETARIAL_WRITE and level == "view":
+            out.append(ROLE_SECRETARIAL_READ)
+        else:
+            out.append(role)
+    return out
+
+
+def member_level(engagement: Engagement, user_id: uuid.UUID) -> str:
+    level = (getattr(engagement, "member_levels", None) or {}).get(str(user_id), "full")
+    return level if level in MEMBER_LEVELS else "full"
 
 
 _FINANCIAL_WORDING = {
@@ -447,10 +488,10 @@ async def _resync_roles(
     wanted: dict[uuid.UUID, set[str]] = {u: set() for u in user_ids}
     for grant in grants:
         grant_users = set(_user_ids(grant))
-        roles = roles_for(grant)
         for user_id in user_ids:
             if user_id in grant_users:
-                wanted[user_id].update(roles)
+                # Each person at the level their firm set for them on this grant (plan §8).
+                wanted[user_id].update(roles_for_member(grant, member_level(grant, user_id)))
 
     for user_id, roles in wanted.items():
         for role in sorted(roles):

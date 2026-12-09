@@ -1,6 +1,7 @@
 // Lazy-loaded routes per module with an auth guard.
 
 import { createRouter, createWebHistory, type RouteRecordRaw } from "vue-router";
+import { useAccessStore } from "@/stores/access";
 import { useAuthStore } from "@/stores/auth";
 
 async function returnToFirm(): Promise<void> {
@@ -145,6 +146,7 @@ const routes: RouteRecordRaw[] = [
         component: () => import("@/views/organisation/GettingStartedView.vue"),
       },
       { path: "team", name: "team", component: () => import("@/views/organisation/TeamView.vue") },
+      { path: "no-access", name: "no-access", component: () => import("@/views/core/NoAccessView.vue") },
       { path: "advisors", name: "advisors", component: () => import("@/views/organisation/AdvisorsView.vue") },
       {
         path: "practice/profile",
@@ -188,6 +190,7 @@ const routes: RouteRecordRaw[] = [
       { path: "users", name: "users", component: () => import("@/views/core/UserListView.vue") },
       { path: "users/new", name: "user-new", component: () => import("@/views/core/UserFormView.vue") },
       { path: "roles", name: "roles", component: () => import("@/views/core/RoleListView.vue") },
+      { path: "roles/:name", name: "role-edit", component: () => import("@/views/core/RoleEditView.vue") },
       {
         path: "settings",
         name: "settings",
@@ -362,6 +365,11 @@ const routes: RouteRecordRaw[] = [
         path: "bank-reconciliation",
         name: "bank-reconciliation",
         component: () => import("@/views/accounts/BankReconciliationView.vue"),
+      },
+      {
+        path: "settlement-control",
+        name: "settlement-control",
+        component: () => import("@/views/accounts/SettlementControlView.vue"),
       },
       {
         path: "bank-statement-import",
@@ -730,5 +738,11 @@ router.beforeEach(async (to) => {
   }
   if (auth.isAuthenticated && auth.mustChangePassword && !to.meta.public && to.name !== "change-password") {
     return { name: "change-password", query: { redirect: to.fullPath } };
+  }
+  // A screen the user's roles do not cover: say so, instead of a page of refusals (Phase 2).
+  if (auth.isAuthenticated && !to.meta.public && to.name !== "no-access") {
+    const access = useAccessStore();
+    await access.load();
+    if (!access.canOpen(to.path)) return { name: "no-access", query: { from: to.fullPath } };
   }
 });
