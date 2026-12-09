@@ -2,12 +2,14 @@
 // BOM detail: components + live cost, with submit / cancel / refresh-cost / (de)activate.
 import { onMounted, ref } from "vue";
 import { api } from "@/api/client";
+import { useAccessStore } from "@/stores/access";
 import { formatCurrency, formatQty, formatDate } from "@/utils/format";
 import StatusBadge from "@/components/shared/StatusBadge.vue";
 import type { ErrorEnvelope } from "@/types/core";
 import type { BomDetail, BomExplorerReport } from "@/types/manufacturing";
 
 const props = defineProps<{ id: string }>();
+const access = useAccessStore();
 
 const bom = ref<BomDetail | null>(null);
 const exploded = ref<BomExplorerReport | null>(null);
@@ -87,15 +89,15 @@ onMounted(fetchBom);
         <RouterLink to="/bom" class="rounded-md border border-gray-300 px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50">
           Back
         </RouterLink>
-        <button v-if="bom.docstatus === 1" class="rounded-md border border-gray-300 px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50" :disabled="busy" @click="act('update-cost')">
+        <button v-if="bom.docstatus === 1 && access.can('BOM', 'write')" class="rounded-md border border-gray-300 px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50" :disabled="busy" @click="act('update-cost')">
           Refresh cost
         </button>
-        <button v-if="bom.docstatus === 0" class="btn-primary" :disabled="busy" @click="act('submit')">Submit</button>
-        <button v-if="bom.docstatus === 1 && bom.is_active" class="rounded-md border border-gray-300 px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50" :disabled="busy" @click="act('deactivate')">
+        <button v-if="bom.docstatus === 0 && access.can('BOM', 'submit')" class="btn-primary" :disabled="busy" @click="act('submit')">Submit</button>
+        <button v-if="bom.docstatus === 1 && bom.is_active && access.can('BOM', 'write')" class="rounded-md border border-gray-300 px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50" :disabled="busy" @click="act('deactivate')">
           Deactivate
         </button>
-        <button v-if="bom.docstatus === 1 && !bom.is_active" class="btn-primary" :disabled="busy" @click="act('activate')">Activate</button>
-        <button v-if="bom.docstatus === 1" class="rounded-md border border-red-200 px-3 py-1.5 text-sm font-medium text-red-600 hover:bg-red-50" :disabled="busy" @click="act('cancel')">
+        <button v-if="bom.docstatus === 1 && !bom.is_active && access.can('BOM', 'write')" class="btn-primary" :disabled="busy" @click="act('activate')">Activate</button>
+        <button v-if="bom.docstatus === 1 && access.can('BOM', 'cancel')" class="rounded-md border border-red-200 px-3 py-1.5 text-sm font-medium text-red-600 hover:bg-red-50" :disabled="busy" @click="act('cancel')">
           Cancel
         </button>
       </div>

@@ -6,6 +6,7 @@ import { useRoute, useRouter } from "vue-router";
 import ItemSelect from "@/components/shared/ItemSelect.vue";
 import StatusBadge from "@/components/shared/StatusBadge.vue";
 import { api } from "@/api/client";
+import { useAccessStore } from "@/stores/access";
 import { useStockStore } from "@/stores/stock";
 import { useCompanyCurrency } from "@/composables/useCompanyCurrency";
 import { formatCurrency, formatDate, formatQty } from "@/utils/format";
@@ -18,6 +19,7 @@ import type {
 
 const route = useRoute();
 const router = useRouter();
+const access = useAccessStore();
 const store = useStockStore();
 const companyCurrency = useCompanyCurrency();
 
@@ -93,7 +95,9 @@ async function docAction(action: "submit" | "cancel"): Promise<void> {
 }
 
 onMounted(async () => {
-  await Promise.all([store.fetchItems(), store.fetchWarehouses()]);
+  // Lookup lists load independently: one this person may not read stays empty and must not stop
+  // the document itself from loading.
+  await Promise.allSettled([store.fetchItems(), store.fetchWarehouses()]);
   await (isEdit.value ? load() : loadBalance());
 });
 </script>
@@ -112,8 +116,8 @@ onMounted(async () => {
         </div>
         <div class="flex items-center gap-3">
           <StatusBadge :status="doc.docstatus" />
-          <button v-if="doc.docstatus === 0" class="btn-primary" @click="docAction('submit')">Submit</button>
-          <button v-if="doc.docstatus === 1" class="text-sm text-red-600 hover:underline" @click="docAction('cancel')">Cancel</button>
+          <button v-if="doc.docstatus === 0 && access.can('Stock Reconciliation', 'submit')" class="btn-primary" @click="docAction('submit')">Submit</button>
+          <button v-if="doc.docstatus === 1 && access.can('Stock Reconciliation', 'cancel')" class="text-sm text-red-600 hover:underline" @click="docAction('cancel')">Cancel</button>
         </div>
       </div>
       <p v-if="error" class="mb-3 rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{{ error.detail }}</p>

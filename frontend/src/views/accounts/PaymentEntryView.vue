@@ -16,6 +16,9 @@ import { api } from "@/api/client";
 import { formatCurrency, formatDate } from "@/utils/format";
 import type { ErrorEnvelope, ListResponse } from "@/types/core";
 import type { InvoiceListItem, PaymentEntryListItem } from "@/types/accounts";
+import { useAccessStore } from "@/stores/access";
+
+const access = useAccessStore();
 
 const store = useAccountsStore();
 const route = useRoute();
@@ -40,7 +43,9 @@ const modeOfPaymentId = ref("");
 const remarks = ref("");
 interface ModeOfPayment { id: string; mode_name?: string; name?: string }
 const modes = ref<ModeOfPayment[]>([]);
-interface DeductionRow { account_id: string; amount: number | null; description: string }
+interface DeductionRow { kind: string; account_id: string; amount: number | null; description: string; section_code?: string }
+// What a deduction is, so its loop is followed (TDS → 26AS, GST-TDS → cash ledger) in Settlement control.
+const DEDUCTION_KINDS = ["TDS", "GST TDS", "GST TCS", "Discount", "Bank Charges", "Retention", "Write Off", "Round Off", "Other"];
 const deductions = ref<DeductionRow[]>([]);
 const totalDeductions = computed(() => deductions.value.reduce((s, d) => s + (Number(d.amount) || 0), 0));
 const partyId = ref("");
@@ -141,6 +146,10 @@ async function save(): Promise<void> {
           account_id: d.account_id,
           amount: paymentType.value === "Receive" ? Number(d.amount) : -Number(d.amount),
           description: d.description || null,
+          kind: d.kind || null,
+          section_code: d.kind === "TDS" && d.section_code ? d.section_code : null,
+          // one invoice settled: the deduction belongs to it
+          ...(references.length === 1 ? { reference_doctype: references[0].reference_doctype, reference_id: references[0].reference_id } : {}),
         })),
       });
       if (paymentType.value === "Receive") {
@@ -243,7 +252,7 @@ onMounted(async () => {
         <label class="flex items-center gap-2 text-sm text-gray-600">
           <input v-model="showCancelled" type="checkbox" @change="onShowCancelled" /> Show cancelled
         </label>
-        <button class="btn-primary" @click="showForm = !showForm">
+        <button v-if="access.can('Payment Entry', 'create')" class="btn-primary" @click="showForm = !showForm">
           {{ showForm ? "Close" : "New Payment" }}
         </button>
       </div>
@@ -378,15 +387,19 @@ onMounted(async () => {
             Deductions <span class="font-normal text-gray-500">(TDS or charges {{ paymentType === "Receive" ? "the customer withheld" : "you withhold" }})</span>
           </h2>
           <button type="button" class="text-xs font-medium text-primary hover:underline"
-                  @click="deductions.push({ account_id: '', amount: null, description: '' })">+ Add deduction</button>
+                  @click="deductions.push({ kind: 'TDS', account_id: '', amount: null, description: '' })">+ Add deduction</button>
         </div>
         <div v-for="(d, i) in deductions" :key="i" class="mt-1 grid grid-cols-12 items-center gap-2 text-sm">
-          <select v-model="d.account_id" class="form-input col-span-5">
+          <select v-model="d.kind" class="form-input col-span-2" title="What the deduction is">
+            <option v-for="k in DEDUCTION_KINDS" :key="k" :value="k">{{ k }}</option>
+          </select>
+          <select v-model="d.account_id" class="form-input col-span-4">
             <option value="">Account (e.g. TDS Receivable, Bank Charges)…</option>
             <option v-for="a in store.accountOptions" :key="a.value" :value="a.value">{{ a.label }}</option>
           </select>
           <input v-model.number="d.amount" type="number" min="0" step="any" placeholder="Amount" class="form-input col-span-2" />
-          <input v-model="d.description" placeholder="Description (optional)" class="form-input col-span-4" />
+          <input v-if="d.kind === 'TDS'" v-model="d.section_code" placeholder="194J" class="form-input col-span-1" />
+          <input v-model="d.description" placeholder="Description (optional)" :class="d.kind === 'TDS' ? 'form-input col-span-2' : 'form-input col-span-3'" />
           <button type="button" class="text-gray-400 hover:text-red-600" @click="deductions.splice(i, 1)">✕</button>
         </div>
       </div>

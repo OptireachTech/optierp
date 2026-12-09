@@ -175,7 +175,9 @@ Run them in this order the first time; each lists what it needs. To repeat one, 
     Click it, then **Open** to work in its books.
 12. The mailbox has **"Access is live…"** for the owner, the accountant and the Mehta partner.
 13. Sign in as the owner → **Advisors**. Mehta & Co is under **Connected**, with its services, the
-    people with access, the consent reference, **Certificate of consent** and **End access**.
+    people with access and each one's level (View, Prepare or Full, set by the practice within what
+    the business granted: [ACCESS_MANAGEMENT_DEMO_GUIDE.md](ACCESS_MANAGEMENT_DEMO_GUIDE.md) A21), the
+    consent reference, **Certificate of consent** and **End access**.
     *Point out:* the accountant sees the same page but without **End access**. Only an owner can
     end access.
 

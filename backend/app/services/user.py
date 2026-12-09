@@ -22,14 +22,25 @@ from app.services.pagination import paginate
 
 
 async def _validate_roles(db: AsyncSession, role_names: list[str]) -> None:
+    """Roles a person may be given by hand. Delegated and projected roles are written only by
+    engagement and assignment code (one assigned here is explained by no grant and would be
+    deleted at the next resync); inactive and disabled roles are not offered at all
+    (docs/USER_AND_ACCESS_MANAGEMENT_PLAN.md §7.1)."""
     if not role_names:
         return
-    existing = set(
-        (await db.execute(select(Role.name).where(Role.name.in_(role_names)))).scalars().all()
-    )
-    missing = [r for r in role_names if r not in existing]
+    roles = {
+        r.name: r for r in (await db.execute(select(Role).where(Role.name.in_(role_names)))).scalars().all()
+    }
+    missing = [r for r in role_names if r not in roles]
     if missing:
         raise ValidationError(f"Unknown roles: {', '.join(missing)}", field="roles")
+    refused = sorted(name for name, r in roles.items() if not r.assignable or r.disabled)
+    if refused:
+        raise ValidationError(
+            f"These roles cannot be given by hand: {', '.join(refused)}. Access for an advisor comes "
+            "from their engagement, and for practice staff from their client assignments.",
+            field="roles",
+        )
 
 
 # --- Admin scope ---------------------------------------------------------------------

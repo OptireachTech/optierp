@@ -10,6 +10,9 @@ import PrintButton from "@/components/shared/PrintButton.vue";
 import SendEmailButton from "@/components/shared/SendEmailButton.vue";
 import StatusBadge from "@/components/shared/StatusBadge.vue";
 import type { ErrorEnvelope, ListResponse } from "@/types/core";
+import { useAccessStore } from "@/stores/access";
+
+const access = useAccessStore();
 
 interface PaymentRequestRow {
   id: string;
@@ -136,7 +139,7 @@ onMounted(async () => {
           it to Paid. An online "Pay Now" link can be added later with a payment gateway.
         </p>
       </div>
-      <button v-if="listError?.code !== 'ERR_PERMISSION_DENIED'" class="btn-primary" @click="showForm = !showForm">
+      <button v-if="(listError?.code !== 'ERR_PERMISSION_DENIED') && access.can('Payment Request', 'create')" class="btn-primary" @click="showForm = !showForm">
         {{ showForm ? "Close" : "New Payment Request" }}
       </button>
     </div>

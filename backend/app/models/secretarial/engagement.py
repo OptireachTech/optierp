@@ -146,8 +146,15 @@ class Engagement(Base, DocumentMixin):
     # Users in the firm this grant was projected onto, so revoke removes exactly
     # what activation added — no guessing, no orphaned role rows.
     granted_user_ids: Mapped[list[str] | None] = mapped_column(JSONB)
-    # Role names written into the client's tenant on activation.
+    # Role names written into the client's tenant on activation: the most this grant gives.
     projected_roles: Mapped[list[str] | None] = mapped_column(JSONB)
+    # The firm's level for each granted user, ``{user_id: "view" | "prepare" | "full"}``
+    # (docs/USER_AND_ACCESS_MANAGEMENT_PLAN.md §8, migration 0132). Set by the practice from its
+    # client assignments; a user not listed is ``full``. Never more than the grant:
+    # ``services.secretarial.engagement.roles_for_member``.
+    member_levels: Mapped[dict[str, str]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
+    )
     # The services the client consented to (books / gst / tds / itr / secretarial), and
     # the consent record that says so (docs/CA_CS_ADVISOR_CONSENT_PLAN.md §8.4). Null on
     # grants made before consent records existed, or through a connection code.

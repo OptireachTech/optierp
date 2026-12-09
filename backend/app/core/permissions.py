@@ -11,12 +11,12 @@ import uuid
 from typing import Annotated
 
 from fastapi import Depends
-from sqlalchemy import select
+from sqlalchemy import and_, exists, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import PermissionDeniedError
 from app.core.security import CurrentUser, get_current_user, get_tenant_db
-from app.models.core import RolePermission, UserRole
+from app.models.core import CompanyRoleCustomisation, RolePermission, UserRole
 
 SUPERUSER_ROLE = "System Manager"
 
@@ -30,6 +30,24 @@ ACTIONS = frozenset(
         "download", "export",
     }
 )
+
+
+def applicable_rows(company_id: uuid.UUID | None):
+    """The ``role_permissions`` rows that apply in ``company_id``
+    (docs/USER_AND_ACCESS_MANAGEMENT_PLAN.md §6.1):
+
+    * a role the company has customised: its own copy (the company's rows) and nothing else, so
+      an owner can take an action *away* from a built-in role in their company;
+    * any other role: the global defaults, plus company rows on top (they only widen).
+    """
+    customised = exists().where(
+        CompanyRoleCustomisation.company_id == company_id,
+        CompanyRoleCustomisation.role == RolePermission.role,
+    )
+    return or_(
+        RolePermission.company_id == company_id,
+        and_(RolePermission.company_id.is_(None), ~customised),
+    )
 
 
 async def get_user_roles(
@@ -101,10 +119,7 @@ async def has_permission(
             RolePermission.doctype == doctype,
             flag.is_(True),
         )
-        .where(
-            (RolePermission.company_id.is_(None))
-            | (RolePermission.company_id == user.company_id)
-        )
+        .where(applicable_rows(user.company_id))
     )
     rows = (await db.execute(stmt)).scalars().all()
     for if_owner in rows:
@@ -113,6 +128,33 @@ async def has_permission(
         if doc_owner is not None and doc_owner == user.id:
             return True
     return False
+
+
+async def effective_permissions(
+    db: AsyncSession, roles: set[str] | list[str], company_id: uuid.UUID | None
+) -> dict[str, set[str]]:
+    """``{doctype: {action, ...}}`` that ``roles`` give in ``company_id``: the OR of the rows
+    that apply there (``applicable_rows``), as ``has_permission`` would decide (``if_owner`` rows
+    count as granted; they are narrowed per document). Superuser is not expanded here: callers
+    treat ``System Manager`` as everything. Field gates appear as ``read_pii`` /
+    ``read_restricted``."""
+    if not roles:
+        return {}
+    flags = [f"can_{a}" for a in sorted(ACTIONS)] + ["can_read_pii", "can_read_restricted"]
+    rows = (
+        await db.execute(
+            select(RolePermission).where(
+                RolePermission.role.in_(list(roles)),
+                applicable_rows(company_id),
+            )
+        )
+    ).scalars().all()
+    out: dict[str, set[str]] = {}
+    for row in rows:
+        granted = {f.removeprefix("can_") for f in flags if getattr(row, f, False)}
+        if granted:
+            out.setdefault(row.doctype, set()).update(granted)
+    return out
 
 
 async def get_field_clearance(
@@ -130,7 +172,7 @@ async def get_field_clearance(
     stmt = select(RolePermission.can_read_pii, RolePermission.can_read_restricted).where(
         RolePermission.role.in_(user.roles or [""]),
         RolePermission.doctype == doctype,
-        (RolePermission.company_id.is_(None)) | (RolePermission.company_id == user.company_id),
+        applicable_rows(user.company_id),
     )
     rows = (await db.execute(stmt)).all()
     can_read_pii = any(row[0] for row in rows)

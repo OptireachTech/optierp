@@ -20,6 +20,10 @@ class CustomerCreate(BaseModel):
     receivable_account_id: uuid.UUID | None = None
     credit_limit: Decimal | None = None
     tax_category_id: uuid.UUID | None = None
+    tds_category_id: uuid.UUID | None = None
+    tan: str | None = Field(default=None, max_length=10)
+    deducts_gst_tds: bool = False
+    is_ecommerce_operator: bool = False
 
 
 class CustomerResponse(DocumentMeta):
@@ -34,6 +38,10 @@ class CustomerResponse(DocumentMeta):
     payment_terms_template_id: uuid.UUID | None = None
     customer_group_id: uuid.UUID | None = None
     territory_id: uuid.UUID | None = None
+    tds_category_id: uuid.UUID | None = None
+    tan: str | None = None
+    deducts_gst_tds: bool = False
+    is_ecommerce_operator: bool = False
     notes: str | None = None
     disabled: bool
     company_id: uuid.UUID
@@ -49,6 +57,7 @@ class SupplierCreate(BaseModel):
     tax_category_id: uuid.UUID | None = None
     msme_category: str | None = Field(default=None, pattern="^(Micro|Small|Medium)$")
     udyam_number: str | None = Field(default=None, pattern=r"^UDYAM-[A-Z]{2}-\d{2}-\d{7}$")
+    tax_withholding_category_id: uuid.UUID | None = None
 
 
 class SupplierResponse(DocumentMeta):
@@ -63,6 +72,7 @@ class SupplierResponse(DocumentMeta):
     supplier_group_id: uuid.UUID | None = None
     msme_category: str | None = None
     udyam_number: str | None = None
+    tax_withholding_category_id: uuid.UUID | None = None
     notes: str | None = None
     disabled: bool
     company_id: uuid.UUID

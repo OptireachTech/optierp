@@ -39,7 +39,10 @@ def upgrade() -> None:
                 sa.text(
                     "INSERT INTO role_permissions (id, role, doctype, company_id, can_read) "
                     "SELECT gen_random_uuid(), :role, :doctype, NULL, true "
-                    "WHERE NOT EXISTS (SELECT 1 FROM role_permissions WHERE role = :role "
+                    # On a fresh database roles are seeded after migrating (scripts/seed.py
+                    # grants this from the descriptors), so there is nothing to add to yet.
+                    "WHERE EXISTS (SELECT 1 FROM roles WHERE name = :role) "
+                    "AND NOT EXISTS (SELECT 1 FROM role_permissions WHERE role = :role "
                     "AND doctype = :doctype AND company_id IS NULL)"
                 ).bindparams(**params)
             )

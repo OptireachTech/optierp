@@ -23,6 +23,7 @@ import { useCoreStore } from "@/stores/core";
 import { useAuthStore } from "@/stores/auth";
 import { useCompanyCurrency } from "@/composables/useCompanyCurrency";
 import { api } from "@/api/client";
+import { useAccessStore } from "@/stores/access";
 import { formatCurrency, formatDate, formatQty } from "@/utils/format";
 import type { ErrorEnvelope, ListResponse } from "@/types/core";
 import type {
@@ -43,6 +44,8 @@ const store = useAccountsStore();
 const stock = useStockStore();
 const core = useCoreStore();
 const auth = useAuthStore();
+const access = useAccessStore();
+const missing = ref(false);
 const companyCurrency = useCompanyCurrency();
 
 const endpoint = computed(() => (props.kind === "sales" ? "/sales-invoices" : "/purchase-invoices"));
@@ -750,7 +753,9 @@ watch(
 );
 
 onMounted(async () => {
-  await Promise.all([
+  // Lookup lists load independently: one this person may not read stays empty and must not stop
+  // the document itself from loading.
+  await Promise.allSettled([
     store.fetchAccounts(),
     store.fetchTaxTemplates(props.kind),
     store.fetchCostCenters(),
@@ -771,7 +776,12 @@ onMounted(async () => {
     tdsCategories.value = [];
   }
   if (props.id) {
-    doc.value = (await api.get<InvoiceDetail>(`${endpoint.value}/${props.id}`)).data;
+    try {
+      doc.value = (await api.get<InvoiceDetail>(`${endpoint.value}/${props.id}`)).data;
+    } catch {
+      missing.value = true;
+      return;
+    }
     await loadAdvances();
   } else {
     await prefillFromSource();
@@ -798,18 +808,18 @@ onMounted(async () => {
         </div>
         <div class="flex items-center gap-3">
           <StatusBadge :status="doc.status" />
-          <button v-if="doc.docstatus === 0" class="btn-primary" @click="action('submit')">Submit</button>
+          <button v-if="doc.docstatus === 0 && access.can(meta.title, 'submit')" class="btn-primary" @click="action('submit')">Submit</button>
           <button
-            v-if="doc.docstatus === 1 && Number(doc.outstanding_amount) > 0"
+            v-if="doc.docstatus === 1 && Number(doc.outstanding_amount) > 0 && access.can('Payment Entry', 'create')"
             class="btn-primary"
             @click="goToPayment"
           >{{ kind === "sales" ? "Receive Payment" : "Pay" }}</button>
           <button
-            v-if="kind === 'purchase' && doc.docstatus === 1"
+            v-if="kind === 'purchase' && doc.docstatus === 1 && access.can('Service Credit', 'create')"
             class="btn-secondary"
             @click="createServiceCredit"
           >Create Service Credit</button>
-          <button v-if="doc.docstatus === 1" class="btn-secondary" @click="action('cancel')">Cancel</button>
+          <button v-if="doc.docstatus === 1 && access.can(meta.title, 'cancel')" class="btn-secondary" @click="action('cancel')">Cancel</button>
           <button
             v-if="kind === 'sales' && doc.docstatus === 1"
             class="btn-secondary"
@@ -977,6 +987,15 @@ onMounted(async () => {
           </button>
         </div>
       </div>
+    </div>
+
+    <!-- an address for a document that is not there, or not one this person may see (another
+         company's, or someone else's under "own documents only"): say so, never the new form -->
+    <div v-else-if="missing" class="mx-auto mt-16 max-w-lg rounded-xl border border-gray-200 bg-white p-8 text-center"
+         data-testid="document-missing">
+      <h1 class="text-lg font-semibold text-gray-900">This document is not available</h1>
+      <p class="mt-2 text-sm text-gray-600">It does not exist, or it is not one you can see.</p>
+      <button class="btn-primary mt-5" @click="router.push(endpoint)">Back to the list</button>
     </div>
 
     <!-- new invoice form (ERPNext-style) -->

@@ -10,6 +10,9 @@ import { useCompanyCurrency } from "@/composables/useCompanyCurrency";
 import { formatCurrency, formatDate } from "@/utils/format";
 import type { ListResponse } from "@/types/core";
 import type { AgingRow, FiscalYearInfo, InvoiceListItem } from "@/types/accounts";
+import { useAccessStore } from "@/stores/access";
+
+const access = useAccessStore();
 
 const auth = useAuthStore();
 const router = useRouter();
@@ -127,8 +130,8 @@ onMounted(async () => {
       <div class="rounded-lg border border-gray-200 bg-white p-5 shadow-sm">
         <h2 class="mb-3 text-sm font-semibold text-gray-900">Quick Actions</h2>
         <div class="space-y-2">
-          <button class="btn-primary w-full" @click="router.push('/sales-invoices/new')">New Sales Invoice</button>
-          <button class="btn-secondary w-full" @click="router.push('/purchase-invoices/new')">New Purchase Invoice</button>
+          <button v-if="access.can('Sales Invoice', 'create')" class="btn-primary w-full" @click="router.push('/sales-invoices/new')">New Sales Invoice</button>
+          <button v-if="access.can('Purchase Invoice', 'create')" class="btn-secondary w-full" @click="router.push('/purchase-invoices/new')">New Purchase Invoice</button>
           <button class="btn-secondary w-full" @click="router.push({ name: 'payment-entries' })">Record a Payment</button>
           <button class="btn-secondary w-full" @click="router.push({ name: 'payment-reconciliation' })">Reconcile Payments</button>
         </div>

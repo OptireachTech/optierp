@@ -2,12 +2,16 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import DataTable, { type Column } from "@/components/shared/DataTable.vue";
+import OwnDocumentsNote from "@/components/shared/OwnDocumentsNote.vue";
 import PaginationFooter from "@/components/shared/PaginationFooter.vue";
 import StatusBadge from "@/components/shared/StatusBadge.vue";
 import { useList } from "@/composables/useList";
 import { useCompanyCurrency } from "@/composables/useCompanyCurrency";
 import { formatCurrency, formatDate } from "@/utils/format";
 import type { InvoiceListItem } from "@/types/accounts";
+import { useAccessStore } from "@/stores/access";
+
+const access = useAccessStore();
 
 const props = defineProps<{ kind: "sales" | "purchase" }>();
 const router = useRouter();
@@ -87,9 +91,10 @@ watch(
           <option value="">All statuses</option>
           <option v-for="s in STATUSES" :key="s" :value="s">{{ s }}</option>
         </select>
-        <button class="btn-primary" @click="router.push(`${endpoint}/new`)">New Invoice</button>
+        <button v-if="access.canOpen(`${endpoint}/new`)" class="btn-primary" @click="router.push(`${endpoint}/new`)">New Invoice</button>
       </div>
     </div>
+    <OwnDocumentsNote :area="kind === 'sales' ? 'selling' : 'buying'" />
     <DataTable :error="listError"
       :columns="columns"
       :rows="items"

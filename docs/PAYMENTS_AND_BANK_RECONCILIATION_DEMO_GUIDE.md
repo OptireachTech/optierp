@@ -10,6 +10,8 @@
 > * the bank reconciliation statement (BRS) and its PDF;
 > * receiving and paying (cheque/UTR number, mode, deductions, transfers), advances, cancelling;
 > * payment requests, overdue reminders, and who can do what.
+> * settlement: bank lines that differ from their invoices by TDS, GST-TDS, TCS, an early-payment
+>   discount or late interest; tax deposits, charges with GST, and the open-items control screen.
 >
 > Every scenario runs on the seeded demo company **Mango Appliances Demo**, with the dummy bank
 > statements in [`demo-data/bank-statements/`](demo-data/bank-statements/). Every step and figure
@@ -60,6 +62,21 @@
 
 "Permanent" means it stays in the books. A cancelled payment is reversed, not deleted, and
 cannot be brought back. Run Part 2 after Part 1, and see §5 for which invoices to use next time.
+
+**Part 3: settlement** (§4.3). Needs `python -m scripts.seed_settlement_demo` once.
+
+| # | Scenario | Changes data? |
+|---|---|---|
+| S1 | A customer keeps back TDS | Yes, undo with §5 |
+| S2 | A government department: TDS and GST-TDS | Yes, undo with §5 |
+| S3 | A marketplace payout: GST-TCS and TDS 194-O | Yes, undo with §5 |
+| S4 | An early-payment discount, with a GST credit note | Yes, undo with §5 |
+| S5 | Late payment with interest: an interest invoice with GST | Yes, undo with §5 |
+| S6 | Paying a supplier net of TDS and a discount | Yes, undo with §5 |
+| S7 | Depositing the TDS: the challan line | Yes, undo with §5 |
+| S8 | Bank charges with GST inside | Yes, undo with §5 |
+| S9 | Interest credited net of TDS | Yes, undo with §5 |
+| S10 | Settlement control: every loop closed | **Mark seen** stays until the payment is unmatched |
 
 ## 2. One-time setup
 
@@ -506,6 +523,171 @@ before running §5).
 | Bank Reconciliation / Bank Statement Import | Yes | Yes | *You don't have access to bank reconciliation* / *bank statements*, with the missing permission |
 | Payment Requests | Yes | Yes | *You don't have access to payment requests. Ask an administrator for the Accounts User or Accounts Manager role.* |
 
+### 4.3 Part 3: settlement (TDS, GST, discounts, interest, charges)
+
+In practice the bank seldom shows an invoice's exact amount. The customer keeps back TDS and
+perhaps GST-TDS, takes an early-payment discount, or pays late and adds interest. The bank takes
+charges that include GST. Part 3 shows OptiERP **taking each invoice apart**:
+
+* the **net** that comes through the bank;
+* the **TDS** (and GST-TDS or TCS) kept back, open until Form 26AS or the GST portal shows it;
+* the **GST**, which goes to GSTR-3B.
+
+It then explains the difference between the bank line and the invoice, and records it in one
+click. The new **Settlement control** screen lists every part still open, so that every loop
+closes. Every step and figure in Part 3 was run on 2026-12-07 on the local stack, and the
+lines were then unmatched. How it was built:
+[BANK_RECONCILIATION_SETTLEMENT_PLAN.md](BANK_RECONCILIATION_SETTLEMENT_PLAN.md).
+
+**Before you start**
+
+* **Use the local stack** (`.\dev.cmd start`). The Docker image on port 8000 is older and has
+  none of these screens until it is rebuilt.
+* **Load the demo data once.** With the app running, from `backend/`:
+
+  ```
+  python -m scripts.seed_settlement_demo
+  ```
+
+  This adds three payment terms, five customers, one supplier, their invoices, and nine HDFC
+  lines (below). It is safe to run again: parties are found by name, and lines already there
+  are skipped. Use `--base http://127.0.0.1:<port>` if the backend is on another port.
+* **Sign in as Maya** (`manager@demo-erp.com`).
+* **Open the lines from Bank Reconciliation.** Go to **Banking → Bank Reconciliation**, choose
+  **HDFC Current A/C**, and click **Find match** on a line.
+
+The parties set up by the seed:
+
+| Party | What is set on it | Where to see it |
+|---|---|---|
+| Orion Consulting Pvt Ltd | TDS 194J (10%), TAN MUMO12345C | Customer → TDS category, TAN |
+| PWD Maharashtra (Pune Division) | TDS 194C company (2%), TAN PNEP54321D, **deducts GST-TDS** | Customer |
+| Kartify Marketplace | **E-commerce operator** (GST-TCS 0.5%, TDS 194-O 0.1%) | Customer |
+| Sapphire Retail LLP | Terms *2/10 Net 30 (GST credit note)* | Customer → Payment terms |
+| Lotus Hospitality Pvt Ltd | Terms *Net 30 + 18% late interest* | Customer → Payment terms |
+| Vertex Logistics (supplier, MSME Small) | TDS 194C company, terms *1/7 Net 45 (financial discount)* | Supplier |
+
+The nine lines (dated 7 Dec 2026 on this machine; a later seed dates them from their invoices):
+
+| # | Line | Amount | The invoice | Why they differ |
+|---|---|---|---|---|
+| S1 | NEFT CR ORION CONSULTING PVT LTD | +1,08,000.00 | ACC-SINV-2026-00030, ₹1,18,000 (₹1,00,000 + GST) | TDS 194J 10% on ₹1,00,000 (never on the GST) |
+| S2 | RTGS CR PWD PUNE DIVISION RA BILL 3 | +4,56,000.00 | ACC-SINV-2026-00031, ₹4,72,000 | TDS 194C 2% ₹8,000 + GST-TDS 2% ₹8,000 |
+| S3 | KARTIFY PAYOUT WK48 | +58,700.00 | ACC-SINV-2026-00032, ₹59,000 | GST-TCS 0.5% ₹250 + TDS 194-O 0.1% ₹50 |
+| S4 | IMPS SAPPHIRE RETAIL LLP | +23,128.00 | ACC-SINV-2026-00033, ₹23,600, 4 days old | 2% early-payment discount ₹472 |
+| S5 | NEFT CR LOTUS HOSPITALITY | +36,011.01 | ACC-SINV-2026-00034, ₹35,400, due 2 Nov | 35 days late at 18%: interest ₹611.01 |
+| S6 | NEFT DR VERTEX LOGISTICS VL/2026/1187 | −57,420.00 | ACC-PINV-2026-00018, ₹59,000 less TDS ₹1,000 at the bill = ₹58,000 | 1% discount for paying within 7 days: ₹580 |
+| S7 | TAX PAYMENT CHALLAN 281 TDS | −1,000.00 | (none) | The TDS deducted from Vertex, deposited |
+| S8 | SMS ALERT CHARGES INCL GST | −59.00 | (none) | Bank charges ₹50 + GST ₹9 |
+| S9 | INT CREDIT CA SWEEP NET OF TDS | +900.00 | (none) | Interest ₹1,000 less TDS 194A ₹100 |
+
+#### S1. A customer keeps back TDS
+
+1. Click **Find match** on the Orion line. Under the open sales invoices, ACC-SINV-2026-00030
+   is tagged **agrees after TDS …**: the amounts differ, but the line is the invoice less 10% of
+   its taxable value.
+2. Click **Settle with TDS…**. The **settlement worksheet** opens with the invoice split into
+   **Taxable** ₹1,00,000, **GST** ₹18,000, **Open** ₹1,18,000, **Kept back** ₹10,000 and
+   **Bank should show** ₹1,08,000. **Why the bank amount differs** shows one row: **TDS**,
+   10,000, section 194J.
+3. The line under it reads *Bank ₹1,08,000.00 + differences ₹10,000.00 = ₹1,18,000.00 for Orion
+   Consulting Pvt Ltd · settles ₹1,18,000.00 (1 invoice closed)*. Click **Record receipt &
+   match**, then confirm.
+4. The line is reconciled, and the invoice is paid in full. Open the new payment entry. Under
+   **Deductions** is **TDS 194J**, ₹10,000, to **TDS Receivable**, marked **open**: it stays
+   open until you see it in Form 26AS (S10).
+
+#### S2. A government department: TDS and GST-TDS
+
+1. Click **Find match** on the PWD line, then **Settle with TDS, discount, interest… / several
+   invoices**. The worksheet finds PWD from the line.
+2. **Why the bank amount differs** shows two rows: **TDS** ₹8,000 (194C) and **GST-TDS** ₹8,000
+   (2% of the taxable value, s.51). Together they make up the ₹16,000 gap.
+3. Click **Record receipt & match**. GST-TDS goes to **GST TDS/TCS Receivable**, which closes
+   when you accept it on the GST portal.
+
+#### S3. A marketplace payout: GST-TCS and TDS 194-O
+
+The same steps as S2. The worksheet shows **GST-TCS** ₹250 (0.5%, s.52) and **TDS** ₹50 (194-O,
+0.1%). Click **Record receipt & match**.
+
+#### S4. An early-payment discount, with a GST credit note
+
+1. Click **Find match** on the Sapphire line, then **Settle with TDS, discount, interest…**. The
+   invoice row is tagged **discount ₹472.00**: it was paid within 10 days.
+2. The difference row is **Discount** ₹472, set to **GST credit note**. Under the terms the
+   discount is agreed up front, so GST comes down with it (s.15(3)(b)).
+3. Click **Record receipt & match**. OptiERP makes and submits a **credit note** against the
+   invoice for ₹472 (₹400 + ₹72 GST, at the invoice's rates). The receipt settles the rest.
+   The payment entry links to the credit note.
+4. *Point out:* set to **Financial, no GST change**, the discount goes to Discount Allowed
+   instead, and GST stays as invoiced.
+
+#### S5. Late payment with interest: an interest invoice with GST
+
+1. Click **Find match** on the Lotus line, then **Settle with TDS, discount, interest…**. The
+   invoice row reads **35 days late · interest ₹611.01**.
+2. The difference row is **Interest**, **−611.01** (negative: the bank shows *more* than the
+   invoice), set to **Interest invoice with GST**.
+3. Click **Record receipt & match**. OptiERP makes and submits an interest invoice: ₹517.81
+   interest + ₹93.20 GST, because interest for late payment is part of the value of the supply
+   (s.15(2)(d)). The receipt settles both invoices. The paisa of rounding goes to **Round Off**.
+
+#### S6. Paying a supplier net of TDS and a discount
+
+1. Click **Find match** on the Vertex withdrawal, then **Settle with TDS, discount, interest…**.
+   The bill shows **TDS on bill** ₹1,000 (booked when the bill was entered) and **Open** ₹58,000.
+2. The difference row is **Discount** **580** (1% of ₹58,000), set to **Financial, no GST
+   change**, as the supplier's terms say. A positive difference always means the bank shows
+   less than what is settled; interest the other way (S5) is negative.
+3. Click **Record payment & match**. The bill is settled in full: ₹57,420 from the bank and ₹580
+   to **Discount Received**.
+   *Point out:* with **Supplier credit note (GST)** the discount is booked with a debit note
+   instead, and Settlement control waits for the supplier's credit note.
+
+#### S7. Depositing the TDS: the challan line
+
+1. Click **Find match** on the challan line, then **Record a tax deposit…**. **Kind:** TDS.
+   **Period:** 1 Dec 2026 to 7 Dec 2026. The heads load from the books: **TDS Payable**
+   ₹1,000, due 7 Jan 2027.
+2. Type **Section** `194C`, **Challan serial no.** `04521`, **BSR code** `0510308`. Click
+   **Record TDS deposit & match**.
+3. OptiERP posts a journal (TDS Payable to HDFC) and keeps the challan details. Load the dues
+   for the same period again: nothing is left to pay. GST works the same way: **Kind: GST**
+   lists output tax less input tax, and the CPIN.
+
+#### S8. Bank charges with GST inside
+
+1. Click **Find match** on the SMS line. Under **Or record as a journal entry**, choose
+   **Bank Charges** and **Includes 18% GST**.
+2. Click **Create journal entry & match**. The journal shows Bank Charges ₹50 and **Input GST**
+   ₹9, so the GST can be claimed.
+
+#### S9. Interest credited net of TDS
+
+1. Click **Find match** on the interest line. Under **Or record as a journal entry**, choose
+   **Interest Income**, and type **100** in **TDS kept back by bank**.
+2. Click **Create journal entry & match**. Interest Income is booked gross at ₹1,000, TDS
+   Receivable at ₹100, and the bank at ₹900.
+
+#### S10. Settlement control: every loop closed
+
+1. Go to **Banking → Settlement Control**. Each loop shows its count and total:
+   * **TDS deducted by customers:** Orion ₹10,000, PWD ₹8,000, Kartify ₹50, each with its TAN.
+   * **GST-TDS / GST-TCS to be credited:** PWD ₹8,000, Kartify ₹250.
+   * **TDS to deposit:** empty after S7.
+   * The other loops: supplier credit notes to receive, invoices paid in part, supplier bills
+     unpaid 180+ days (Rule 37), MSME bills past 45 days, advances not adjusted, and bank
+     lines not reconciled.
+2. Open **TDS deducted by customers**, and click **Mark seen in 26AS** on Orion's row. It leaves
+   the list. Tick **show closed loops** to see it again. **Mark credited** does the same for
+   GST-TDS and TCS.
+3. Open any of the payment entries from S1 to S6. Each deduction shows its kind and section, a
+   link to the credit note or interest invoice it made, and **open** or **closed**.
+
+**Undo:** **Unmatch** a line (**Show → Reconciled**). This cancels the receipt or payment, and
+with it the credit note or interest invoice it made. The invoice is due again.
+
 ## 5. Repeating a scenario
 
 The seed is not re-run (§2.2).
@@ -530,6 +712,11 @@ The seed is not re-run (§2.2).
   next one), and allocate no more than an invoice's outstanding.
 * **P7:** create another request; **cancel** on a row retires one that is still *Requested*.
 * **P8** changes nothing.
+* **Part 3 (S1 to S10):** run `python -m scripts.reset_bank_demo`, then
+  `python -m scripts.seed_settlement_demo`. The reset unmatches the nine lines, which cancels
+  what they made (receipts, payments, credit notes, interest invoices, journals and the TDS
+  deposit), and deletes the lines. The seed then imports them again against the same invoices.
+  Run the seed again only after the reset: once a seeded invoice is paid, the seed makes a new one.
 
 ## 6. Known limits to mention in a demo
 
@@ -552,6 +739,15 @@ The seed is not re-run (§2.2).
   it, PDFs and emailed PDFs fail with *PDF generation needs WeasyPrint … or the pure-Python fallback:
   pip install xhtml2pdf*. xhtml2pdf's layout is plainer than WeasyPrint's.
 
+* **Settlement:**
+  * **Closing a loop by hand.** **Mark seen in 26AS** and **Mark credited** are done by hand.
+    OptiERP does not read Form 26AS or the GST portal.
+  * **GST deposits.** The heads to pay are proposed, but you split them across IGST, CGST and
+    SGST cash yourself.
+  * **TDS on a payment.** TDS deducted on a supplier payment, rather than on the bill, does not
+    reach the 26Q return data, which reads purchase invoices only.
+  * **Bank interest TDS** shows in the TDS Receivable ledger, not in Settlement control.
+
 ## 7. If something does not work
 
 | Symptom | Cause and fix |
@@ -569,3 +765,6 @@ The seed is not re-run (§2.2).
 | Bank Charges or Interest Income is missing | On a fresh database, re-run `python -m scripts.seed_demo` (without `--reset-schema`), or add them under Indirect Expenses / Indirect Income in the Chart of Accounts |
 | Thrown back to the sign-in page at random | The sign-in rate limit (§2.1) |
 | **Download PDF** / **Email** fails locally | §6, PDFs locally |
+| No **Settle with TDS…** button, no **Settlement Control** in the menu, or the seed fails on `/settlement/tax-dues` | You are on the Docker backend, which is older: use `.\dev.cmd start` (§4.3) |
+| The worksheet proposes no discount, or the wrong interest | The line's date decides: the discount applies only within the terms' days, and interest counts from the due date. Change the line's date, or edit the difference row |
+| The challan proposes nothing | The TDS for that period is already deposited, or the period is wrong |

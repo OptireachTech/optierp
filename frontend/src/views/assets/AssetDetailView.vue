@@ -4,11 +4,13 @@
 // and Dispose (sell/scrap → gain/loss JE, halts depreciation).
 import { computed, onMounted, ref } from "vue";
 import { api } from "@/api/client";
+import { useAccessStore } from "@/stores/access";
 import { formatCurrency, formatDate } from "@/utils/format";
 import StatusBadge from "@/components/shared/StatusBadge.vue";
 import type { ErrorEnvelope, ListResponse } from "@/types/core";
 
 const props = defineProps<{ id: string }>();
+const access = useAccessStore();
 
 interface ScheduleRow {
   id: string;
@@ -258,36 +260,36 @@ onMounted(async () => {
         <p class="text-sm text-gray-400">{{ asset.name }}</p>
       </div>
       <div class="flex flex-wrap items-center gap-2">
-        <button v-if="asset.status === 'Draft'" class="btn-primary" :disabled="busy" @click="act('submit')">
+        <button v-if="asset.status === 'Draft' && access.can('Asset', 'submit')" class="btn-primary" :disabled="busy" @click="act('submit')">
           Submit
         </button>
         <button
-          v-if="asset.status === 'Submitted' || asset.status === 'Partially Depreciated'"
+          v-if="(asset.status === 'Submitted' || asset.status === 'Partially Depreciated') && access.can('Asset', 'write')"
           class="btn-primary"
           :disabled="busy"
           @click="depreciate"
         >
           Depreciate now
         </button>
-        <button v-if="active" class="rounded-md border border-gray-300 px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50" :disabled="busy" @click="openForm('move')">
+        <button v-if="active && access.can('Asset', 'write')" class="rounded-md border border-gray-300 px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50" :disabled="busy" @click="openForm('move')">
           Move
         </button>
-        <button v-if="active" class="rounded-md border border-gray-300 px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50" :disabled="busy" @click="openForm('revalue')">
+        <button v-if="active && access.can('Asset', 'write')" class="rounded-md border border-gray-300 px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50" :disabled="busy" @click="openForm('revalue')">
           Revalue
         </button>
         <button
-          v-if="asset.status === 'Partially Depreciated' || asset.status === 'Fully Depreciated'"
+          v-if="(asset.status === 'Partially Depreciated' || asset.status === 'Fully Depreciated') && access.can('Asset', 'cancel')"
           class="rounded-md border border-red-200 px-3 py-1.5 text-sm font-medium text-red-600 hover:bg-red-50"
           :disabled="busy"
           @click="cancelDepreciation"
         >
           Cancel depreciation
         </button>
-        <button v-if="active" class="rounded-md border border-amber-300 px-3 py-1.5 text-sm font-medium text-amber-700 hover:bg-amber-50" :disabled="busy" @click="openForm('dispose')">
+        <button v-if="active && access.can('Asset', 'write')" class="rounded-md border border-amber-300 px-3 py-1.5 text-sm font-medium text-amber-700 hover:bg-amber-50" :disabled="busy" @click="openForm('dispose')">
           Dispose
         </button>
         <button
-          v-if="asset.status === 'Submitted'"
+          v-if="asset.status === 'Submitted' && access.can('Asset', 'cancel')"
           class="rounded-md border border-red-200 px-3 py-1.5 text-sm font-medium text-red-600 hover:bg-red-50"
           :disabled="busy"
           @click="act('cancel')"

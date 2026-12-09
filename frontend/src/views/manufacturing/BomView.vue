@@ -10,6 +10,9 @@ import { formatCurrency, formatQty } from "@/utils/format";
 import StatusBadge from "@/components/shared/StatusBadge.vue";
 import type { ErrorEnvelope, ListResponse } from "@/types/core";
 import type { BomItemIn, BomListItem, BomOperationIn, BomScrapItemIn } from "@/types/manufacturing";
+import { useAccessStore } from "@/stores/access";
+
+const access = useAccessStore();
 
 interface ItemOpt { id: string; item_code: string; item_name: string }
 interface MasterOpt { id: string; operation_name?: string; workstation_name?: string }
@@ -146,7 +149,7 @@ onMounted(async () => {
           uses a submitted BOM to actually build and stock the item.
         </p>
       </div>
-      <button class="btn-primary" @click="showForm = !showForm">
+      <button v-if="access.can('BOM', 'create')" class="btn-primary" @click="showForm = !showForm">
         {{ showForm ? "Close" : "New BOM" }}
       </button>
     </div>

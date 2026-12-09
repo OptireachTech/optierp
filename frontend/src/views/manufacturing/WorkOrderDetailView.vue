@@ -6,6 +6,7 @@
 // Alternates: pick a substitute on the materials row (stock-aware). Finish reuses that choice.
 import { computed, onMounted, ref, watch } from "vue";
 import { api } from "@/api/client";
+import { useAccessStore } from "@/stores/access";
 import { formatCurrency, formatQty, formatDate } from "@/utils/format";
 import StatusBadge from "@/components/shared/StatusBadge.vue";
 import type { ErrorEnvelope } from "@/types/core";
@@ -13,6 +14,7 @@ import type { MaterialAvailability, WorkOrderDetail, WorkOrderItemRow } from "@/
 import type { StockBalanceRow } from "@/types/stock";
 
 const props = defineProps<{ id: string }>();
+const access = useAccessStore();
 
 const wo = ref<WorkOrderDetail | null>(null);
 const avail = ref<MaterialAvailability | null>(null);
@@ -68,7 +70,8 @@ const canFinish = computed(
     !!wo.value
     && wo.value.docstatus === 1
     && ["Not Started", "In Process"].includes(wo.value.status)
-    && remaining.value > 0,
+    && remaining.value > 0
+    && access.can("Work Order", "write"),
 );
 const altShortfalls = computed(() => {
   if (!wo.value || !avail.value) return [];
@@ -401,9 +404,9 @@ onMounted(refresh);
       </div>
       <div class="flex flex-wrap gap-2">
         <RouterLink to="/work-orders" class="rounded-md border border-gray-300 px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50">Back</RouterLink>
-        <button v-if="wo.docstatus === 0" class="btn-primary" :disabled="busy" @click="act('submit')">Submit</button>
+        <button v-if="wo.docstatus === 0 && access.can('Work Order', 'submit')" class="btn-primary" :disabled="busy" @click="act('submit')">Submit</button>
         <button
-          v-if="wo.docstatus === 1 && needsWipTransfer && ['Not Started', 'In Process'].includes(wo.status)"
+          v-if="wo.docstatus === 1 && needsWipTransfer && ['Not Started', 'In Process'].includes(wo.status) && access.can('Work Order', 'write')"
           class="rounded-md border border-indigo-200 px-3 py-1.5 text-sm font-medium text-indigo-700 hover:bg-indigo-50"
           :disabled="busy || remainingTransfer <= 0"
           @click="showTransfer = !showTransfer; showFinish = false; showConsume = false"
@@ -425,14 +428,14 @@ onMounted(refresh);
           Finish…
         </button>
         <button
-          v-if="wo.docstatus === 1 && ['Not Started', 'In Process'].includes(wo.status)"
+          v-if="wo.docstatus === 1 && ['Not Started', 'In Process'].includes(wo.status) && access.can('Work Order', 'write')"
           class="rounded-md border border-amber-200 px-3 py-1.5 text-sm font-medium text-amber-700 hover:bg-amber-50" :disabled="busy" @click="act('stop')"
         >
           Stop
         </button>
-        <button v-if="wo.status === 'Stopped'" class="btn-primary" :disabled="busy" @click="act('resume')">Resume</button>
+        <button v-if="wo.status === 'Stopped' && access.can('Work Order', 'write')" class="btn-primary" :disabled="busy" @click="act('resume')">Resume</button>
         <button
-          v-if="wo.docstatus === 1 && Number(wo.produced_qty) === 0 && Number(wo.material_transferred_qty) === 0 && wo.status !== 'Completed' && !wo.items.some((i) => Number(i.consumed_qty) > 0)"
+          v-if="wo.docstatus === 1 && Number(wo.produced_qty) === 0 && Number(wo.material_transferred_qty) === 0 && wo.status !== 'Completed' && !wo.items.some((i) => Number(i.consumed_qty) > 0) && access.can('Work Order', 'cancel')"
           class="rounded-md border border-red-200 px-3 py-1.5 text-sm font-medium text-red-600 hover:bg-red-50" :disabled="busy" @click="act('cancel')"
         >
           Cancel

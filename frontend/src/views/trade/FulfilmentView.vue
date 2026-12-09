@@ -4,6 +4,7 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import DataTable, { type Column } from "@/components/shared/DataTable.vue";
+import OwnDocumentsNote from "@/components/shared/OwnDocumentsNote.vue";
 import PaginationFooter from "@/components/shared/PaginationFooter.vue";
 import StatusBadge from "@/components/shared/StatusBadge.vue";
 import PrintButton from "@/components/shared/PrintButton.vue";
@@ -14,6 +15,9 @@ import { api } from "@/api/client";
 import { formatCurrency, formatDate, formatQty } from "@/utils/format";
 import type { ErrorEnvelope } from "@/types/core";
 import type { FulfilmentDetail, FulfilmentListItem } from "@/types/stock";
+import { useAccessStore } from "@/stores/access";
+
+const access = useAccessStore();
 
 const props = defineProps<{ kind: "delivery-note" | "purchase-receipt"; id?: string }>();
 const router = useRouter();
@@ -138,12 +142,13 @@ watch(
           <StatusBadge :status="doc.status" />
           <PrintButton :path="`/print/${encodeURIComponent(printDoctype)}/${doc.id}`" :title="`${doc.name} — Preview`" />
           <SendEmailButton :doctype="printDoctype" :doc-id="doc.id" :doc-name="doc.name" />
-          <button v-if="doc.docstatus === 0" class="btn-primary" @click="action('submit')">Submit</button>
-          <button v-if="doc.docstatus === 1 && !doc.is_return && Number(doc.per_billed) < 99.999"
+          <button v-if="doc.docstatus === 0 && access.can(printDoctype, 'submit')" class="btn-primary" @click="action('submit')">Submit</button>
+          <button v-if="doc.docstatus === 1 && !doc.is_return && Number(doc.per_billed) < 99.999
+                  && access.can(kind === 'delivery-note' ? 'Sales Invoice' : 'Purchase Invoice', 'create')"
                   class="btn-primary" @click="createInvoice">Create Invoice</button>
-          <button v-if="doc.docstatus === 1 && !doc.is_return"
+          <button v-if="doc.docstatus === 1 && !doc.is_return && access.can(printDoctype, 'create')"
                   class="btn-secondary" @click="makeReturn">Make Return</button>
-          <button v-if="doc.docstatus === 1" class="btn-secondary" @click="action('cancel')">Cancel</button>
+          <button v-if="doc.docstatus === 1 && access.can(printDoctype, 'cancel')" class="btn-secondary" @click="action('cancel')">Cancel</button>
           <button class="btn-secondary" @click="router.push(cfg.endpoint)">Back to list</button>
         </div>
       </div>
@@ -218,11 +223,12 @@ watch(
             <option value="">All statuses</option>
             <option v-for="s in STATUSES" :key="s" :value="s">{{ s }}</option>
           </select>
-          <button class="btn-primary" @click="router.push(`${cfg.endpoint}/new`)">
+          <button v-if="access.canOpen(`${cfg.endpoint}/new`)" class="btn-primary" @click="router.push(`${cfg.endpoint}/new`)">
             New {{ cfg.title.slice(0, -1) }}
           </button>
         </div>
       </div>
+      <OwnDocumentsNote :area="kind === 'delivery-note' ? 'selling' : 'buying'" />
       <DataTable :error="listError"
         :columns="columns"
         :rows="items"

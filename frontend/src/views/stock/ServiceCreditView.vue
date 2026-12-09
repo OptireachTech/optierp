@@ -9,6 +9,9 @@ import StatusBadge from "@/components/shared/StatusBadge.vue";
 import { useList } from "@/composables/useList";
 import { formatQty } from "@/utils/format";
 import type { ServiceCreditListItem } from "@/types/stock";
+import { useAccessStore } from "@/stores/access";
+
+const access = useAccessStore();
 
 const router = useRouter();
 const { error: listError, items, total, page, pageSize, loading, fetchList, goToPage } =
@@ -38,7 +41,7 @@ onMounted(fetchList);
         <h1 class="text-xl font-semibold text-gray-900">Service Credits</h1>
         <p class="text-sm text-gray-500">{{ total }} total · prepaid service units (e.g. support hours)</p>
       </div>
-      <button class="btn-primary" @click="router.push('/service-credits/new')">New Service Credit</button>
+      <button v-if="access.can('Service Credit', 'create')" class="btn-primary" @click="router.push('/service-credits/new')">New Service Credit</button>
     </div>
 
     <DataTable :error="listError" :columns="columns" :rows="items" :loading="loading">

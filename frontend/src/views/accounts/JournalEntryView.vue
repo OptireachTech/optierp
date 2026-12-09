@@ -13,6 +13,9 @@ import { api } from "@/api/client";
 import { formatCurrency, formatDate, formatNumber } from "@/utils/format";
 import type { ErrorEnvelope } from "@/types/core";
 import type { JournalEntryListItem, JournalEntryRowIn } from "@/types/accounts";
+import { useAccessStore } from "@/stores/access";
+
+const access = useAccessStore();
 
 const router = useRouter();
 const store = useAccountsStore();
@@ -89,7 +92,7 @@ onMounted(async () => {
         <h1 class="text-xl font-semibold text-gray-900">Journal Entries</h1>
         <p class="text-sm text-gray-500">{{ total }} total</p>
       </div>
-      <button class="btn-primary" @click="showForm = !showForm">
+      <button v-if="access.can('Journal Entry', 'create')" class="btn-primary" @click="showForm = !showForm">
         {{ showForm ? "Close" : "New Journal Entry" }}
       </button>
     </div>

@@ -32,7 +32,11 @@ from app.schemas.accounts.payments import (
     BankTransactionRecordPaymentIn,
     BankTransactionReturnedChequeIn,
     BankTransactionTransferIn,
+    BankTransactionChargesIn,
+    BankTransactionTaxPaymentIn,
     MatchOptions,
+    SettlementProposal,
+    SettlementProposalIn,
 )
 from app.core.exceptions import PermissionDeniedError
 from app.core.permissions import has_permission
@@ -206,6 +210,59 @@ async def record_payment(
 ) -> BankTransactionResponse:
     return BankTransactionResponse.model_validate(
         await service.record_payment(db, current_user.company_id, txn_id, payload, current_user)
+    )
+
+
+@router.post(
+    "/{txn_id}/settlement-proposal",
+    response_model=SettlementProposal,
+    summary="Take the party's invoices apart and explain the line",
+    description="Each open invoice of the party split into what the bank should show (net), "
+    "TDS pending and GST; the invoices this line settles; and typed adjustments (TDS, GST-TDS, "
+    "discount, interest, rounding) that explain the difference. Nothing is saved.",
+)
+async def settlement_proposal(
+    txn_id: uuid.UUID,
+    payload: SettlementProposalIn,
+    current_user: Annotated[CurrentUser, Depends(require_permission("Bank Transaction", "read"))],
+    db: Annotated[AsyncSession, Depends(get_tenant_db)],
+) -> SettlementProposal:
+    return await service.settlement_proposal(db, current_user.company_id, txn_id, payload)
+
+
+@router.post(
+    "/{txn_id}/charges",
+    response_model=BankTransactionResponse,
+    summary="Bank charges with GST, or interest net of TDS",
+    description="A journal for what is open of the line, with the GST inside it split out as input "
+    "credit (₹59 = ₹50 + ₹9), or interest credited grossed up by the TDS the bank kept back.",
+)
+async def record_charges(
+    txn_id: uuid.UUID,
+    payload: BankTransactionChargesIn,
+    current_user: Annotated[CurrentUser, Depends(require_permission("Bank Transaction", "write"))],
+    db: Annotated[AsyncSession, Depends(get_tenant_db)],
+) -> BankTransactionResponse:
+    return BankTransactionResponse.model_validate(
+        await service.record_charges(db, current_user.company_id, txn_id, payload, current_user)
+    )
+
+
+@router.post(
+    "/{txn_id}/tax-payment",
+    response_model=BankTransactionResponse,
+    summary="The line is a TDS, TCS or GST deposit",
+    description="Clears the liability heads (TDS/TCS payable, or GST output less input credit) with "
+    "a journal matched to the line, and keeps the challan identifiers.",
+)
+async def tax_payment(
+    txn_id: uuid.UUID,
+    payload: BankTransactionTaxPaymentIn,
+    current_user: Annotated[CurrentUser, Depends(require_permission("Bank Transaction", "write"))],
+    db: Annotated[AsyncSession, Depends(get_tenant_db)],
+) -> BankTransactionResponse:
+    return BankTransactionResponse.model_validate(
+        await service.tax_payment(db, current_user.company_id, txn_id, payload, current_user)
     )
 
 

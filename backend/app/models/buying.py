@@ -54,6 +54,10 @@ class Supplier(Base, DocumentMixin, CompanyScopedMixin):
     # MSMED Act: payments to Micro and Small suppliers are due within 45 days (s.43B(h) of the
     # Income-tax Act disallows the expense if paid later). Medium is recorded but not covered.
     msme_category: Mapped[str | None] = mapped_column(String(10))  # Micro | Small | Medium
+    # The TDS this supplier's bills default to (194C, 194J, ...).
+    tax_withholding_category_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("tax_withholding_categories.id", ondelete="SET NULL")
+    )
     udyam_number: Mapped[str | None] = mapped_column(String(30))  # UDYAM-XX-00-0000000
     on_hold: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     hold_type: Mapped[str | None] = mapped_column(String(20))  # All | Invoices | Payments

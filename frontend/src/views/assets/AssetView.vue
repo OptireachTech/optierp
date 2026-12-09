@@ -9,6 +9,9 @@ import { api } from "@/api/client";
 import { formatCurrency } from "@/utils/format";
 import StatusBadge from "@/components/shared/StatusBadge.vue";
 import type { ErrorEnvelope, ListResponse } from "@/types/core";
+import { useAccessStore } from "@/stores/access";
+
+const access = useAccessStore();
 
 interface AssetRow {
   id: string;
@@ -117,7 +120,7 @@ onMounted(async () => {
         <RouterLink to="/asset-capitalize" class="rounded-md border border-gray-300 px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50">
           Capitalize
         </RouterLink>
-        <button class="btn-primary" @click="showForm = !showForm">
+        <button v-if="access.can('Asset', 'create')" class="btn-primary" @click="showForm = !showForm">
           {{ showForm ? "Close" : "New Asset" }}
         </button>
       </div>

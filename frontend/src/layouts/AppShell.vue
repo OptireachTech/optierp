@@ -10,6 +10,7 @@ import VerifyEmailBanner from "@/components/auth/VerifyEmailBanner.vue";
 import { useOrganisationStore } from "@/stores/organisation";
 import { usePracticeStore } from "@/stores/practice";
 import { WORKSPACES, type WsNavGroup } from "@/config/workspaces";
+import { useAccessStore } from "@/stores/access";
 import { useAuthStore } from "@/stores/auth";
 import { useModuleFlagsStore } from "@/stores/moduleFlags";
 import { useSecretarialStore } from "@/stores/secretarial";
@@ -102,6 +103,12 @@ const GLOBAL_NAV: WsNavGroup[] = [
 
 const org = useOrganisationStore();
 void org.load();
+const access = useAccessStore();
+
+// Phase 2: leave out what the user cannot open (config/routeAccess.ts, stores/access.ts).
+function canSee(to: string): boolean {
+  return access.canOpen(to);
+}
 
 const filteredGlobalNav = computed<WsNavGroup[]>(() => {
   // The organisation's own starting point leads the menu: a business's Getting started,
@@ -126,9 +133,9 @@ const filteredGlobalNav = computed<WsNavGroup[]>(() => {
       // Module 13 is opt-in — most tenants keeping books here do not run their
       // own secretarial function, and an unused module in the nav is noise.
       if (i.to === "/secretarial" && !flags.flags.secretarial) return false;
-      return true;
+      return canSee(i.to);
     }),
-  }));
+  })).filter((g) => g.items.length > 0);
 });
 
 const MODULE_KEYS = Object.keys(WORKSPACES);
@@ -202,7 +209,12 @@ const sidebarGroups = computed<WsNavGroup[]>(() => {
   // Showing either the other's vocabulary is the fastest way to confuse both.
   const profile = secretarial.settings?.profile ?? "business";
   return groups
-    .map((g) => ({ ...g, items: g.items.filter((i) => !i.profiles || i.profiles.includes(profile)) }))
+    .map((g) => ({
+      ...g,
+      items: g.items.filter((i) => (!i.profiles || i.profiles.includes(profile)) && (i.to === "/" || canSee(i.to))
+        // Team is for owners and partners, as in the global menu (a practice's staff and managers too).
+        && !(i.to === "/team" && org.org && !org.org.is_admin)),
+    }))
     .filter((g) => g.items.length > 0);
 });
 const headerTitle = computed(() =>

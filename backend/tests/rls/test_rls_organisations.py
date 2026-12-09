@@ -25,10 +25,13 @@ async def app_client(ctx):
     from scripts.seed import _load, seed_permissions
 
     async with async_session_factory() as db:
-        existing = set((await db.scalars(select(Role.name))).all())
+        existing = {r.name: r for r in (await db.scalars(select(Role))).all()}
         for row in _load("roles.json"):
             if row["name"] not in existing:
                 db.add(Role(**row))
+            else:  # e.g. System Manager, made by the ctx fixture: classify it as the seed does
+                for key in ("kind", "module", "level", "assignable"):
+                    setattr(existing[row["name"]], key, row[key])
         await db.flush()
         await seed_permissions(db)
         await db.commit()
@@ -87,7 +90,9 @@ async def test_a_business_signs_up_and_gets_its_own_onboarding(app_client):
                                  gstin="27AABCA1234K1Z5", services=["books", "gst", "secretarial"])
     org = (await client.get(f"{API}/organisation", headers=owner)).json()
     assert org["org_type"] == "business" and org["my_profile"] == "owner" and org["is_admin"] is True
-    assert {p["key"] for p in org["profiles"]} == {"owner", "accountant", "data_entry", "company_secretary"}
+    assert {p["key"] for p in org["profiles"]} == {
+        "owner", "accountant", "data_entry", "accounts_assistant", "sales_executive", "purchase_executive",
+        "store_keeper", "production_supervisor", "production_operator", "company_secretary", "viewer"}
 
     self_row = (await client.get(f"{API}/organisation/getting-started", headers=owner)).json()
     assert self_row["relationship"] == "self" and self_row["books_company_id"] == token["company_id"]

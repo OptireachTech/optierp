@@ -7,6 +7,9 @@ import { api } from "@/api/client";
 import { formatDate } from "@/utils/format";
 import StatusBadge from "@/components/shared/StatusBadge.vue";
 import type { ErrorEnvelope, ListResponse } from "@/types/core";
+import { useAccessStore } from "@/stores/access";
+
+const access = useAccessStore();
 
 interface TransferRow {
   id: string;
@@ -123,7 +126,7 @@ onMounted(async () => {
           <RouterLink to="/m/shareholder" class="text-blue-600 hover:underline">Shareholders</RouterLink> first.
         </p>
       </div>
-      <button class="btn-primary" @click="showForm = !showForm">
+      <button v-if="access.can('Share Transfer', 'create')" class="btn-primary" @click="showForm = !showForm">
         {{ showForm ? "Close" : "New Transfer" }}
       </button>
     </div>

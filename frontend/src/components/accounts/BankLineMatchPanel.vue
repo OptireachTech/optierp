@@ -11,6 +11,7 @@ import { formatCurrency, formatDate } from "@/utils/format";
 import { useCompanyCurrency } from "@/composables/useCompanyCurrency";
 import { useAccountsStore } from "@/stores/accounts";
 import type { ErrorEnvelope } from "@/types/core";
+import SettlementWorksheet from "@/components/accounts/SettlementWorksheet.vue";
 
 export interface BankMatch {
   id: string;
@@ -65,6 +66,9 @@ interface InvoiceSuggestion {
   outstanding_amount: string;
   party_in_line: boolean;
   amount_matches: boolean;
+  expected_net: string | null; // outstanding less what the customer keeps back (TDS, GST-TDS)
+  net_matches: boolean; // the line equals that net
+  expected_deductions: string | null; // "TDS 1,000.00"
 }
 
 const props = defineProps<{ txn: BankTxn; bankGlAccountId: string | null; canCancelPayments: boolean }>();
@@ -187,45 +191,40 @@ async function payInvoice(inv: InvoiceSuggestion): Promise<void> {
   }, `${inv.name} settled from ${props.txn.name}.`);
 }
 
+// The settlement worksheet: the party's invoices taken apart (net, TDS kept back, GST) and the
+// difference explained (TDS, discount, interest, charges), so each invoice closes.
 const showSeveral = ref(false);
 const partyId = ref("");
-const partyInvoices = ref<InvoiceSuggestion[]>([]);
-const alloc = ref<Record<string, number | null>>({});
+const worksheetInvoices = ref<string[] | null>(null);
 const parties = computed(() =>
   isDeposit.value
     ? store.customers.map((c) => ({ id: c.id, name: c.customer_name }))
     : store.suppliers.map((s) => ({ id: s.id, name: s.supplier_name })),
 );
-const allocTotal = computed(() => Object.values(alloc.value).reduce<number>((s, v) => s + (Number(v) || 0), 0));
-const onAccount = computed(() => r2(lineOpenAbs.value - allocTotal.value));
-
-async function loadPartyInvoices(): Promise<void> {
-  partyInvoices.value = [];
-  alloc.value = {};
-  if (!partyId.value) return;
-  const resp = await api.get<InvoiceSuggestion[]>(`/bank-transactions/${props.txn.id}/invoice-suggestions`, {
-    params: { party_id: partyId.value },
-  });
-  partyInvoices.value = resp.data;
-  // oldest first until the line is used up
-  let left = lineOpenAbs.value;
-  const next: Record<string, number | null> = {};
-  for (const inv of resp.data) {
-    const take = r2(Math.min(left, Number(inv.outstanding_amount)));
-    next[inv.invoice_id] = take > 0 ? take : null;
-    left = r2(left - Math.max(take, 0));
-  }
-  alloc.value = next;
-}
+const worksheetDoubts = computed(() => {
+  const doubts: string[] = [];
+  const duplicate = duplicateDoubt("recording a payment");
+  if (duplicate) doubts.push(duplicate);
+  const named = invoices.value.some((i) => i.party_id === partyId.value && i.party_in_line);
+  const party = parties.value.find((p) => p.id === partyId.value);
+  if (partyId.value && !named) doubts.push(`The line ("${props.txn.description || props.txn.name}") does not name ${party?.name ?? "this party"}.`);
+  return doubts;
+});
 function openSeveral(): void {
   showSeveral.value = !showSeveral.value;
+  worksheetInvoices.value = null;
   if (showSeveral.value && !partyId.value) {
     const named = invoices.value.find((i) => i.party_in_line);
-    if (named?.party_id) {
-      partyId.value = named.party_id;
-      void loadPartyInvoices();
-    }
+    if (named?.party_id) partyId.value = named.party_id;
   }
+}
+// "agrees after TDS": settle that invoice in the worksheet, with what the customer kept back
+function settleNet(inv: InvoiceSuggestion): void {
+  worksheetInvoices.value = [inv.invoice_id];
+  partyId.value = "";
+  showSeveral.value = true;
+  // re-mount the worksheet for this party and invoice
+  setTimeout(() => { partyId.value = inv.party_id ?? ""; }, 0);
 }
 // The line names a party and two to four of that party's open invoices add up to it exactly
 // ("NEFT CR STARK ELECTRICALS INV 18 29"): offer them together, so one receipt settles all of
@@ -267,33 +266,58 @@ async function settleCombo(): Promise<void> {
   }, `One ${isDeposit.value ? "receipt" : "payment"} for ${party} settles ${combo.map((i) => i.name).join(" and ")}.`);
 }
 
-async function recordPayment(): Promise<void> {
-  const party = parties.value.find((p) => p.id === partyId.value);
-  const named = invoices.value.some((i) => i.party_id === partyId.value && i.party_in_line) ||
-    partyInvoices.value.some((i) => i.party_in_line);
-  const doubts: string[] = [];
-  const duplicate = duplicateDoubt("recording a payment");
-  if (duplicate) doubts.push(duplicate);
-  if (!named) doubts.push(`The line ("${props.txn.description || props.txn.name}") does not name ${party?.name}.`);
-  const question = `Record this line as a payment for ${party?.name}?`;
-  if (doubts.length && !confirm(`${question}\n\n${doubts.join("\n")}`)) return;
-  await post(`/bank-transactions/${props.txn.id}/record-payment`, {
-    party_type: isDeposit.value ? "Customer" : "Supplier",
-    party_id: partyId.value,
-    allocations: partyInvoices.value
-      .filter((i) => Number(alloc.value[i.invoice_id]) > 0)
-      .map((i) => ({ invoice_type: i.invoice_type, invoice_id: i.invoice_id, amount: Number(alloc.value[i.invoice_id]) })),
-    confirm_mismatch: doubts.length > 0,
-  }, `Payment recorded for ${party?.name} from ${props.txn.name}.`);
-}
-
 // --- journal entry, transfer -----------------------------------------------------------
 const journalAccount = ref("");
 const journalRemark = ref("");
+const journalGstRate = ref<number | null>(null); // GST inside a bank charge
+const journalTds = ref<number | null>(null); // TDS the bank kept back on interest credited
 async function createJournal(): Promise<void> {
+  if (journalGstRate.value || journalTds.value) {
+    await post(`/bank-transactions/${props.txn.id}/charges`, {
+      account_id: journalAccount.value, remarks: journalRemark.value || null,
+      gst_rate: journalGstRate.value || 0, tds_amount: journalTds.value || 0,
+    }, `${props.txn.name} recorded${journalGstRate.value ? " with the GST split out as input credit" : ""}${journalTds.value ? ", grossed up by the TDS the bank kept back" : ""}.`);
+    return;
+  }
   await post(`/bank-transactions/${props.txn.id}/create-voucher`, {
     account_id: journalAccount.value, remarks: journalRemark.value || null,
   }, `${props.txn.name} recorded as a journal entry.`);
+}
+
+// --- a tax deposit (TDS/TCS challan 281, GST PMT-06) ----------------------------------------
+interface TaxHead { account_id: string; label: string; amount: number }
+const showTax = ref(false);
+const taxKind = ref<"TDS" | "TCS" | "GST">("TDS");
+const prevMonthStart = (() => { const d = new Date(props.txn.date); d.setDate(1); d.setMonth(d.getMonth() - 1); return d; })();
+const iso = (d: Date): string => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const taxFrom = ref(iso(prevMonthStart));
+const taxTo = ref(iso(new Date(prevMonthStart.getFullYear(), prevMonthStart.getMonth() + 1, 0)));
+const taxHeads = ref<TaxHead[]>([]);
+const taxNotes = ref<string[]>([]);
+const taxDue = ref<string | null>(null);
+const challanNo = ref("");
+const bsrCode = ref("");
+const cin = ref("");
+const taxSection = ref("");
+const taxTotal = computed(() => r2(taxHeads.value.reduce((s, h) => s + (Number(h.amount) || 0), 0)));
+async function loadTaxDues(): Promise<void> {
+  try {
+    const resp = await api.get<{ heads: { account_id: string; label: string; amount: string }[]; notes: string[]; due_date: string | null }>(
+      "/settlement/tax-dues", { params: { kind: taxKind.value, period_from: taxFrom.value, period_to: taxTo.value } });
+    taxHeads.value = resp.data.heads.map((h) => ({ ...h, amount: Number(h.amount) }));
+    taxNotes.value = resp.data.notes;
+    taxDue.value = resp.data.due_date;
+  } catch (e) {
+    emit("error", e as ErrorEnvelope);
+  }
+}
+async function recordTax(): Promise<void> {
+  await post(`/bank-transactions/${props.txn.id}/tax-payment`, {
+    kind: taxKind.value, period_from: taxFrom.value, period_to: taxTo.value,
+    heads: taxHeads.value.filter((h) => Number(h.amount) !== 0),
+    section_code: taxSection.value || null, challan_no: challanNo.value || null,
+    bsr_code: bsrCode.value || null, cin: cin.value || null,
+  }, `${props.txn.name} recorded as a ${taxKind.value} deposit.`);
 }
 const transferAccount = ref("");
 const ownAccounts = computed(() =>
@@ -444,8 +468,8 @@ onMounted(async () => {
               invoice here only if that entry is a different payment, or the money is recorded twice.
             </p>
           </div>
-          <button class="btn-secondary shrink-0 px-3 py-1 text-xs" @click="openSeveral">
-            {{ showSeveral ? "Back to single invoices" : "Several invoices / on account…" }}
+          <button class="btn-secondary shrink-0 px-3 py-1 text-xs" data-testid="open-settlement" @click="openSeveral">
+            {{ showSeveral ? "Back to single invoices" : "Settle with TDS, discount, interest… / several invoices" }}
           </button>
         </div>
         <div
@@ -464,29 +488,23 @@ onMounted(async () => {
         <div v-if="showSeveral" class="mb-3 rounded border border-gray-200 bg-white p-3">
           <div class="mb-2 flex flex-wrap items-center gap-2">
             <span class="text-gray-600">{{ isDeposit ? "Customer" : "Supplier" }}</span>
-            <select v-model="partyId" class="form-input w-64 py-1.5" @change="loadPartyInvoices">
+            <select v-model="partyId" class="form-input w-64 py-1.5" data-testid="settlement-party">
               <option value="">Select…</option>
               <option v-for="p in parties" :key="p.id" :value="p.id">{{ p.name }}</option>
             </select>
           </div>
-          <div v-for="inv in partyInvoices" :key="inv.invoice_id" class="grid grid-cols-12 items-center gap-2 py-0.5">
-            <span class="col-span-4 font-medium">{{ inv.name }}</span>
-            <span class="col-span-3 text-gray-500">{{ formatDate(inv.posting_date) }}</span>
-            <span class="col-span-2 text-right tabular-nums">{{ money(inv.outstanding_amount) }}</span>
-            <input v-model.number="alloc[inv.invoice_id]" type="number" min="0" step="any" placeholder="Allocate"
-                   class="form-input col-span-3 py-1 text-right" />
-          </div>
-          <p v-if="partyId && !partyInvoices.length" class="text-gray-500">No open invoices: the whole amount goes on account (an advance).</p>
-          <div v-if="partyId" class="mt-2 flex items-center justify-between">
-            <span :class="onAccount < -0.005 ? 'text-red-600' : 'text-gray-600'">
-              Line {{ money(lineOpenAbs) }} · allocated {{ money(allocTotal) }}
-              <template v-if="onAccount > 0.005"> · {{ money(onAccount) }} on account</template>
-              <template v-if="onAccount < -0.005"> — more than the line</template>
-            </span>
-            <button class="btn-primary px-3 py-1 text-xs" :disabled="working || onAccount < -0.005" @click="recordPayment">
-              Create one {{ isDeposit ? "receipt" : "payment" }} &amp; match
-            </button>
-          </div>
+          <SettlementWorksheet
+            v-if="partyId"
+            :key="partyId"
+            :txn-id="txn.id"
+            :is-deposit="isDeposit"
+            :line-amount="lineOpenAbs"
+            :party-id="partyId"
+            :doubts="worksheetDoubts"
+            :initial-invoice-ids="worksheetInvoices"
+            @done="(m) => emit('done', m)"
+            @error="(e) => emit('error', e)"
+          />
         </div>
         <p v-if="!showSeveral && invoices.length" class="mb-1 text-xs text-gray-500">
           Each button below settles <span class="font-medium">that invoice only</span>; anything over it goes on account.
@@ -506,8 +524,20 @@ onMounted(async () => {
             <span class="ml-2 tabular-nums text-gray-600">outstanding {{ money(inv.outstanding_amount) }}</span>
             <span v-if="inv.party_in_line" class="ml-2 rounded bg-green-50 px-1.5 py-0.5 text-xs text-green-700">party matches the line</span>
             <span v-if="inv.amount_matches" class="ml-1 rounded bg-green-50 px-1.5 py-0.5 text-xs text-green-700">amount agrees</span>
+            <span v-else-if="inv.net_matches" class="ml-1 rounded bg-green-50 px-1.5 py-0.5 text-xs text-green-700"
+                  data-testid="net-agrees">agrees after {{ inv.expected_deductions }}</span>
+            <span v-else-if="inv.expected_deductions" class="ml-1 text-xs text-gray-500">
+              expects {{ money(inv.expected_net) }} after {{ inv.expected_deductions }}
+            </span>
           </div>
           <button
+            v-if="inv.net_matches && !inv.amount_matches"
+            class="btn-primary px-3 py-1 text-xs"
+            :disabled="working"
+            @click="settleNet(inv)"
+          >Settle with {{ (inv.expected_deductions ?? "").split(" ")[0] }}…</button>
+          <button
+            v-else
             class="px-3 py-1 text-xs"
             :class="invoiceCombo ? 'btn-secondary' : 'btn-primary'"
             :disabled="working"
@@ -529,7 +559,65 @@ onMounted(async () => {
             <option v-for="a in store.accountOptions" :key="a.value" :value="a.value">{{ a.label }}</option>
           </select>
           <input v-model="journalRemark" placeholder="Remark (optional)" class="form-input w-56 py-1.5" />
+          <select v-model.number="journalGstRate" class="form-input w-44 py-1.5" title="GST inside the amount (bank charges carry 18%)">
+            <option :value="null">No GST inside</option>
+            <option :value="18">Includes 18% GST</option>
+            <option :value="12">Includes 12% GST</option>
+            <option :value="5">Includes 5% GST</option>
+          </select>
+          <input v-if="isDeposit" v-model.number="journalTds" type="number" min="0" step="any"
+                 placeholder="TDS kept back by bank" title="Interest credited net of TDS (194A): the interest is booked gross"
+                 class="form-input w-44 py-1.5" />
           <button class="btn-primary px-3 py-1 text-xs" :disabled="!journalAccount || working" @click="createJournal">Create journal entry &amp; match</button>
+        </div>
+        <p v-if="journalGstRate" class="mt-1 text-xs text-gray-500">
+          {{ money(lineOpenAbs - lineOpenAbs / (1 + journalGstRate / 100)) }} goes to Input GST, the rest to the account.
+        </p>
+      </section>
+
+      <!-- 3b. a tax deposit -->
+      <section v-if="!isDeposit" class="border-t border-gray-200 pt-3" data-testid="tax-payment">
+        <div class="mb-1 flex items-center justify-between">
+          <span class="text-xs uppercase text-gray-500">Or a tax deposit: TDS / TCS challan 281, GST PMT-06</span>
+          <button class="btn-secondary px-3 py-1 text-xs" @click="showTax = !showTax; if (showTax && !taxHeads.length) loadTaxDues()">
+            {{ showTax ? "Hide" : "Record a tax deposit…" }}
+          </button>
+        </div>
+        <div v-if="showTax" class="space-y-2 rounded border border-gray-200 bg-white p-3 text-xs">
+          <div class="flex flex-wrap items-center gap-2">
+            <select v-model="taxKind" class="form-input w-24 py-1" @change="loadTaxDues">
+              <option>TDS</option><option>TCS</option><option>GST</option>
+            </select>
+            <span>for</span>
+            <input v-model="taxFrom" type="date" class="form-input w-36 py-1" @change="loadTaxDues" />
+            <span>to</span>
+            <input v-model="taxTo" type="date" class="form-input w-36 py-1" @change="loadTaxDues" />
+            <span v-if="taxDue" :class="txn.date > taxDue ? 'text-red-600' : 'text-gray-500'">
+              due {{ formatDate(taxDue) }}<template v-if="txn.date > taxDue"> — paid late: interest applies</template>
+            </span>
+          </div>
+          <div v-for="(h, i) in taxHeads" :key="i" class="grid grid-cols-12 items-center gap-2">
+            <span class="col-span-8">{{ h.label }}</span>
+            <input v-model.number="h.amount" type="number" step="any" class="form-input col-span-4 py-0.5 text-right" />
+          </div>
+          <ul v-if="taxNotes.length" class="list-disc pl-5 text-gray-500">
+            <li v-for="(t, i) in taxNotes" :key="i">{{ t }}</li>
+          </ul>
+          <div class="flex flex-wrap items-center gap-2">
+            <input v-if="taxKind !== 'GST'" v-model="taxSection" placeholder="Section (194C)" class="form-input w-28 py-1" />
+            <input v-model="challanNo" :placeholder="taxKind === 'GST' ? 'CPIN' : 'Challan serial no.'" class="form-input w-36 py-1" />
+            <input v-if="taxKind !== 'GST'" v-model="bsrCode" placeholder="BSR code" class="form-input w-28 py-1" />
+            <input v-model="cin" placeholder="CIN" class="form-input w-44 py-1" />
+          </div>
+          <div class="flex items-center justify-between">
+            <span :class="Math.abs(taxTotal - lineOpenAbs) > 0.005 ? 'text-red-600' : 'text-gray-600'">
+              Heads {{ money(taxTotal) }} · line {{ money(lineOpenAbs) }}
+              <template v-if="Math.abs(taxTotal - lineOpenAbs) > 0.005"> — must agree</template>
+            </span>
+            <button class="btn-primary px-3 py-1 text-xs" :disabled="working || Math.abs(taxTotal - lineOpenAbs) > 0.005" @click="recordTax">
+              Record {{ taxKind }} deposit &amp; match
+            </button>
+          </div>
         </div>
       </section>
 

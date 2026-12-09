@@ -222,11 +222,23 @@ export interface PaymentEntryDetail {
 }
 
 export interface PaymentDeductionRow {
+  id?: string;
   idx: number;
   account_id: string;
   cost_center_id: string | null;
   amount: string;
   description: string | null;
+  // what it is and which invoice it belongs to (docs/BANK_RECONCILIATION_SETTLEMENT_PLAN.md)
+  kind?: string | null;
+  reference_doctype?: string | null;
+  reference_id?: string | null;
+  section_code?: string | null;
+  gst_amount?: string;
+  gst_account_id?: string | null;
+  created_doctype?: string | null;
+  created_id?: string | null;
+  closed_on?: string | null;
+  closure_ref?: string | null;
 }
 
 export interface JournalEntryAccountRow {

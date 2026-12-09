@@ -12,6 +12,9 @@ import { api } from "@/api/client";
 import { formatCurrency, formatDate } from "@/utils/format";
 import type { ErrorEnvelope } from "@/types/core";
 import type { StockReconciliationListItem } from "@/types/stock";
+import { useAccessStore } from "@/stores/access";
+
+const access = useAccessStore();
 
 const router = useRouter();
 const companyCurrency = useCompanyCurrency();
@@ -51,7 +54,7 @@ onMounted(fetchList);
         <h1 class="text-xl font-semibold text-gray-900">Stock Reconciliation</h1>
         <p class="text-sm text-gray-500">{{ total }} total · set opening balances or counted quantities</p>
       </div>
-      <button class="btn-primary" @click="router.push('/stock-reconciliations/new')">New Reconciliation</button>
+      <button v-if="access.can('Stock Reconciliation', 'create')" class="btn-primary" @click="router.push('/stock-reconciliations/new')">New Reconciliation</button>
     </div>
     <p v-if="error" class="mb-2 text-sm text-red-600">{{ error.detail }}</p>
 

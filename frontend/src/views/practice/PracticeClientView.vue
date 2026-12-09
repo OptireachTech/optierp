@@ -6,8 +6,9 @@ import { computed, onMounted, reactive, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { api } from "@/api/client";
 import { useOrganisationStore } from "@/stores/organisation";
+import { useAccessStore } from "@/stores/access";
 import { clientTeam, setClientTeam, usePracticeStore } from "@/stores/practice";
-import type { ClientTeamMember } from "@/types/organisation";
+import { ACCESS_LEVEL_HINT, ACCESS_LEVEL_LABEL, type ClientLevel, type ClientTeamMember } from "@/types/organisation";
 import type { ErrorEnvelope } from "@/types/core";
 import {
   CONSTITUTION_LABEL,
@@ -122,14 +123,25 @@ async function go(item: ChecklistItem): Promise<void> {
 
 async function openBooks(): Promise<void> {
   if (!client.value) return;
-  await store.enterBooks(client.value);
-  void router.push("/accounting");
+  error.value = "";
+  try {
+    await store.enterBooks(client.value);
+    void router.push("/accounting");
+  } catch (e) {
+    // e.g. a practice manager who is not on this client's team (plan §8).
+    error.value = (e as ErrorEnvelope).detail ?? "Could not open the client's books";
+  }
 }
 
 async function openSecretarial(): Promise<void> {
   if (!client.value) return;
-  await store.enterSecretarial(client.value);
-  void router.push("/secretarial");
+  error.value = "";
+  try {
+    await store.enterSecretarial(client.value);
+    void router.push("/secretarial");
+  } catch (e) {
+    error.value = (e as ErrorEnvelope).detail ?? "Could not open the client's secretarial record";
+  }
 }
 
 // A business that signed up as "starting fresh" but does have old books: switch the
@@ -179,6 +191,14 @@ const isSelf = computed(() => client.value?.relationship === "self");
 const team = ref<ClientTeamMember[]>([]);
 const teamSaving = ref(false);
 const teamMsg = ref("");
+const access = useAccessStore();
+// Partners and practice managers decide who works on a client, and at what level (plan §8).
+const canAssign = computed(() => org.isAdmin || access.can("Client Assignment", "write"));
+const LEVELS: ClientLevel[] = ["view", "prepare", "full"];
+const levelsFor = (m: ClientTeamMember) => LEVELS.slice(0, LEVELS.indexOf(m.max_level) + 1);
+const PROFILE_LABEL: Record<string, string> = {
+  partner: "partner (always, full)", manager: "practice manager", staff: "staff", article: "article",
+};
 
 async function loadTeam(): Promise<void> {
   if (!client.value || isSelf.value) return;
@@ -192,8 +212,12 @@ async function saveTeam(): Promise<void> {
   teamSaving.value = true;
   teamMsg.value = "";
   try {
-    team.value = await setClientTeam(clientId, team.value.filter((m) => m.assigned).map((m) => m.user_id));
-    teamMsg.value = "Saved. Assigned staff can now open this client; staff taken off cannot.";
+    team.value = await setClientTeam(
+      clientId,
+      team.value.filter((m) => m.assigned && m.profile !== "partner")
+        .map((m) => ({ user_id: m.user_id, access_level: m.access_level })),
+    );
+    teamMsg.value = "Saved. Assigned staff can now open this client at their level; staff taken off cannot.";
   } catch (e) {
     teamMsg.value = (e as ErrorEnvelope).detail ?? "Could not save";
   } finally {
@@ -570,7 +594,7 @@ onMounted(async () => {
             </div>
           </template>
         </div>
-        <form v-else class="grid gap-4 sm:grid-cols-2" data-testid="details-form" @submit.prevent="saveDetails">
+        <form v-if="editing" class="grid gap-4 sm:grid-cols-2" data-testid="details-form" @submit.prevent="saveDetails">
           <label class="block text-sm">
             <span class="font-medium text-gray-700">Constitution</span>
             <select v-model="edit.constitution" :disabled="!canEditIdentity" class="form-input mt-1">
@@ -626,19 +650,28 @@ onMounted(async () => {
         <div v-if="!isSelf" class="mt-6 border-t border-gray-100 pt-5" data-testid="client-team">
           <div class="text-sm font-semibold text-gray-900">Who works on this client</div>
           <p class="mt-1 text-xs text-gray-500">
-            Partners see every client. Staff see and open only the clients ticked here.
-            <template v-if="client.relationship === 'connected'"> The business sees these names under Advisors.</template>
+            Partners and practice managers see every client. Staff and articles see and open only the
+            clients ticked here, at the level chosen: <b>View</b> ({{ ACCESS_LEVEL_HINT.view }}),
+            <b>Prepare</b> ({{ ACCESS_LEVEL_HINT.prepare }}) or <b>Full</b> ({{ ACCESS_LEVEL_HINT.full }}).
+            <template v-if="client.relationship === 'connected'"> Never more than the business granted; it sees
+              these names and levels under Advisors.</template>
           </p>
           <div class="mt-3 space-y-2">
-            <label v-for="m in team" :key="m.user_id" class="flex items-center gap-2 text-sm">
-              <input v-model="m.assigned" type="checkbox" :disabled="!org.isAdmin || m.profile === 'partner'"
-                     :data-testid="`assign-${m.email}`" />
-              <span>{{ m.full_name }}</span>
-              <span class="text-xs text-gray-500">{{ m.email }} · {{ m.profile === "partner" ? "partner (always)" : "staff" }}</span>
-            </label>
+            <div v-for="m in team" :key="m.user_id" class="flex flex-wrap items-center gap-2 text-sm">
+              <label class="flex items-center gap-2">
+                <input v-model="m.assigned" type="checkbox" :disabled="!canAssign || m.profile === 'partner'"
+                       :data-testid="`assign-${m.email}`" />
+                <span>{{ m.full_name }}</span>
+              </label>
+              <span class="text-xs text-gray-500">{{ m.email }} · {{ PROFILE_LABEL[m.profile ?? ""] ?? m.profile }}</span>
+              <select v-if="m.assigned && m.profile !== 'partner'" v-model="m.access_level" :disabled="!canAssign"
+                      class="rounded-md border-gray-300 py-0.5 text-xs" :data-testid="`level-${m.email}`">
+                <option v-for="lv in levelsFor(m)" :key="lv" :value="lv">{{ ACCESS_LEVEL_LABEL[lv] }}</option>
+              </select>
+            </div>
             <p v-if="team.length === 0" class="text-xs text-gray-500">Add staff under Team first.</p>
           </div>
-          <button v-if="org.isAdmin" class="mt-3 rounded-md bg-primary px-3 py-1.5 text-sm text-white disabled:opacity-50"
+          <button v-if="canAssign" class="mt-3 rounded-md bg-primary px-3 py-1.5 text-sm text-white disabled:opacity-50"
                   :disabled="teamSaving" data-testid="save-team" @click="saveTeam">
             {{ teamSaving ? "Saving…" : "Save team" }}
           </button>

@@ -8,6 +8,9 @@ import { api } from "@/api/client";
 import { useAccountsStore } from "@/stores/accounts";
 import type { AccountNode, ErrorEnvelope } from "@/types/core";
 import type { TaxTemplate } from "@/types/accounts";
+import { useAccessStore } from "@/stores/access";
+
+const access = useAccessStore();
 
 interface TaxCategoryInfo {
   id: string;
@@ -174,7 +177,7 @@ onMounted(async () => {
           Reusable tax sets (e.g. GST 18%) picked on invoices. CGST + SGST is two rows of 9%.
         </p>
       </div>
-      <button class="btn-primary" @click="showForm ? (showForm = false) : openNew()">
+      <button v-if="access.can('Tax Template', 'create')" class="btn-primary" @click="showForm ? (showForm = false) : openNew()">
         {{ showForm ? "Close" : "New Template" }}
       </button>
     </div>

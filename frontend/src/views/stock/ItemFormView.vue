@@ -306,7 +306,9 @@ async function save(): Promise<void> {
 }
 
 onMounted(async () => {
-  await Promise.all([
+  // Lookup lists load independently: one this person may not read stays empty and must not stop
+  // the document itself from loading.
+  await Promise.allSettled([
     store.fetchItemGroups(),
     store.fetchWarehouses(),
     accounts.fetchAccounts(),

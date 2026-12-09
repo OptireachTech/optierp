@@ -159,6 +159,22 @@ class PaymentTermsTemplate(Base, DocumentMixin, CompanyScopedMixin):
     __table_args__ = (UniqueConstraint("company_id", "template_name", name="uq_ptt_name"),)
 
     template_name: Mapped[str] = mapped_column(String(140), nullable=False)
+    # Early-payment discount ("2/10 net 30"): discount_percentage of what is open when paid
+    # within discount_days of the invoice. "Credit Note" books it with a GST credit note
+    # (s.15(3)(b)/s.34 CGST Act: agreed before supply, linked to the invoice); "Financial"
+    # books it to Discount Allowed/Received and leaves GST as invoiced.
+    discount_percentage: Mapped[Decimal] = mapped_column(
+        Numeric(8, 4), nullable=False, default=0, server_default=text("0")
+    )
+    discount_days: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
+    discount_gst_mode: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="Credit Note", server_default=text("'Credit Note'")
+    )  # Credit Note | Financial
+    # Late payment: interest_rate % a year on what is open, from the due date plus the grace days.
+    interest_rate: Mapped[Decimal] = mapped_column(
+        Numeric(8, 4), nullable=False, default=0, server_default=text("0")
+    )
+    interest_grace_days: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
 
     terms: Mapped[list["PaymentTermsTemplateDetail"]] = relationship(
         back_populates="template", cascade="all, delete-orphan", order_by="PaymentTermsTemplateDetail.idx"

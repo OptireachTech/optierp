@@ -42,7 +42,7 @@ from app.schemas.auth import (
     TokenResponse,
 )
 from app.schemas.common import MessageResponse
-from app.schemas.organisation import SignupIn, SignupOptions
+from app.schemas.organisation import MyAccessOut, SignupIn, SignupOptions
 from app.schemas.core import UserResponse
 from app.services import account_links, auth_sessions, user as user_service
 from app.services import organisation as organisation_service
@@ -360,6 +360,21 @@ async def invite_accept(
 class DoctypePermissionsOut(BaseModel):
     doctype: str
     actions: list[str]
+
+
+@router.get(
+    "/me/access",
+    response_model=MyAccessOut,
+    summary="What I can use here",
+    description="For the open company: whether you are an owner, your level in each module (none, lookup, "
+    "view, enter, manage, full), your actions on each document type, and who to ask for more. Drives the "
+    "launcher, menus and buttons; the server still checks every request.",
+)
+async def my_access(
+    current_user: Annotated[CurrentUser, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_tenant_db)],
+) -> MyAccessOut:
+    return await organisation_service.my_access(db, current_user)
 
 
 @router.get(

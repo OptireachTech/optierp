@@ -8,6 +8,7 @@ import StatusBadge from "@/components/shared/StatusBadge.vue";
 import PrintButton from "@/components/shared/PrintButton.vue";
 import SendEmailButton from "@/components/shared/SendEmailButton.vue";
 import { api } from "@/api/client";
+import { useAccessStore } from "@/stores/access";
 import { useStockStore } from "@/stores/stock";
 import { formatDate, formatQty } from "@/utils/format";
 import type { ErrorEnvelope } from "@/types/core";
@@ -18,6 +19,7 @@ type MrRow = { item_id: string; qty: number; warehouse_id: string; schedule_date
 
 const route = useRoute();
 const router = useRouter();
+const access = useAccessStore();
 const store = useStockStore();
 
 const id = computed(() => route.params.id as string | undefined);
@@ -86,7 +88,9 @@ function orderIt(): void {
 }
 
 onMounted(async () => {
-  await Promise.all([store.fetchItems(), store.fetchWarehouses()]);
+  // Lookup lists load independently: one this person may not read stays empty and must not stop
+  // the document itself from loading.
+  await Promise.allSettled([store.fetchItems(), store.fetchWarehouses()]);
   await load();
 });
 </script>
@@ -107,9 +111,9 @@ onMounted(async () => {
           <StatusBadge :status="doc.status" />
           <PrintButton :path="`/print/Material%20Request/${doc.id}`" :title="`${doc.name} — Preview`" />
           <SendEmailButton doctype="Material Request" :doc-id="doc.id" :doc-name="doc.name" />
-          <button v-if="doc.docstatus === 0" class="btn-primary" @click="docAction('submit')">Submit</button>
-          <button v-if="doc.docstatus === 1 && doc.status !== 'Ordered'" class="btn-primary" @click="orderIt">Order → PO</button>
-          <button v-if="doc.docstatus === 1" class="text-sm text-red-600 hover:underline" @click="docAction('cancel')">Cancel</button>
+          <button v-if="doc.docstatus === 0 && access.can('Material Request', 'submit')" class="btn-primary" @click="docAction('submit')">Submit</button>
+          <button v-if="doc.docstatus === 1 && doc.status !== 'Ordered' && access.can('Purchase Order', 'create')" class="btn-primary" @click="orderIt">Order → PO</button>
+          <button v-if="doc.docstatus === 1 && access.can('Material Request', 'cancel')" class="text-sm text-red-600 hover:underline" @click="docAction('cancel')">Cancel</button>
         </div>
       </div>
       <p v-if="error" class="mb-3 rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{{ error.detail }}</p>

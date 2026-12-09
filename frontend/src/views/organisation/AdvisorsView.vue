@@ -9,7 +9,7 @@ import { api, downloadFile } from "@/api/client";
 import AppointAdvisorWizard from "@/components/organisation/AppointAdvisorWizard.vue";
 import { useOrganisationStore } from "@/stores/organisation";
 import type { ErrorEnvelope } from "@/types/core";
-import type { Advisor, Appointment, PendingAdvisorRequest } from "@/types/organisation";
+import { ACCESS_LEVEL_LABEL, type Advisor, type Appointment, type PendingAdvisorRequest } from "@/types/organisation";
 import { SERVICE_LABEL, type Service } from "@/types/practice";
 
 const org = useOrganisationStore();
@@ -289,7 +289,12 @@ onMounted(async () => {
           <li v-for="(line, i) in a.summary" :key="i">{{ line }}</li>
         </ul>
         <div class="mt-3 text-xs text-gray-500">
-          People from {{ a.firm_name }} with access: {{ a.people.length ? a.people.join(", ") : "none yet" }}
+          People from {{ a.firm_name }} with access:
+          <template v-if="a.team?.length">
+            <span v-for="(p, i) in a.team" :key="p.email" :data-testid="`advisor-person-${p.email}`">{{ i ? ", " : "" }}{{ p.name }}
+              &lt;{{ p.email }}&gt; ({{ ACCESS_LEVEL_LABEL[p.access_level] }})</span>
+          </template>
+          <template v-else>{{ a.people.length ? a.people.join(", ") : "none yet" }}</template>
           <template v-if="a.consent_reference"> · consent {{ a.consent_reference }}</template>
         </div>
       </div>

@@ -2,13 +2,14 @@
 // Generic form view — renders the create/edit form for ANY registered DocType
 // from its /meta config, driving FormBuilder + useDocument. No per-doctype code.
 
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { api } from "@/api/client";
 import ChildGrid from "@/components/shared/ChildGrid.vue";
 import LinkedRecords from "@/components/shared/LinkedRecords.vue";
 import FormBuilder, { type FieldConfig } from "@/components/shared/FormBuilder.vue";
 import { useDocument } from "@/composables/useDocument";
+import { useAccessStore } from "@/stores/access";
 import type { DocTypeMeta } from "@/types/registry";
 
 const route = useRoute();
@@ -17,6 +18,14 @@ const router = useRouter();
 const doctype = route.params.doctype as string;
 const idParam = route.params.id as string | undefined;
 const isNew = !idParam || idParam === "new";
+
+// Save and Delete only for those who may (the server checks again). A master the access map does
+// not know stays as before.
+const access = useAccessStore();
+const masterDoctype = computed(() => access.data?.masters[doctype]);
+function mayDo(action: string): boolean {
+  return !masterDoctype.value || access.can(masterDoctype.value, action);
+}
 
 const meta = ref<DocTypeMeta | null>(null);
 const model = ref<Record<string, unknown>>({});
@@ -100,6 +109,7 @@ function cancel(): void {
       <div class="mt-6 flex items-center justify-between">
         <div class="flex gap-2">
           <button
+            v-if="isNew || mayDo('write')"
             class="rounded-md bg-primary px-4 py-2 text-sm font-medium text-white hover:opacity-90 disabled:opacity-50"
             :disabled="saving"
             @click="save"
@@ -114,7 +124,7 @@ function cancel(): void {
           </button>
         </div>
         <button
-          v-if="!isNew"
+          v-if="!isNew && mayDo('delete')"
           class="rounded-md border border-red-300 px-4 py-2 text-sm font-medium text-red-600 hover:bg-red-50 disabled:opacity-50"
           :disabled="saving"
           @click="destroy"

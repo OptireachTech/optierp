@@ -68,6 +68,16 @@ class Customer(Base, DocumentMixin, CompanyScopedMixin):
         UUID(as_uuid=True),
         ForeignKey("territories.id", use_alter=True, name="fk_customer_territory", ondelete="SET NULL"),
     )
+    # What the customer withholds when paying us (docs/BANK_RECONCILIATION_SETTLEMENT_PLAN.md):
+    # income-tax TDS on the taxable value (found in Form 26AS under ``tan``), GST-TDS 2 %
+    # (s.51, government buyers), and as an e-commerce operator TCS (s.52) plus 194-O TDS.
+    # They only tell matching what the bank should show; nothing posts until a receipt.
+    tds_category_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("tax_withholding_categories.id", ondelete="SET NULL")
+    )
+    tan: Mapped[str | None] = mapped_column(String(10))
+    deducts_gst_tds: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    is_ecommerce_operator: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     disabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     notes: Mapped[str | None] = mapped_column(Text)
 

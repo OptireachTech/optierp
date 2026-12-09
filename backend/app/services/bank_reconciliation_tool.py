@@ -43,6 +43,7 @@ from app.models.accounts import (
     PaymentEntry,
     PurchaseInvoice,
     SalesInvoice,
+    TaxPayment,
 )
 from app.models.base import DOCSTATUS_CANCELLED
 from app.models.buying import Supplier
@@ -62,17 +63,22 @@ from app.schemas.accounts import (
 )
 from app.schemas.accounts.payments import (
     BankReconciliationStatement,
+    BankTransactionChargesIn,
     BankTransactionPairIn,
     BankTransactionRecordPaymentIn,
     BankTransactionResponse,
     BankTransactionReturnedChequeIn,
+    BankTransactionTaxPaymentIn,
     BankTransactionTransferIn,
     MatchOption,
     MatchOptions,
     ReconStatementLine,
+    SettlementProposal,
+    SettlementProposalIn,
 )
 from app.services import journal_entry as je_service
 from app.services import payment_entry as pe_service
+from app.services import settlement
 from app.services.audit import log_audit
 
 ZERO = Decimal("0")
@@ -708,21 +714,37 @@ async def invoice_suggestions(
         q = q.where(party_fk == party_id)
     rows = (await db.execute(q)).all()
     recorded = await match_suggestions(db, company_id, txn.id)
-    suggestions = [
-        InvoiceMatchSuggestion(
-            invoice_type=itype, invoice_id=inv.id, name=inv.name,
-            party_id=inv.customer_id if is_deposit else inv.supplier_id, party_name=pname,
+    # What the bank should show for each invoice: a customer that deducts TDS (or GST-TDS)
+    # pays the invoice less it, so "agrees" is checked against the net too.
+    settings_by_party: dict[uuid.UUID, settlement.PartySettings] = {}
+    suggestions = []
+    for inv, pname in rows:
+        pid = inv.customer_id if is_deposit else inv.supplier_id
+        if pid not in settings_by_party:
+            settings_by_party[pid] = await settlement.party_settings(
+                db, "Customer" if is_deposit else "Supplier", await db.get(Customer if is_deposit else Supplier, pid))
+        split = await settlement.split_invoice(db, inv, pname, settings_by_party[pid], txn.date)
+        net_differs = split.expected_net != split.outstanding_amount
+        suggestions.append(InvoiceMatchSuggestion(
+            invoice_type=itype, invoice_id=inv.id, name=inv.name, party_id=pid, party_name=pname,
             posting_date=inv.posting_date, due_date=getattr(inv, "due_date", None),
             grand_total=inv.base_grand_total, outstanding_amount=inv.outstanding_amount,
             party_in_line=_line_names(txn, pname, inv.name) or _recorded_for(recorded, txn, pname),
             amount_matches=abs(Decimal(inv.outstanding_amount) - amount) <= TOLERANCE,
-        )
-        for inv, pname in rows
-    ]
+            expected_net=split.expected_net if net_differs else None,
+            net_matches=net_differs and abs(split.expected_net - amount) <= Decimal(1) + TOLERANCE,
+            expected_deductions=", ".join(
+                f"{label} {value:,.2f}" for label, value in (
+                    ("TDS", split.expected_tds), ("GST-TDS", split.expected_gst_tds),
+                    ("GST-TCS", split.expected_gst_tcs), ("194-O", split.expected_ecom_tds),
+                ) if value
+            ) or None,
+        ))
     if party_id is not None:  # one party's invoices: oldest first, to settle in order
         suggestions.sort(key=lambda s: (s.posting_date, s.name))
         return suggestions
-    suggestions.sort(key=lambda s: (not s.party_in_line, abs(s.outstanding_amount - amount), s.posting_date))
+    suggestions.sort(key=lambda s: (not s.party_in_line, not (s.amount_matches or s.net_matches),
+                                    abs(s.outstanding_amount - amount), s.posting_date))
     return suggestions[:25]
 
 
@@ -730,9 +752,13 @@ async def _payment_from_line(
     db: AsyncSession, company_id: uuid.UUID, txn: BankTransaction, bank_gl: uuid.UUID,
     *, party_id: uuid.UUID, allocations: list[tuple[str, uuid.UUID, Decimal]],
     mode_of_payment_id: uuid.UUID | None, remarks: str | None, user: CurrentUser,
+    deductions: list | None = None, party_amount: Decimal | None = None,
 ) -> PaymentEntry:
+    """``party_amount``: what settles the party when it differs from the bank amount by the
+    ``deductions`` (TDS, discount, charges, interest)."""
     is_deposit = _line_open(txn) > ZERO
     amount = abs(_line_open(txn))
+    party = amount if party_amount is None else party_amount
     pe = await pe_service.create_payment_entry(
         db,
         PaymentEntryCreate(
@@ -742,8 +768,9 @@ async def _payment_from_line(
             party_id=party_id,
             paid_to_id=bank_gl if is_deposit else None,
             paid_from_id=None if is_deposit else bank_gl,
-            paid_amount=amount,
-            received_amount=amount,
+            paid_amount=party if is_deposit else amount,
+            received_amount=amount if is_deposit else party,
+            deductions=deductions or [],
             reference_no=txn.reference_number,
             reference_date=txn.date,
             mode_of_payment_id=mode_of_payment_id,
@@ -781,9 +808,12 @@ async def record_payment(
         raise NotFoundError("Party not found")
     party_name = party.customer_name if is_deposit else party.supplier_name
     allocated = sum((a.amount for a in payload.allocations), ZERO)
-    if allocated > amount + TOLERANCE:
+    adjusted = sum((Decimal(a.amount) for a in payload.adjustments), ZERO)
+    if allocated > amount + adjusted + TOLERANCE:
         raise ValidationError(
-            f"The invoices take {allocated:,.2f} but the line has only {amount:,.2f} open", field="allocations",
+            f"The invoices take {allocated:,.2f} but the line has only {amount:,.2f} open"
+            + (f" and the adjustments come to {adjusted:,.2f}" if payload.adjustments else ""),
+            field="allocations",
         )
     if not payload.confirm_mismatch:
         recorded = await match_suggestions(db, company_id, txn.id)
@@ -797,14 +827,131 @@ async def record_payment(
                 "Check before recording: " + "; ".join(doubts) + ". Confirm to record it anyway.",
                 field="confirm_mismatch",
             )
+    allocations = [(a.invoice_type, a.invoice_id, a.amount) for a in payload.allocations]
+    deductions, party_amount = None, None
+    if payload.adjustments:
+        allocations, deductions, party_amount = await settlement.build_settlement(
+            db, company_id, user, payment_type="Receive" if is_deposit else "Pay", line=amount,
+            line_date=txn.date, party_id=payload.party_id, allocations=allocations,
+            adjustments=payload.adjustments,
+        )
     pe = await _payment_from_line(
-        db, company_id, txn, bank_gl, party_id=payload.party_id,
-        allocations=[(a.invoice_type, a.invoice_id, a.amount) for a in payload.allocations],
+        db, company_id, txn, bank_gl, party_id=payload.party_id, allocations=allocations,
         mode_of_payment_id=payload.mode_of_payment_id, remarks=payload.remarks, user=user,
+        deductions=deductions, party_amount=party_amount,
     )
     txn = await _get_transaction(db, txn_id, company_id)
     _add_match(txn, "Payment Entry", pe.id, pe.name, _line_open(txn), created=True, user_id=user.id)
     return await _finish(db, txn, "RECORD_PAYMENT", user, company_id)
+
+
+async def settlement_proposal(
+    db: AsyncSession, company_id: uuid.UUID, txn_id: uuid.UUID, payload: SettlementProposalIn,
+) -> SettlementProposal:
+    """The party's open invoices taken apart (net, TDS pending, GST), the ones this line
+    settles, and the adjustments that explain the difference."""
+    txn = await _get_transaction(db, txn_id, company_id)
+    is_deposit = _line_open(txn) > ZERO
+    party_id = payload.party_id
+    if party_id is None:  # the party the line names, if any
+        named = [s for s in await invoice_suggestions(db, company_id, txn.id) if s.party_in_line]
+        party_id = named[0].party_id if named else None
+    return await settlement.propose(
+        db, company_id, line=abs(_line_open(txn)), line_date=txn.date, is_deposit=is_deposit,
+        party_id=party_id, invoice_ids=payload.invoice_ids,
+    )
+
+
+async def _post_line_rows(
+    db: AsyncSession, txn: BankTransaction, bank_gl: uuid.UUID, rows: list[tuple[uuid.UUID, Decimal, str | None]],
+    remarks: str, cost_center_id: uuid.UUID | None, user: CurrentUser,
+) -> JournalEntry:
+    """A journal for what is open of a line, split over several accounts. Each row is
+    (account, signed amount Dr + / Cr -, remark); the bank takes the balancing side."""
+    accounts = []
+    total = ZERO
+    for account_id, amt, remark in rows:
+        if account_id == bank_gl:
+            raise ValidationError("Pick a different account than the bank account itself", field="account_id")
+        if not amt:
+            continue
+        total += amt
+        accounts.append(JournalEntryAccountIn(
+            account_id=account_id, debit=amt if amt > ZERO else ZERO, credit=-amt if amt < ZERO else ZERO,
+            cost_center_id=cost_center_id, user_remark=remark,
+        ))
+    # money out: Dr the accounts, Cr bank (total > 0); money in: the reverse
+    accounts.append(JournalEntryAccountIn(
+        account_id=bank_gl, debit=-total if total < ZERO else ZERO, credit=total if total > ZERO else ZERO,
+        cost_center_id=cost_center_id,
+    ))
+    je = await je_service.create_journal_entry(
+        db, JournalEntryCreate(posting_date=txn.date, remarks=remarks, accounts=accounts), user,
+    )
+    await je_service.submit_journal_entry(db, je.id, user)
+    return await je_service.set_clearance_date(db, je.id, txn.date, user)
+
+
+async def record_charges(
+    db: AsyncSession, company_id: uuid.UUID, txn_id: uuid.UUID, payload: BankTransactionChargesIn,
+    user: CurrentUser,
+) -> BankTransaction:
+    """A bank-only line split into the account and the GST inside it (₹59 of charges =
+    ₹50 + ₹9 input GST), or, for interest credited, grossed up by the TDS the bank kept back
+    (₹900 credited = ₹1,000 interest − ₹100 TDS receivable)."""
+    txn = await _get_transaction(db, txn_id, company_id)
+    _require_open(txn)
+    _ba, bank_gl = await _bank_gl(db, txn, company_id)
+    rest = _line_open(txn)  # signed
+    out = -rest  # > 0 money out
+    rows: list[tuple[uuid.UUID, Decimal, str | None]] = []
+    gst = ZERO
+    if payload.gst_rate and payload.gst_rate > ZERO:
+        gst = settlement.q2(abs(out) - abs(out) / (1 + payload.gst_rate / 100)) * (1 if out > ZERO else -1)
+        rows.append(((await settlement.input_gst_ledger(db, company_id, user)).id, gst, "Input GST on bank charges"))
+    tds = Decimal(payload.tds_amount or 0)
+    if tds:
+        if out > ZERO:
+            raise ValidationError("TDS kept back by the bank goes with money in (interest credited)", field="tds_amount")
+        rows.append(((await settlement.ledger_for(db, company_id, "TDS", "Receive", user)).id, tds, "TDS deducted by the bank (194A)"))
+    rows.append((payload.account_id, out - gst - tds, payload.remarks))
+    je = await _post_line_rows(db, txn, bank_gl, rows, payload.remarks or txn.description or f"Bank reconciliation — {txn.name}",
+                               payload.cost_center_id, user)
+    txn = await _get_transaction(db, txn_id, company_id)
+    _add_match(txn, "Journal Entry", je.id, je.name, rest, created=True, user_id=user.id)
+    return await _finish(db, txn, "CREATE_VOUCHER", user, company_id)
+
+
+async def tax_payment(
+    db: AsyncSession, company_id: uuid.UUID, txn_id: uuid.UUID, payload: BankTransactionTaxPaymentIn,
+    user: CurrentUser,
+) -> BankTransaction:
+    """A TDS/TCS challan (281) or a GST deposit (PMT-06) paid from this line: a journal that
+    clears the liability heads, matched to the line, and a tax payment that keeps the challan."""
+    txn = await _get_transaction(db, txn_id, company_id)
+    _require_open(txn)
+    _ba, bank_gl = await _bank_gl(db, txn, company_id)
+    out = -_line_open(txn)
+    if out <= ZERO:
+        raise ValidationError("A tax payment is money out of the bank", field="kind")
+    total = sum((Decimal(h.amount) for h in payload.heads), ZERO)
+    if abs(total - out) > TOLERANCE:
+        raise ValidationError(f"The heads come to {total:,.2f} but the line is {out:,.2f}", field="heads")
+    label = {"TDS": "TDS deposit (challan 281)", "TCS": "TCS deposit (challan 281)", "GST": "GST deposit (PMT-06)"}[payload.kind]
+    ident = " ".join(x for x in (payload.challan_no and f"challan {payload.challan_no}", payload.cin and f"CIN {payload.cin}") if x)
+    remarks = payload.remarks or f"{label} for {payload.period_from:%d %b} – {payload.period_to:%d %b %Y}" + (f", {ident}" if ident else "")
+    je = await _post_line_rows(db, txn, bank_gl, [(h.account_id, Decimal(h.amount), h.label) for h in payload.heads],
+                               remarks, None, user)
+    db.add(TaxPayment(
+        company_id=company_id, kind=payload.kind, payment_date=txn.date, period_from=payload.period_from,
+        period_to=payload.period_to, section_code=payload.section_code, challan_no=payload.challan_no,
+        bsr_code=payload.bsr_code, cin=payload.cin, amount=out,
+        heads=[{"account_id": str(h.account_id), "label": h.label, "amount": str(h.amount)} for h in payload.heads],
+        bank_transaction_id=txn.id, journal_entry_id=je.id, remarks=remarks, docstatus=1, owner=user.id,
+    ))
+    txn = await _get_transaction(db, txn_id, company_id)
+    _add_match(txn, "Journal Entry", je.id, je.name, _line_open(txn), created=True, user_id=user.id)
+    return await _finish(db, txn, "TAX_PAYMENT", user, company_id)
 
 
 async def pay_invoice(
@@ -990,6 +1137,10 @@ async def _remove_match(db: AsyncSession, company_id: uuid.UUID, txn: BankTransa
     if live and match.created_voucher:
         if match.voucher_type == "Journal Entry":
             await je_service.cancel_journal_entry(db, match.voucher_id, user)
+            # a tax deposit made from this line is undone with its journal
+            await db.execute(update(TaxPayment).where(TaxPayment.journal_entry_id == match.voucher_id)
+                             .values(docstatus=DOCSTATUS_CANCELLED))
+            await db.commit()
         else:
             await pe_service.cancel_payment_entry(db, match.voucher_id, user)
         return  # cancelling released the match

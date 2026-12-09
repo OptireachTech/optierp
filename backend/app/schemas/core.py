@@ -155,6 +155,10 @@ class RoleResponse(DocumentMeta):
     description: str | None
     is_system: bool
     disabled: bool
+    kind: str
+    module: str | None
+    level: str | None
+    assignable: bool
 
 
 class RolePermissionUpsert(BaseModel):

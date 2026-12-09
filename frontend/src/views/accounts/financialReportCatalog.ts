@@ -41,6 +41,10 @@ export interface FinReport {
   summary: string;
   /** Behind the title's info icon: why it matters and how to read it. */
   purpose: string;
+  /** The API it runs, and the doctype whose `report` permission that API checks: the menu shows
+   *  only reports the user may run (backend/tests/unit/test_route_access_map.py checks the pair). */
+  api: string;
+  needs: string;
   /** Which filters the report takes. */
   filter: "period" | "as-of" | "fiscal-year" | "bank" | "ledger";
   /** Tabular reports; the statements (P&L, Balance Sheet, CM) lay themselves out. */
@@ -73,6 +77,8 @@ export const FIN_REPORTS: FinReport[] = [
   // --- Core statements ------------------------------------------------------------------------
   {
     key: "profit-loss",
+    api: "/reports/profit-loss",
+    needs: "GL Entry",
     label: "Profit & Loss",
     group: "Core statements",
     summary: "Income earned minus expenses incurred for a period — did the business make money?",
@@ -88,6 +94,8 @@ export const FIN_REPORTS: FinReport[] = [
   },
   {
     key: "balance-sheet",
+    api: "/reports/balance-sheet",
+    needs: "GL Entry",
     label: "Balance Sheet",
     group: "Core statements",
     summary: "What the business owns, owes and is worth on a single date.",
@@ -103,6 +111,8 @@ export const FIN_REPORTS: FinReport[] = [
   },
   {
     key: "trial-balance",
+    api: "/reports/trial-balance",
+    needs: "GL Entry",
     label: "Trial Balance",
     group: "Core statements",
     summary: "Every account's opening, movement and closing for a fiscal year — the books' arithmetic check.",
@@ -123,6 +133,8 @@ export const FIN_REPORTS: FinReport[] = [
   // --- Ledgers --------------------------------------------------------------------------------
   {
     key: "general-ledger",
+    api: "/reports/general-ledger",
+    needs: "GL Entry",
     label: "General Ledger",
     group: "Ledgers",
     summary: "Every posting to an account, in date order, with a running balance.",
@@ -141,6 +153,8 @@ export const FIN_REPORTS: FinReport[] = [
   },
   {
     key: "customer-ledger",
+    api: "/reports/customer-ledger-summary",
+    needs: "Sales Invoice",
     label: "Customer Ledger",
     group: "Ledgers",
     summary: "Each customer's opening balance, invoices, receipts and closing balance for a period.",
@@ -157,6 +171,8 @@ export const FIN_REPORTS: FinReport[] = [
   },
   {
     key: "supplier-ledger",
+    api: "/reports/supplier-ledger-summary",
+    needs: "Purchase Invoice",
     label: "Supplier Ledger",
     group: "Ledgers",
     summary: "Each supplier's opening balance, bills, payments and closing balance for a period.",
@@ -175,6 +191,8 @@ export const FIN_REPORTS: FinReport[] = [
   // --- Receivables & payables -----------------------------------------------------------------
   {
     key: "ar-summary",
+    api: "/reports/accounts-receivable-summary",
+    needs: "Sales Invoice",
     label: "Receivables Summary",
     group: "Receivables & payables",
     summary: "How much each customer owes you, split by how overdue it is.",
@@ -189,6 +207,8 @@ export const FIN_REPORTS: FinReport[] = [
   },
   {
     key: "receivable",
+    api: "/reports/accounts-receivable",
+    needs: "Sales Invoice",
     label: "Receivables Ageing",
     group: "Receivables & payables",
     summary: "Every unpaid sales invoice, with how many days it is overdue.",
@@ -206,6 +226,8 @@ export const FIN_REPORTS: FinReport[] = [
   },
   {
     key: "ap-summary",
+    api: "/reports/accounts-payable-summary",
+    needs: "Purchase Invoice",
     label: "Payables Summary",
     group: "Receivables & payables",
     summary: "How much you owe each supplier, split by how overdue it is.",
@@ -220,6 +242,8 @@ export const FIN_REPORTS: FinReport[] = [
   },
   {
     key: "payable",
+    api: "/reports/accounts-payable",
+    needs: "Purchase Invoice",
     label: "Payables Ageing",
     group: "Receivables & payables",
     summary: "Every unpaid purchase bill, with how many days it is overdue.",
@@ -237,6 +261,8 @@ export const FIN_REPORTS: FinReport[] = [
   },
   {
     key: "collection",
+    api: "/reports/collection-summary",
+    needs: "Sales Invoice",
     label: "Collection Period",
     group: "Receivables & payables",
     summary: "How many days each customer actually takes to pay you.",
@@ -254,6 +280,8 @@ export const FIN_REPORTS: FinReport[] = [
   // --- Sales & purchases ----------------------------------------------------------------------
   {
     key: "sales-register",
+    api: "/reports/sales-register",
+    needs: "Sales Invoice",
     label: "Sales Register",
     group: "Sales & purchases",
     summary: "Every sales invoice in a period with its value, tax and what is still unpaid.",
@@ -273,6 +301,8 @@ export const FIN_REPORTS: FinReport[] = [
   },
   {
     key: "purchase-register",
+    api: "/reports/purchase-register",
+    needs: "Purchase Invoice",
     label: "Purchase Register",
     group: "Sales & purchases",
     summary: "Every purchase bill in a period with its value, tax and what is still unpaid.",
@@ -294,6 +324,8 @@ export const FIN_REPORTS: FinReport[] = [
   // --- Performance ----------------------------------------------------------------------------
   {
     key: "gross-profit",
+    api: "/reports/gross-profit",
+    needs: "Sales Invoice",
     label: "Gross Profit",
     group: "Performance",
     summary: "What each item sold for, what it cost, and the margin left over.",
@@ -311,6 +343,8 @@ export const FIN_REPORTS: FinReport[] = [
   },
   {
     key: "contribution-margin",
+    api: "/reports/contribution-margin",
+    needs: "GL Entry",
     label: "Contribution Margin",
     group: "Performance",
     summary: "Profit peeled back layer by layer: after variable costs, then each tier of fixed costs.",
@@ -331,6 +365,8 @@ export const FIN_REPORTS: FinReport[] = [
   },
   {
     key: "budget-variance",
+    api: "/reports/budget-variance",
+    needs: "Budget",
     label: "Budget Variance",
     group: "Performance",
     summary: "Budget versus actual for every budgeted account in a fiscal year.",
@@ -349,6 +385,8 @@ export const FIN_REPORTS: FinReport[] = [
   // --- Banking --------------------------------------------------------------------------------
   {
     key: "bank-recon",
+    api: "/reports/bank-reconciliation",
+    needs: "Payment Entry",
     label: "Uncleared Items",
     group: "Banking",
     summary: "Payments and receipts in your books that the bank hasn't cleared yet.",
@@ -367,6 +405,8 @@ export const FIN_REPORTS: FinReport[] = [
   // --- Share capital --------------------------------------------------------------------------
   {
     key: "share-balance",
+    api: "/reports/share-balance",
+    needs: "Share Transfer",
     label: "Cap Table",
     group: "Share capital",
     summary: "Who holds how many shares of each class on a date.",
@@ -383,6 +423,8 @@ export const FIN_REPORTS: FinReport[] = [
   },
   {
     key: "share-ledger",
+    api: "/reports/share-ledger",
+    needs: "Share Transfer",
     label: "Share Ledger",
     group: "Share capital",
     summary: "Every share issue, transfer and buy-back in a period.",

@@ -7,6 +7,9 @@ import DataTable, { type Column } from "@/components/shared/DataTable.vue";
 import { useStockStore } from "@/stores/stock";
 import type { Warehouse } from "@/types/stock";
 import ImportDataButton from "@/components/shared/ImportDataButton.vue";
+import { useAccessStore } from "@/stores/access";
+
+const access = useAccessStore();
 
 const router = useRouter();
 const store = useStockStore();
@@ -33,7 +36,7 @@ onMounted(() => store.fetchWarehouses());
       </div>
       <div class="flex items-center gap-2">
         <ImportDataButton module="stock" entity="godown" />
-        <button class="btn-primary" @click="router.push('/warehouses/new')">New Warehouse</button>
+        <button v-if="access.can('Warehouse', 'create')" class="btn-primary" @click="router.push('/warehouses/new')">New Warehouse</button>
       </div>
     </div>
 

@@ -8,6 +8,7 @@ import { computed, onMounted, ref, watch } from "vue";
 import { api } from "@/api/client";
 import TrendChart from "@/components/shared/TrendChart.vue";
 import { WORKSPACES } from "@/config/workspaces";
+import { useAccessStore } from "@/stores/access";
 import { formatCurrency } from "@/utils/format";
 
 const props = defineProps<{ moduleKey: string }>();
@@ -26,6 +27,13 @@ interface Stats {
 }
 
 const config = computed(() => WORKSPACES[props.moduleKey]);
+const access = useAccessStore();
+// Phase 2: links the user cannot open are left out, and so is a card left empty.
+const cards = computed(() =>
+  config.value.cards
+    .map((c) => ({ ...c, links: c.links.filter((l) => !l.to || access.canOpen(l.to)) }))
+    .filter((c) => c.links.length > 0),
+);
 const stats = ref<Stats | null>(null);
 const loading = ref(true);
 
@@ -85,7 +93,7 @@ function display(card: StatCard, currency: string): string {
     <h2 class="mb-3 text-base font-semibold text-gray-500">Reports &amp; Masters</h2>
     <div class="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
       <div
-        v-for="card in config.cards"
+        v-for="card in cards"
         :key="card.title"
         class="rounded-lg border border-gray-200 bg-white p-5 shadow-sm"
       >

@@ -88,6 +88,13 @@ export interface Role extends DocumentMeta {
   description: string | null;
   is_system: boolean;
   disabled: boolean;
+  /** owner | module | extra | practice | delegated | projected | inactive (migration 0129). */
+  kind: string;
+  /** Permission-catalogue module key for module roles (selling, buying, stock, …). */
+  module: string | null;
+  level: "manager" | "user" | null;
+  /** False for delegated / projected / inactive roles: the server refuses them by hand. */
+  assignable: boolean;
 }
 
 export interface Currency extends DocumentMeta {
