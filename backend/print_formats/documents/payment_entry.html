@@ -1,0 +1,77 @@
+{% extends "base/layout.html" %}
+{% import "base/_macros.html" as m %}
+{# Receipt / Payment voucher. accounts, party_name, mode_of_payment come from
+   print_service._payment_entry_extra. #}
+{% block body %}
+{% set receive = doc.payment_type == "Receive" %}
+<div class="ph-parties">
+  <div class="ph-party">
+    <div class="ph-label">{% if receive %}Received From{% elif doc.payment_type == "Pay" %}Paid To{% else %}Transfer{% endif %}</div>
+    <div class="ph-party-name">{{ party_name or (doc.party_type or "—") }}</div>
+    {% if doc.party_type %}<div class="ph-muted">{{ doc.party_type }}</div>{% endif %}
+  </div>
+  <div class="ph-party ph-right">
+    <div><span class="ph-muted">Date:</span> {{ doc.posting_date }}</div>
+    {% if mode_of_payment %}<div><span class="ph-muted">Mode:</span> {{ mode_of_payment }}</div>{% endif %}
+    {% if doc.reference_no %}<div><span class="ph-muted">Ref / UTR:</span> {{ doc.reference_no }}{% if doc.reference_date %} ({{ doc.reference_date }}){% endif %}</div>{% endif %}
+    {% if doc.clearance_date %}<div><span class="ph-muted">Cleared in bank:</span> {{ doc.clearance_date }}</div>{% endif %}
+  </div>
+</div>
+
+<table class="ph-items">
+  <thead>
+    <tr><th>Account</th><th class="num" style="width:22%">Amount</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><span class="ph-muted">From</span> {{ accounts.get(doc.paid_from_id, "—") }}</td><td class="num">{{ m.money(doc.paid_amount) }}{% if doc.paid_from_account_currency %} {{ doc.paid_from_account_currency }}{% endif %}</td></tr>
+    <tr><td><span class="ph-muted">To</span> {{ accounts.get(doc.paid_to_id, "—") }}</td><td class="num">{{ m.money(doc.received_amount) }}{% if doc.paid_to_account_currency %} {{ doc.paid_to_account_currency }}{% endif %}</td></tr>
+  </tbody>
+</table>
+
+{% if doc.references %}
+<table class="ph-items">
+  <thead>
+    <tr><th style="width:4%">#</th><th>Against</th><th class="num" style="width:18%">Invoice Total</th><th class="num" style="width:18%">Outstanding</th><th class="num" style="width:18%">Allocated</th></tr>
+  </thead>
+  <tbody>
+    {% for r in doc.references %}
+    <tr>
+      <td>{{ loop.index }}</td>
+      <td><strong>{{ r.reference_name or r.reference_id }}</strong><br><span class="ph-muted">{{ r.reference_doctype }}</span></td>
+      <td class="num">{{ m.money(r.total_amount) }}</td>
+      <td class="num">{{ m.money(r.outstanding_amount) }}</td>
+      <td class="num">{{ m.money(r.allocated_amount) }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+
+{% if doc.deductions %}
+<table class="ph-items">
+  <thead>
+    <tr><th>Deduction / adjustment</th><th style="width:14%">Section</th><th class="num" style="width:16%">On</th><th class="num" style="width:16%">Amount</th></tr>
+  </thead>
+  <tbody>
+    {% for d in doc.deductions %}
+    <tr>
+      <td><strong>{{ d.kind or "Deduction" }}</strong> <span class="ph-muted">{{ accounts.get(d.account_id, "") }}</span>{% if d.description %}<br><span class="ph-muted">{{ d.description }}</span>{% endif %}{% if d.closed_on %}<br><span class="ph-muted">Closed {{ d.closed_on }}{% if d.closure_ref %} — {{ d.closure_ref }}{% endif %}</span>{% endif %}</td>
+      <td>{{ d.section_code or "" }}{% if d.rate %} @ {{ "%g"|format(d.rate|float) }}%{% endif %}</td>
+      <td class="num">{% if d.base_amount %}{{ m.money(d.base_amount) }}{% endif %}</td>
+      <td class="num">{{ m.money(d.amount) }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+
+<table class="ph-totals">
+  <tr><td>Allocated to invoices</td><td class="num">{{ m.money(doc.total_allocated_amount) }}</td></tr>
+  {% if doc.unallocated_amount and doc.unallocated_amount|float != 0 %}<tr><td>On account (unallocated)</td><td class="num">{{ m.money(doc.unallocated_amount) }}</td></tr>{% endif %}
+  {% if doc.advance_gst_amount and doc.advance_gst_amount|float != 0 %}<tr><td>GST on advance</td><td class="num">{{ m.money(doc.advance_gst_amount) }}</td></tr>{% endif %}
+  <tr class="grand"><td>{% if receive %}Amount Received{% else %}Amount Paid{% endif %}</td><td class="num">{{ m.money(doc.received_amount if receive else doc.paid_amount) }}</td></tr>
+</table>
+
+{% if amount_in_words %}<div class="ph-words"><strong>In words:</strong> {{ amount_in_words }}</div>{% endif %}
+{% if doc.remarks %}<div class="ph-remarks ph-muted"><strong>Remarks:</strong> {{ doc.remarks }}</div>{% endif %}
+{% endblock %}

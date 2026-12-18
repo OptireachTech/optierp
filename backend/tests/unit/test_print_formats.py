@@ -306,3 +306,26 @@ def test_submittable_doc_print_state_is_its_docstatus():
         SimpleNamespace(default_currency="INR"), None, PrintProfile(), None,
     )
     assert ctx["docstatus"] == 0
+
+
+def test_invoice_prints_its_payment_terms_discount_and_interest():
+    """The early-payment discount and late interest the settlement may book later are written on
+    the invoice the party receives; a template may carry both."""
+    from datetime import date
+
+    terms = {
+        "name": "2/10 Net 30, 18% interest",
+        "rows": [{"label": "Due", "portion": "100", "amount": 1770, "due": date(2026, 7, 12)}],
+        "discount": {"pct": "2", "amount": 35.4, "until": date(2026, 6, 22), "credit_note": True},
+        "interest": {"rate": "18", "grace": 7},
+    }
+    for template in ("documents/sales_invoice.html", "documents/purchase_invoice.html"):
+        html = render_print_format(template, {**_themed_ctx(), "payment_terms": terms})
+        assert "Payment terms:" in html and "2/10 Net 30, 18% interest" in html
+        assert "due by 2026-07-12" in html
+        assert "Early payment: 2% (INR 35.40) off if paid in full by 2026-06-22" in html
+        assert "a GST credit note is issued" in html
+        assert "interest at 18% a year on the amount overdue, from 7 days after the due date" in html
+
+    html = render_print_format("documents/sales_invoice.html", _themed_ctx())
+    assert "Payment terms:" not in html

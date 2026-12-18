@@ -10,3 +10,17 @@
    Template override (e.g. a 5%-item under an 18% template) reads as the 2.5%
    it really charged, not the template's nominal 9%. Caller guards net_total>0. #}
 {% macro tax_rate(tax, net_total) -%}{{ "%g"|format(((tax.tax_amount or 0)|float / (net_total|float) * 100)|round(2)) }}{%- endmacro %}
+
+{# Payment terms written on an invoice: when each part is due, the early-payment discount and
+   late-payment interest agreed, so a discount or interest booked later at settlement is on the
+   document the party received (pt: print_service._payment_terms). #}
+{% macro payment_terms(pt, currency) -%}
+{% if pt %}
+<div class="ph-remarks">
+  <strong>Payment terms:</strong> {{ pt.name }}
+  {% for r in pt.rows %}<br>{{ r.label }}{% if pt.rows|length > 1 %} ({{ r.portion }}%){% endif %}: {{ currency }} {{ money(r.amount) }} due by {{ r.due }}{% endfor %}
+  {% if pt.discount %}<br>Early payment: {{ pt.discount.pct }}% ({{ currency }} {{ money(pt.discount.amount) }}) off if paid in full by {{ pt.discount.until }}{% if pt.discount.credit_note %}; a GST credit note is issued for it{% endif %}.{% endif %}
+  {% if pt.interest %}<br>Late payment: interest at {{ pt.interest.rate }}% a year on the amount overdue{% if pt.interest.grace %}, from {{ pt.interest.grace }} days after the due date{% else %} after the due date{% endif %}.{% endif %}
+</div>
+{% endif %}
+{%- endmacro %}

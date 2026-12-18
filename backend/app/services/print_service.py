@@ -21,7 +21,9 @@ from app.models.selling import Customer
 from app.schemas.printing import PrintProfile
 from app.services import (
     delivery_note,
+    journal_entry,
     material_request,
+    payment_entry,
     payment_request,
     purchase_invoice,
     purchase_order,
@@ -48,6 +50,51 @@ class PrintDef:
     # For a doctype that never submits and keeps its state in ``status`` instead,
     # say how that maps to the docstatus the layout stamps (0 DRAFT, 2 CANCELLED).
     docstatus_of: Callable[[Any], int] | None = None
+    # Extra template context the document itself does not carry (account / party names for a
+    # voucher). Merged last, so it may also override ``doc_title`` (Receipt vs Payment Voucher).
+    extra: Callable[[AsyncSession, Any], Awaitable[dict[str, Any]]] | None = None
+
+
+async def _names(db: AsyncSession, model: Any, label: str, ids: set) -> dict:
+    from sqlalchemy import select  # noqa: PLC0415
+
+    ids = {i for i in ids if i}
+    if not ids:
+        return {}
+    return dict((await db.execute(select(model.id, getattr(model, label)).where(model.id.in_(ids)))).all())
+
+
+async def _party_names(db: AsyncSession, pairs: list[tuple[str | None, Any]]) -> dict:
+    out = await _names(db, Customer, "customer_name", {p for t, p in pairs if t == "Customer"})
+    out.update(await _names(db, Supplier, "supplier_name", {p for t, p in pairs if t == "Supplier"}))
+    return out
+
+
+async def _payment_entry_extra(db: AsyncSession, doc: Any) -> dict[str, Any]:
+    from app.models.accounts.masters import Account, ModeOfPayment  # noqa: PLC0415
+
+    accounts = await _names(
+        db, Account, "account_name",
+        {doc.paid_from_id, doc.paid_to_id, *(d.account_id for d in doc.deductions)},
+    )
+    modes = await _names(db, ModeOfPayment, "mode_name", {doc.mode_of_payment_id})
+    parties = await _party_names(db, [(doc.party_type, doc.party_id)])
+    title = {"Receive": "Receipt Voucher", "Pay": "Payment Voucher"}.get(doc.payment_type, "Contra Voucher")
+    return {
+        "doc_title": title,
+        "accounts": accounts,
+        "party_name": parties.get(doc.party_id),
+        "mode_of_payment": modes.get(doc.mode_of_payment_id),
+    }
+
+
+async def _journal_entry_extra(db: AsyncSession, doc: Any) -> dict[str, Any]:
+    from app.models.accounts.masters import Account  # noqa: PLC0415
+
+    accounts = await _names(db, Account, "account_name", {r.account_id for r in doc.accounts})
+    parties = await _party_names(db, [(r.party_type, r.party_id) for r in doc.accounts])
+    title = doc.voucher_type if doc.voucher_type and doc.voucher_type != "Journal Entry" else "Journal Voucher"
+    return {"doc_title": title, "accounts": accounts, "parties": parties}
 
 
 def _payment_request_docstatus(doc: Any) -> int:
@@ -98,6 +145,15 @@ PRINT_REGISTRY: dict[str, PrintDef] = {
         payment_request.get_payment_request, "customer",
         docstatus_of=_payment_request_docstatus,
     ),
+    # --- Vouchers: shown under an invoice's Preview tab as its linked documents ---
+    "Payment Entry": PrintDef(
+        "documents/payment_entry.html", "Payment Entry", payment_entry.get_payment_entry, None,
+        extra=_payment_entry_extra,
+    ),
+    "Journal Entry": PrintDef(
+        "documents/journal_entry.html", "Journal Voucher", journal_entry.get_journal_entry, None,
+        extra=_journal_entry_extra,
+    ),
 }
 
 
@@ -123,15 +179,51 @@ async def _resolve_party(
 
 
 def _grand_total(doc: Any) -> Decimal | None:
-    for attr in ("rounded_total", "grand_total", "base_grand_total", "total"):
+    for attr in ("rounded_total", "grand_total", "base_grand_total", "total", "paid_amount"):
         value = getattr(doc, attr, None)
         if value:
             return value
     return None
 
 
+async def _payment_terms(db: AsyncSession, doc: Any) -> dict[str, Any] | None:
+    """The payment terms an invoice carries, ready to print: each installment's due date and
+    amount, the early-payment discount (amount and last day) and the late-payment interest."""
+    from datetime import timedelta  # noqa: PLC0415
+
+    from app.services.settlement import load_terms, pct, q2  # noqa: PLC0415
+
+    template_id = getattr(doc, "payment_terms_template_id", None)
+    if not template_id or getattr(doc, "is_return", False):
+        return None
+    terms = await load_terms(db, template_id)
+    if terms is None or terms.company_id != getattr(doc, "company_id", None):
+        return None
+    total = Decimal(getattr(doc, "rounded_total", None) or getattr(doc, "grand_total", None) or 0)
+    posting = doc.posting_date
+    rows, allocated = [], Decimal(0)
+    for i, t in enumerate(terms.terms):
+        portion = Decimal(t.invoice_portion or 0)
+        amount = total - allocated if i == len(terms.terms) - 1 else q2(total * portion / 100)
+        allocated += amount
+        rows.append({"label": t.description or ("Due" if len(terms.terms) == 1 else f"Installment {i + 1}"),
+                     "portion": pct(portion), "amount": amount,
+                     "due": posting + timedelta(days=int(t.credit_days or 0))})
+    discount = None
+    if Decimal(terms.discount_percentage or 0) > 0:
+        discount = {"pct": pct(terms.discount_percentage),
+                    "amount": q2(total * Decimal(terms.discount_percentage) / 100),
+                    "until": posting + timedelta(days=int(terms.discount_days or 0)),
+                    "credit_note": terms.discount_gst_mode == "Credit Note"}
+    interest = None
+    if Decimal(terms.interest_rate or 0) > 0:
+        interest = {"rate": pct(terms.interest_rate), "grace": int(terms.interest_grace_days or 0)}
+    return {"name": terms.template_name, "rows": rows, "discount": discount, "interest": interest}
+
+
 def build_context(
-    doctype: str, pdef: PrintDef, doc: Any, company: Any, party: Any, profile: PrintProfile, address: Any
+    doctype: str, pdef: PrintDef, doc: Any, company: Any, party: Any, profile: PrintProfile, address: Any,
+    payment_terms: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     theme = profile.doctype_theme.get(doctype) or profile.theme
     if theme not in _THEMES:
@@ -155,6 +247,7 @@ def build_context(
         "docstatus": pdef.docstatus_of(doc) if pdef.docstatus_of else getattr(doc, "docstatus", 1),
         "amount_in_words": words,
         "copy_label": _COPY_LABEL if profile.toggles.tax_copy_labels else None,
+        "payment_terms": payment_terms,
     }
 
 
@@ -234,8 +327,13 @@ async def render_document(
     profile = await get_print_profile(db, company_id)
     party = await _resolve_party(db, pdef, doc, company_id)
     address = await resolve_company_address(db, profile, doctype, company_id)
-    html = render_print_format(pdef.template, build_context(doctype, pdef, doc, company, party, profile, address))
+    terms = await _payment_terms(db, doc) if doctype in ("Sales Invoice", "Purchase Invoice") else None
+    context = build_context(doctype, pdef, doc, company, party, profile, address, terms)
+    if pdef.extra:
+        context.update(await pdef.extra(db, doc))
+    html = render_print_format(pdef.template, context)
     name = getattr(doc, "name", None) or doctype.replace(" ", "_")
+    name = name.replace("/", "-").replace("\\", "-")  # GST numbers carry "/": SINV/26-27/00001.pdf can't be a file name
     if fmt == "html":
         return html, f"{name}.html", "text/html"
     return html_to_pdf(html), f"{name}.pdf", "application/pdf"

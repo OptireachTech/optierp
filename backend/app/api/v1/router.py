@@ -19,6 +19,7 @@ from app.api.v1.accounts import (
     bank_statements,
     budgets,
     contribution_margin as accounts_cm,
+    invoice_links,
     journal_entries,
     masters as accounts_masters,
     payment_entries,
@@ -134,6 +135,7 @@ api_v1_router.include_router(accounts_masters.router)
 api_v1_router.include_router(journal_entries.router)
 api_v1_router.include_router(sales_invoices.router)
 api_v1_router.include_router(purchase_invoices.router)
+api_v1_router.include_router(invoice_links.router)
 api_v1_router.include_router(payment_entries.router)
 api_v1_router.include_router(payment_reconciliation.router)
 api_v1_router.include_router(payment_requests.router)
