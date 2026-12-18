@@ -1,6 +1,6 @@
 """Bank statement import endpoints (docs/PAYMENTS_AND_BANK_RECONCILIATION_COMPLETION_PLAN.md §3.1).
 
-Preview a statement file (CSV, Excel .xlsx or MT940), then import its lines with the
+Preview a statement file (CSV, Excel .xlsx, MT940 or PDF, password protected or not), then import its lines with the
 statement's period and opening/closing balance. The file travels base64-encoded in JSON,
 like the data-migration uploads, so the parser sees its exact bytes:
 
@@ -36,10 +36,12 @@ router = APIRouter(prefix="/bank-statements", tags=["accounts: bank reconciliati
 class StatementFileIn(BaseModel):
     bank_account_id: uuid.UUID
     file_name: str = Field(min_length=1, max_length=255)
-    content_base64: str = Field(min_length=1, max_length=8 * 1024 * 1024)
+    content_base64: str = Field(min_length=1, max_length=28 * 1024 * 1024)
     # Field -> header, to override the detected column mapping (date, description,
     # reference_number, withdrawal, deposit, amount, dr_cr, balance).
     mapping: dict[str, str | None] | None = None
+    # Only for a password-protected PDF. Used in memory to unlock the file; never stored or logged.
+    password: str | None = Field(default=None, max_length=256, repr=False)
 
 
 def _decode(payload: StatementFileIn) -> bytes:
@@ -64,7 +66,7 @@ async def preview(
 ) -> StatementPreview:
     return await service.preview(
         db, current_user, bank_account_id=payload.bank_account_id, data=_decode(payload),
-        filename=payload.file_name, mapping=payload.mapping,
+        filename=payload.file_name, mapping=payload.mapping, password=payload.password,
     )
 
 

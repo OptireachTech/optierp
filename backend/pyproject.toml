@@ -44,6 +44,10 @@ dependencies = [
     # MinIO locally, any S3-compatible endpoint in production. Async-native, matching this
     # codebase's async-first design (vs. sync boto3 in a thread pool).
     "aioboto3>=13.0",
+    # Bank statement PDFs: unlock a password-protected file (pypdf; [crypto] adds AES) and read
+    # the text layer with positions (pdfplumber), so no AI call is needed.
+    "pypdf[crypto]>=5.0",
+    "pdfplumber>=0.11",
 ]
 
 [project.optional-dependencies]
@@ -51,6 +55,7 @@ dev = [
     "pytest>=8.3",
     "pytest-asyncio>=0.24",
     "pytest-xdist>=3.6",
+    "reportlab>=4.0",  # builds the sample bank-statement PDFs in tests
     "httpx>=0.28",
     # A real local moto_server process (S3-API-compatible) for app/services/storage.py's
     # unit tests, via pytest-aioboto3's moto_patch_session fixture — moto's own in-process

@@ -194,6 +194,26 @@ policy.
 
 Phase 1 alone delivers half the request: linked, viewable scans. It carries no AI risk.
 
+## 6a. Built: PDF bank statements, read locally (2026-12-18, uncommitted)
+
+Bank statement import accepts PDFs, password-protected or not. **No AI is involved**: net-banking
+PDFs have a text layer, so a local parser reads it. Clairic is for the other document types.
+
+- `services/bank_statement_pdf.py` unlocks the file (password used in memory only), reads words
+  with positions (pdfplumber), finds the heading row, cuts each line along its columns, joins
+  wrapped narration and ignores page footers. The rows go through `parse_tabular`, so column
+  mapping, running-balance checks and duplicate detection are shared with CSV and Excel.
+- A scan (no text layer) is refused with advice to use the bank's own PDF or CSV. Whether to add a
+  Clairic fallback for scans is the open question; if so, `statement_pdf.unlock_and_split` already
+  gives plain chunks of N pages (the 4-page cap) for it.
+- `statement_pdf.unlock_and_split` and `ai_gateway.check_call` (the non-chat gateway check) were
+  built for the Clairic path and stay for the document adapter. `cloudflare` is **not** on
+  `APPROVED_AI_VENDORS`.
+- Tested on two synthetic layouts (HDFC-style right-aligned, ICICI/SBI-style left-aligned),
+  two pages, wrapped narration, encryption. **Not yet run on real bank PDFs**: try one from each
+  bank in use. Known limits: two-line column headings, and a row split across a page break.
+- The live Clairic page now says 32 pages per request, not 4 (this doc, §2).
+
 ## 7. Open decisions
 
 1. Approve Cloudflare as an AI vendor (legal: DPA, cross-border wording)?

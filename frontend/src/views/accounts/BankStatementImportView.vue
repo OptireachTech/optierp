@@ -48,6 +48,8 @@ interface Preview {
   error_lines: number;
   previous_import_name: string | null;
   previous_import_on: string | null;
+  pdf_pages: number | null;
+  warnings: string[];
 }
 interface StatementItem {
   id: string;
@@ -92,6 +94,11 @@ const noAccess = ref<string | null>(null);
 const fileInput = ref<HTMLInputElement | null>(null);
 const fileName = ref("");
 const fileB64 = ref("");
+// A password-protected PDF: asked for when the server says so, sent with the preview request
+// only, and forgotten as soon as the file is read.
+const pdfPassword = ref("");
+const needsPassword = ref(false);
+const isPdf = computed(() => fileName.value.toLowerCase().endsWith(".pdf"));
 const preview = ref<Preview | null>(null);
 const mapping = ref<Record<string, string | null>>({});
 const opening = ref<string>("");
@@ -154,6 +161,8 @@ async function onFile(e: Event): Promise<void> {
   fileName.value = file.name;
   fileB64.value = await readAsBase64(file);
   mapping.value = {};
+  pdfPassword.value = "";
+  needsPassword.value = false;
   await runPreview(false);
 }
 
@@ -169,7 +178,10 @@ async function runPreview(withMapping: boolean): Promise<void> {
       file_name: fileName.value,
       content_base64: fileB64.value,
       mapping: withMapping ? mapping.value : null,
+      password: isPdf.value && pdfPassword.value ? pdfPassword.value : null,
     });
+    needsPassword.value = false;
+    pdfPassword.value = "";
     preview.value = resp.data;
     mapping.value = { ...resp.data.mapping };
     opening.value = resp.data.opening_balance ?? "";
@@ -177,6 +189,11 @@ async function runPreview(withMapping: boolean): Promise<void> {
     includeDuplicates.value = false;
   } catch (e) {
     preview.value = null;
+    const env = e as ErrorEnvelope;
+    if (env?.code === "statement_pdf_password_required" || env?.code === "statement_pdf_wrong_password") {
+      needsPassword.value = true;
+      pdfPassword.value = "";
+    }
     fail(e);
   } finally {
     busy.value = false;
@@ -209,6 +226,7 @@ async function doImport(): Promise<void> {
     lastImport.value = resp.data;
     preview.value = null;
     fileB64.value = "";
+    needsPassword.value = false;
     await loadStatements();
   } catch (e) {
     fail(e);
@@ -268,7 +286,7 @@ onMounted(async () => {
     <div class="mb-4">
       <h1 class="text-xl font-semibold text-gray-900">Bank Statement Import</h1>
       <p class="text-sm text-gray-500">
-        Upload the statement your bank gives you — CSV, Excel (.xlsx) or MT940. The columns are found
+        Upload the statement your bank gives you — CSV, Excel (.xlsx), MT940 or PDF (password-protected is fine). The columns are found
         for you (HDFC, ICICI, SBI, Axis, Kotak and most other layouts), lines already imported are
         skipped, and the running balance is checked so a missing line shows up before you reconcile.
       </p>
@@ -291,13 +309,28 @@ onMounted(async () => {
         <button class="btn-primary" :disabled="!bankAccountId || busy || !selected?.gl_account_id" @click="fileInput?.click()">
           {{ busy ? "Reading…" : "Choose statement file" }}
         </button>
-        <input ref="fileInput" type="file" accept=".csv,.txt,.xlsx,.xlsm,.sta,.mt940,.940" class="hidden" @change="onFile" />
+        <input ref="fileInput" type="file" accept=".csv,.txt,.xlsx,.xlsm,.sta,.mt940,.940,.pdf" class="hidden" @change="onFile" />
         <button v-if="bankAccountId" class="btn-secondary" @click="goReconcile">Go to reconciliation →</button>
       </div>
       <p v-if="selected && !selected.gl_account_id" class="mb-3 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-700">
         This bank account has no Ledger Account set. Open it under Banking → Bank Account and link it first.
       </p>
       <p v-if="error" class="mb-3 text-sm text-red-600">{{ error.detail }}</p>
+      <form
+        v-if="needsPassword && fileB64"
+        class="mb-4 flex flex-wrap items-end gap-3 rounded-lg border border-amber-200 bg-amber-50 p-4"
+        @submit.prevent="runPreview(false)"
+      >
+        <div>
+          <label class="form-label">Password for {{ fileName }}</label>
+          <input v-model="pdfPassword" type="password" autocomplete="off" class="form-input w-64" />
+        </div>
+        <button class="btn-primary" :disabled="busy || !pdfPassword">{{ busy ? "Reading…" : "Unlock and read" }}</button>
+        <p class="basis-full text-xs text-amber-800">
+          The password opens the file once and is not saved. The statement is read on our server and
+          not sent to any outside service.
+        </p>
+      </form>
       <p v-if="notice" class="mb-3 rounded-md bg-green-50 px-3 py-2 text-sm text-green-700">{{ notice }}</p>
 
       <div v-if="lastImport" class="mb-4 flex items-center justify-between rounded-lg border border-green-200 bg-green-50 p-4">
@@ -327,6 +360,10 @@ onMounted(async () => {
           </div>
         </div>
 
+        <p v-if="preview.pdf_pages" class="mb-3 text-xs text-gray-500">
+          PDF: {{ preview.pdf_pages }} page(s) read from the file's text.
+        </p>
+        <p v-for="w in preview.warnings" :key="w" class="mb-3 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">{{ w }}</p>
         <p v-if="preview.previous_import_name" class="mb-3 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">
           This exact file was imported on {{ formatDate(preview.previous_import_on) }}. Its lines are marked
           "already imported" and will be skipped.
