@@ -77,7 +77,7 @@ async def test_full_sales_cycle(ctx):
     assert Decimal(str(invoice["net_total"])) == Decimal("1500.00")
     assert Decimal(str(invoice["grand_total"])) == Decimal("1770.00")
     assert invoice["status"] == "Draft"
-    assert invoice["name"].startswith("ACC-SINV-")
+    assert invoice["name"].startswith("SINV/")  # GST-ready default series
 
     # --- submit: GL must be posted and balanced ---
     resp = await client.post(f"/api/v1/sales-invoices/{invoice['id']}/submit", headers=headers)

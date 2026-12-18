@@ -5,7 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.permissions import require_permission
+from app.core.permissions import require_any_permission, require_permission
 from app.core.security import CurrentUser, get_tenant_db
 from app.schemas.taxation import (
     TaxPolicyOverrideCreate,
@@ -26,7 +26,7 @@ router = APIRouter(prefix="/tax", tags=["tax: registration"])
     summary="Get this company's tax registration",
 )
 async def get_registration(
-    current_user: Annotated[CurrentUser, Depends(require_permission("System Settings", "read"))],
+    current_user: Annotated[CurrentUser, Depends(require_any_permission(("System Settings", "read"), ("Income Tax Computation", "read")))],
     db: Annotated[AsyncSession, Depends(get_tenant_db)],
 ) -> TaxRegistrationOut:
     assert current_user.company_id is not None
@@ -41,7 +41,7 @@ async def get_registration(
 )
 async def put_registration(
     payload: TaxRegistrationUpsert,
-    current_user: Annotated[CurrentUser, Depends(require_permission("System Settings", "write"))],
+    current_user: Annotated[CurrentUser, Depends(require_any_permission(("System Settings", "write"), ("Income Tax Computation", "write")))],
     db: Annotated[AsyncSession, Depends(get_tenant_db)],
 ) -> TaxRegistrationOut:
     row = await service.upsert_registration(db, payload, current_user)
@@ -54,7 +54,7 @@ async def put_registration(
     summary="List regime elections for this company",
 )
 async def get_elections(
-    current_user: Annotated[CurrentUser, Depends(require_permission("System Settings", "read"))],
+    current_user: Annotated[CurrentUser, Depends(require_any_permission(("System Settings", "read"), ("Income Tax Computation", "read")))],
     db: Annotated[AsyncSession, Depends(get_tenant_db)],
 ) -> list[TaxRegimeElectionOut]:
     assert current_user.company_id is not None
@@ -69,7 +69,7 @@ async def get_elections(
 )
 async def post_election(
     payload: TaxRegimeElectionCreate,
-    current_user: Annotated[CurrentUser, Depends(require_permission("System Settings", "write"))],
+    current_user: Annotated[CurrentUser, Depends(require_any_permission(("System Settings", "write"), ("Income Tax Computation", "write")))],
     db: Annotated[AsyncSession, Depends(get_tenant_db)],
 ) -> TaxRegimeElectionOut:
     row = await service.create_or_update_election(db, payload, current_user)
@@ -82,7 +82,7 @@ async def post_election(
     summary="List tax policy overrides",
 )
 async def get_overrides(
-    current_user: Annotated[CurrentUser, Depends(require_permission("System Settings", "read"))],
+    current_user: Annotated[CurrentUser, Depends(require_any_permission(("System Settings", "read"), ("Income Tax Computation", "read")))],
     db: Annotated[AsyncSession, Depends(get_tenant_db)],
     ay_code: Annotated[str | None, Query()] = None,
 ) -> list[TaxPolicyOverrideOut]:

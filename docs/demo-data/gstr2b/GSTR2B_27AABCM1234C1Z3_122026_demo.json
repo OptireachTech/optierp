@@ -1,0 +1,116 @@
+{
+ "data": {
+  "gstin": "27AABCM1234C1Z3",
+  "rtnprd": "122026",
+  "version": "1.0",
+  "gendt": "18-12-2026",
+  "docdata": {
+   "b2b": [
+    {
+     "ctin": "29BBBBB0004B1ZL",
+     "trdnm": "",
+     "inv": [
+      {
+       "inum": "CM-55021",
+       "dt": "03-12-2026",
+       "typ": "R",
+       "val": 103250.0,
+       "pos": "29",
+       "rev": "N",
+       "itcavl": "Y",
+       "items": [
+        {
+         "num": 1,
+         "rt": 18,
+         "txval": 87500.0,
+         "igst": 15750.0,
+         "cgst": 0.0,
+         "sgst": 0.0,
+         "cess": 0.0
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "ctin": "27BBBBB0001B1ZS",
+     "trdnm": "",
+     "inv": [
+      {
+       "inum": "DC/2612/118",
+       "dt": "02-12-2026",
+       "typ": "R",
+       "val": 141600.0,
+       "pos": "27",
+       "rev": "N",
+       "itcavl": "Y",
+       "items": [
+        {
+         "num": 1,
+         "rt": 18,
+         "txval": 120000.0,
+         "igst": 0.0,
+         "cgst": 10800.0,
+         "sgst": 10800.0,
+         "cess": 0.0
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "ctin": "27AAKFK2231M1Z6",
+     "trdnm": "",
+     "inv": [
+      {
+       "inum": "KDS/119",
+       "dt": "06-12-2026",
+       "typ": "R",
+       "val": 98500.0,
+       "pos": "27",
+       "rev": "N",
+       "itcavl": "Y",
+       "items": [
+        {
+         "num": 1,
+         "rt": 18,
+         "txval": 85000.0,
+         "igst": 0.0,
+         "cgst": 6750.0,
+         "sgst": 6750.0,
+         "cess": 0.0
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "ctin": "27BBBBB0003B1ZQ",
+     "trdnm": "",
+     "inv": [
+      {
+       "inum": "TP/2612/0093",
+       "dt": "12-12-2026",
+       "typ": "R",
+       "val": 29500.0,
+       "pos": "27",
+       "rev": "N",
+       "itcavl": "Y",
+       "items": [
+        {
+         "num": 1,
+         "rt": 18,
+         "txval": 25000.0,
+         "igst": 0.0,
+         "cgst": 2250.0,
+         "sgst": 2250.0,
+         "cess": 0.0
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ }
+}

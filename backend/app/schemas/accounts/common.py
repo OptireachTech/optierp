@@ -24,6 +24,7 @@ class InvoiceTaxPreview(BaseModel):
     grand_total: Decimal
     place_of_supply: str | None = None
     taxes: list[InvoiceTaxLinePreview] = []
+    note: str | None = None  # why no GST applies (unregistered supplier / marked "no GST")
 
 
 class TaxRowIn(BaseModel):

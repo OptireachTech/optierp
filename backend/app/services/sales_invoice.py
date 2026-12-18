@@ -20,8 +20,8 @@ from app.models.accounts import SalesInvoice, SalesInvoiceItem, SalesInvoiceTax
 from app.models.base import DOCSTATUS_CANCELLED, DOCSTATUS_SUBMITTED
 from app.schemas.accounts import SalesInvoiceCreate
 from app.services import gl
+from app.services.gst_settings import get_gst_settings
 from app.services.accounts_common import (
-    NAMING_SERIES,
     auto_gst_from_items,
     _line_key,
     base_payable_total,
@@ -258,7 +258,10 @@ async def create_sales_invoice(
         )
 
     sign = Decimal("-1") if payload.is_return else Decimal("1")
-    name = await get_next_name(db, NAMING_SERIES["Sales Invoice"], company.id)
+    # GST invoice numbering: the company's series (default SINV/.FY./ → SINV/26-27/00001),
+    # keyed on the posting date so a back-dated invoice lands in its own financial year.
+    series = (await get_gst_settings(db, company.id)).sales_invoice_series
+    name = await get_next_name(db, series, company.id, on_date=payload.posting_date)
     # India GST place of supply: the recipient's (customer's) state, else the company's
     # own state for an intra-state B2C sale. Caller may override.
     place_of_supply = (
@@ -294,7 +297,13 @@ async def create_sales_invoice(
         customer_address_id=payload.customer_address_id,
         shipping_address_id=payload.shipping_address_id,
         contact_person_id=payload.contact_person_id,
-        payment_terms_template_id=payload.payment_terms_template_id,
+        # The customer's default terms when none are given, so the discount or interest the
+        # settlement later applies is written on the invoice the customer receives. A credit
+        # note carries no terms of its own.
+        payment_terms_template_id=(
+            payload.payment_terms_template_id
+            or (None if payload.is_return else customer.payment_terms_template_id)
+        ),
         apply_discount_on=payload.apply_discount_on,
         additional_discount_percentage=payload.additional_discount_percentage,
         discount_amount=totals.discount_amount,

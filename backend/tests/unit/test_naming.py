@@ -2,7 +2,8 @@
 
 from datetime import date
 
-from app.core.naming import expand_series, format_name
+from app.core.naming import expand_series, financial_year_label, format_name
+from app.schemas.compliance import DEFAULT_SALES_INVOICE_SERIES, gst_series_problem
 
 
 def test_expand_simple_prefix():
@@ -44,3 +45,29 @@ def test_year_rollover_gives_new_prefix():
     p2026, _ = expand_series("SINV-.YYYY.-", on_date=date(2026, 12, 31))
     p2027, _ = expand_series("SINV-.YYYY.-", on_date=date(2027, 1, 1))
     assert p2026 != p2027  # separate counters per fiscal period, ERPNext-style
+
+
+def test_financial_year_runs_april_to_march():
+    assert financial_year_label(date(2026, 4, 1)) == "26-27"
+    assert financial_year_label(date(2027, 3, 31)) == "26-27"
+    assert financial_year_label(date(2027, 4, 1)) == "27-28"
+    assert financial_year_label(date(2099, 12, 1)) == "99-00"
+
+
+def test_default_sales_series_is_gst_ready():
+    prefix, digits = expand_series(DEFAULT_SALES_INVOICE_SERIES, on_date=date(2026, 12, 18))
+    name = format_name(prefix, 1, digits)
+    assert name == "SINV/26-27/00001"
+    assert len(name) == 16  # GST Rule 46 limit
+    # a new financial year starts a new counter
+    assert expand_series(DEFAULT_SALES_INVOICE_SERIES, on_date=date(2027, 4, 1))[0] == "SINV/27-28/"
+
+
+def test_gst_series_rules():
+    assert gst_series_problem("SINV/.FY./") is None
+    assert gst_series_problem("INV-.YY.-.####") is None
+    assert gst_series_problem("MAH/.FY./.###") is None
+    assert "19 characters" in gst_series_problem("ACC-SINV-.YYYY.-")
+    assert "only letters" in gst_series_problem("INV_.FY._")
+    assert "only letters" in gst_series_problem("INV .FY./")
+    assert "empty" in gst_series_problem("  ")

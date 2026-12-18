@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.accounts import SalesInvoice
 from app.models.base import DOCSTATUS_DRAFT, DOCSTATUS_SUBMITTED
 from app.models.buying import PurchaseOrder
-from app.models.core import Company, SystemSetting
+from app.models.core import Company
 from app.models.manufacturing import BOM, WorkOrder
 from app.models.selling import SalesOrder
 from app.models.stock import Item, StockEntry, Warehouse
@@ -232,61 +232,79 @@ async def get_stock_workspace(db: AsyncSession, company_id: uuid.UUID) -> dict[s
 
 
 async def get_taxation_workspace(db: AsyncSession, company_id: uuid.UUID) -> dict[str, Any]:
-    """Lean Taxation home: tax computation draft/submitted counts + GST settings presence."""
+    """Taxation home: where this month's GST stands (output tax, input credit, cash to pay after
+    the GSTR-3B set-off, pre-filing errors), TDS deducted this quarter, income-tax drafts, and
+    a 12-month trend of output GST charged."""
+    from datetime import timedelta  # noqa: PLC0415
+
+    from app.models.accounts import PurchaseInvoice  # noqa: PLC0415
+    from app.services import gst_checks, gst_returns  # noqa: PLC0415
+
     currency = await _company_currency(db, company_id)
+    company = await db.get(Company, company_id)
+    today = date.today()
+    month_start = today.replace(day=1)
+    month_end = (month_start + timedelta(days=32)).replace(day=1) - timedelta(days=1)
+    month = f"{_MONTH_ABBR[today.month - 1]} {today.year}"
+    q_start = date(today.year, (today.month - 1) // 3 * 3 + 1, 1)  # FY quarters = calendar quarters
+    quarter = f"Q{((today.month - 4) % 12) // 3 + 1}"  # ...numbered from April
+
+    three_b = await gst_returns.gstr3b(db, company, from_date=month_start, to_date=month_end)
+    heads = ("igst", "cgst", "sgst", "cess")
+    output_gst = sum((Decimal(getattr(r, h)) for r in three_b.outward[:2] for h in heads), Decimal(0))
+    itc = sum((Decimal(getattr(r, h)) for r in three_b.itc for h in heads), Decimal(0))
+    checks = await gst_checks.prefiling_checks(db, company, from_date=month_start, to_date=month_end)
+
+    tds = Decimal(
+        (
+            await db.execute(
+                select(func.coalesce(func.sum(PurchaseInvoice.tax_withholding_amount), 0)).where(
+                    PurchaseInvoice.company_id == company_id,
+                    PurchaseInvoice.docstatus == DOCSTATUS_SUBMITTED,
+                    PurchaseInvoice.posting_date >= q_start,
+                    PurchaseInvoice.posting_date <= today,
+                )
+            )
+        ).scalar_one()
+    )
     draft_itr = (
         await db.execute(
-            select(func.count())
-            .select_from(TaxComputation)
-            .where(
-                TaxComputation.company_id == company_id,
-                TaxComputation.docstatus == DOCSTATUS_DRAFT,
+            select(func.count()).select_from(TaxComputation).where(
+                TaxComputation.company_id == company_id, TaxComputation.docstatus == DOCSTATUS_DRAFT,
             )
         )
     ).scalar_one()
-    submitted_itr = (
-        await db.execute(
-            select(func.count())
-            .select_from(TaxComputation)
-            .where(
-                TaxComputation.company_id == company_id,
-                TaxComputation.docstatus == DOCSTATUS_SUBMITTED,
-            )
-        )
-    ).scalar_one()
-    gst_row = await db.scalar(
-        select(SystemSetting.id).where(
-            SystemSetting.company_id == company_id,
-            SystemSetting.key == "gst_settings",
-        )
-    )
-    gst_configured = 1 if gst_row is not None else 0
 
-    months = _last_12_months(date.today())
+    months = _last_12_months(today)
     start = date(months[0][0], months[0][1], 1)
-    year_col = func.extract("year", TaxComputation.creation)
-    month_col = func.extract("month", TaxComputation.creation)
+    year_col = func.extract("year", SalesInvoice.posting_date)
+    month_col = func.extract("month", SalesInvoice.posting_date)
     rows = (
         await db.execute(
-            select(year_col.label("y"), month_col.label("m"), func.count().label("v"))
+            select(year_col.label("y"), month_col.label("m"),
+                   func.coalesce(func.sum(SalesInvoice.base_total_taxes_and_charges), 0).label("v"))
             .where(
-                TaxComputation.company_id == company_id,
-                TaxComputation.creation >= start,
+                SalesInvoice.company_id == company_id,
+                SalesInvoice.docstatus == DOCSTATUS_SUBMITTED,
+                SalesInvoice.posting_date >= start,
             )
             .group_by(year_col, month_col)
         )
     ).all()
-    bucket = {(int(r.y), int(r.m)): int(r.v) for r in rows}
-    trend = [{"label": _MONTH_ABBR[m - 1], "value": bucket.get((y, m), 0)} for (y, m) in months]
+    bucket = {(int(r.y), int(r.m)): float(r.v) for r in rows}
+    trend = [{"label": _MONTH_ABBR[m - 1], "value": bucket.get((y, m), 0.0)} for (y, m) in months]
 
     return {
         "currency": currency,
-        "chart_title": "Income Tax Computations Created",
-        "trend_format": "int",
+        "chart_title": "Output GST charged on sales",
+        "trend_format": "currency",
         "cards": [
-            {"label": "Draft Tax Computations", "value": int(draft_itr), "format": "int"},
-            {"label": "Submitted Tax Computations", "value": int(submitted_itr), "format": "int"},
-            {"label": "GST Settings", "value": int(gst_configured), "format": "int"},
+            {"label": f"Output GST, {month}", "value": float(output_gst), "format": "currency"},
+            {"label": f"Input tax credit, {month}", "value": float(itc), "format": "currency"},
+            {"label": f"GST to pay in cash, {month}", "value": float(three_b.cash_payable), "format": "currency"},
+            {"label": f"GST pre-filing errors, {month}", "value": int(checks.error_count), "format": "int"},
+            {"label": f"TDS deducted, {quarter} so far", "value": float(tds), "format": "currency"},
+            {"label": "Income tax computations in draft", "value": int(draft_itr), "format": "int"},
         ],
         "trend": trend,
     }

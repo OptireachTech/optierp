@@ -90,3 +90,32 @@ def gst_state_label_of(gstin: str | None) -> str | None:
         return None
     name = GST_STATE_CODES.get(code)
     return f"{code}-{name}" if name else None
+
+
+# A regular taxpayer's GSTIN: state code, PAN (5 letters, 4 digits, 1 letter), entity number,
+# 'Z', check character.
+_GSTIN_FORMAT = re.compile(r"^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$")
+_GSTIN_CHARS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+
+def gstin_check_char(gstin: str) -> str:
+    """The check character for the first 14 characters of a GSTIN (GSTN's mod-36 scheme)."""
+    total = 0
+    for i, ch in enumerate(gstin[:14]):
+        product = _GSTIN_CHARS.index(ch) * (2 if i % 2 else 1)
+        total += product // 36 + product % 36
+    return _GSTIN_CHARS[(36 - total % 36) % 36]
+
+
+def gstin_problem(gstin: str | None) -> str | None:
+    """Why a GSTIN is not valid, in plain words — or ``None`` when it is."""
+    g = (gstin or "").strip().upper()
+    if len(g) != 15:
+        return f"a GSTIN has 15 characters, this one has {len(g)}"
+    if not _GSTIN_FORMAT.match(g):
+        return "it doesn't follow the GSTIN pattern (state code, PAN, entity number, Z, check character)"
+    if g[:2] not in GST_STATE_CODES:
+        return f"{g[:2]} is not a GST state code"
+    if gstin_check_char(g) != g[14]:
+        return "its last (check) character doesn't match — usually a typo"
+    return None

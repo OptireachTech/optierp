@@ -5,9 +5,11 @@
 import { computed, onMounted, ref } from "vue";
 import { api } from "@/api/client";
 import { formatCurrency, formatDate, formatNumber } from "@/utils/format";
+import GstPrefilingChecks from "@/components/compliance/GstPrefilingChecks.vue";
 import type { ErrorEnvelope } from "@/types/core";
 import type {
   Cmp08Report,
+  GstCheckReport,
   Gstr1Invoice,
   Gstr1Report,
   Gstr2bReconReport,
@@ -21,6 +23,13 @@ function b2bType(inv: Gstr1Invoice): string {
   if (inv.gst_category === "SEZ") return inv.export_with_payment ? "SEZ · IGST" : "SEZ · LUT";
   if (inv.gst_category === "Deemed Export") return "Deemed Exp";
   return "Regular";
+}
+
+// A mixed-rate document is reported one line per rate — show every rate it carries.
+function rateLabel(inv: { rate: string; items?: { rate: string }[] }): string {
+  const rates = inv.items ?? [];
+  if (rates.length > 1) return rates.map((r) => formatNumber(r.rate)).join(" / ");
+  return formatNumber(inv.rate);
 }
 
 type Tab = "gstr-1" | "gstr-3b" | "gstr-2b" | "iff" | "cmp-08" | "gstr-4";
@@ -73,8 +82,17 @@ const cmp08 = ref<Cmp08Report | null>(null);
 const gstr4 = ref<Gstr4Report | null>(null);
 const recon = ref<Gstr2bReconReport | null>(null);
 const recon2bFileName = ref("");
+const checks = ref<GstCheckReport | null>(null);
+const checksLoading = ref(false);
 // remember the last uploaded 2B so Refresh / a period change can re-reconcile without re-uploading
 const lastGstr2b = ref<unknown | null>(null);
+
+// Last day of a month as YYYY-MM-DD, from local date parts. (Not toISOString(): that converts
+// local midnight to UTC, which in India is the previous day — the period would lose its last day.)
+function lastDayOf(year: number, month: number): string {
+  const d = new Date(year, month, 0); // day 0 of the next month
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
 
 const range = computed(() => {
   if (effectiveMode.value === "annual") {
@@ -84,11 +102,11 @@ const range = computed(() => {
     const startMonth = { 1: 4, 2: 7, 3: 10, 4: 1 }[quarter.value];
     const y = quarter.value === 4 ? fyYear.value + 1 : fyYear.value;
     const from = `${y}-${String(startMonth).padStart(2, "0")}-01`;
-    const to = new Date(y, startMonth + 2, 0).toISOString().slice(0, 10); // last day of the quarter's 3rd month
+    const to = lastDayOf(y, startMonth + 2); // last day of the quarter's 3rd month
     return { from_date: from, to_date: to };
   }
   const [y, m] = month.value.split("-").map(Number);
-  return { from_date: `${y}-${String(m).padStart(2, "0")}-01`, to_date: new Date(y, m, 0).toISOString().slice(0, 10) };
+  return { from_date: `${y}-${String(m).padStart(2, "0")}-01`, to_date: lastDayOf(y, m) };
 });
 
 // Human label for the current period (used in the GSTR-2B copy).
@@ -109,7 +127,21 @@ async function loadSettings(): Promise<void> {
   }
 }
 
+// Pre-filing checks for the selected period — loaded alongside every return. A failure here
+// never blocks the return itself; the panel just stays hidden.
+async function loadChecks(): Promise<void> {
+  checksLoading.value = true;
+  try {
+    checks.value = (await api.get<GstCheckReport>("/gst-returns/checks", { params: range.value })).data;
+  } catch {
+    checks.value = null;
+  } finally {
+    checksLoading.value = false;
+  }
+}
+
 async function run(): Promise<void> {
+  void loadChecks();
   // On the GSTR-2B tab, Refresh / a period change re-reconciles the last uploaded 2B
   // (the recon needs an uploaded file; do nothing until one is provided).
   if (tab.value === "gstr-2b") {
@@ -264,6 +296,8 @@ onMounted(async () => {
 
     <p v-if="error" class="rounded bg-red-50 px-3 py-2 text-sm text-red-600">{{ error.detail }}</p>
 
+    <GstPrefilingChecks :report="checks" :loading="checksLoading" />
+
     <!-- ===================== GSTR-1 ===================== -->
     <div v-if="tab === 'gstr-1' && gstr1" class="space-y-6">
       <div class="flex flex-wrap items-center gap-4 rounded-lg border border-gray-200 bg-white p-4 text-sm">
@@ -274,7 +308,12 @@ onMounted(async () => {
         <span>SGST <strong>{{ formatCurrency(gstr1.totals.sgst) }}</strong></span>
         <span>IGST <strong>{{ formatCurrency(gstr1.totals.igst) }}</strong></span>
         <span>Invoices <strong>{{ gstr1.totals.invoice_count }}</strong></span>
-        <button class="btn-secondary ml-auto" @click="downloadJson('gstr-1')">Download portal JSON</button>
+        <span v-if="checks?.error_count" class="ml-auto text-xs text-red-600">
+          Fix the problems above first — the portal would reject this file.
+        </span>
+        <button class="btn-secondary" :class="{ 'ml-auto': !checks?.error_count }" @click="downloadJson('gstr-1')">
+          Download portal JSON
+        </button>
       </div>
 
       <!-- B2B -->
@@ -297,7 +336,7 @@ onMounted(async () => {
                 <td>{{ formatDate(inv.posting_date) }}</td>
                 <td class="text-xs">{{ inv.place_of_supply }}</td>
                 <td class="text-xs">{{ b2bType(inv) }}</td>
-                <td class="text-right">{{ formatNumber(inv.rate) }}</td>
+                <td class="text-right">{{ rateLabel(inv) }}</td>
                 <td class="text-right">{{ formatCurrency(inv.taxable_value) }}</td>
                 <td class="text-right">{{ formatCurrency(inv.cgst) }}</td>
                 <td class="text-right">{{ formatCurrency(inv.sgst) }}</td>
@@ -324,7 +363,7 @@ onMounted(async () => {
               <td>{{ inv.name }}</td>
               <td>{{ formatDate(inv.posting_date) }}</td>
               <td class="text-xs">{{ inv.place_of_supply }}</td>
-              <td class="text-right">{{ formatNumber(inv.rate) }}</td>
+              <td class="text-right">{{ rateLabel(inv) }}</td>
               <td class="text-right">{{ formatCurrency(inv.taxable_value) }}</td>
               <td class="text-right">{{ formatCurrency(inv.igst) }}</td>
             </tr>
@@ -376,7 +415,7 @@ onMounted(async () => {
               <td>{{ inv.shipping_bill_no || "—" }}</td>
               <td>{{ inv.shipping_bill_date ? formatDate(inv.shipping_bill_date) : "—" }}</td>
               <td class="text-xs">{{ inv.port_code || "—" }}</td>
-              <td class="text-right">{{ formatNumber(inv.rate) }}</td>
+              <td class="text-right">{{ rateLabel(inv) }}</td>
               <td class="text-right">{{ formatCurrency(inv.taxable_value) }}</td>
               <td class="text-right">{{ formatCurrency(inv.igst) }}</td>
             </tr>
@@ -410,19 +449,41 @@ onMounted(async () => {
         </table>
       </section>
 
-      <!-- HSN summary -->
-      <section>
-        <h2 class="mb-2 text-sm font-semibold text-gray-900">HSN / SAC summary</h2>
+      <!-- Table 8 — nil-rated / exempt / non-GST -->
+      <section v-if="gstr1.nil?.length">
+        <h2 class="mb-2 text-sm font-semibold text-gray-900">Nil-rated, exempt and non-GST supplies (Table 8)</h2>
         <table class="report-table">
           <thead>
             <tr>
-              <th>HSN/SAC</th><th>Description</th><th>UQC</th><th class="text-right">Qty</th>
+              <th>Supply</th><th class="text-right">Nil-rated</th>
+              <th class="text-right">Exempt</th><th class="text-right">Non-GST</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="row in gstr1.nil" :key="row.supply_type">
+              <td>{{ row.label }}</td>
+              <td class="text-right">{{ formatCurrency(row.nil_rated) }}</td>
+              <td class="text-right">{{ formatCurrency(row.exempt) }}</td>
+              <td class="text-right">{{ formatCurrency(row.non_gst) }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <!-- HSN summary -->
+      <section>
+        <h2 class="mb-2 text-sm font-semibold text-gray-900">HSN / SAC summary (Table 12 — B2B and B2C tabs)</h2>
+        <table class="report-table">
+          <thead>
+            <tr>
+              <th>Tab</th><th>HSN/SAC</th><th>Description</th><th>UQC</th><th class="text-right">Qty</th>
               <th class="text-right">Rate %</th><th class="text-right">Taxable</th>
               <th class="text-right">CGST</th><th class="text-right">SGST</th><th class="text-right">IGST</th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="(row, i) in gstr1.hsn" :key="i">
+              <td class="text-xs">{{ row.section }}</td>
               <td class="font-mono text-xs">{{ row.hsn_code || "—" }}</td>
               <td class="max-w-xs truncate">{{ row.description }}</td>
               <td>{{ row.uqc }}</td>
@@ -433,7 +494,7 @@ onMounted(async () => {
               <td class="text-right">{{ formatCurrency(row.sgst) }}</td>
               <td class="text-right">{{ formatCurrency(row.igst) }}</td>
             </tr>
-            <tr v-if="!gstr1.hsn.length"><td colspan="9" class="py-3 text-center text-gray-400">None</td></tr>
+            <tr v-if="!gstr1.hsn.length"><td colspan="10" class="py-3 text-center text-gray-400">None</td></tr>
           </tbody>
         </table>
       </section>
@@ -585,8 +646,8 @@ onMounted(async () => {
               <td class="text-right">{{ formatCurrency(row.sgst) }}</td>
               <td class="text-right">{{ formatCurrency(row.cess) }}</td>
             </tr>
-            <tr class="border-t-2 font-semibold">
-              <td>{{ gstr3b.net_tax_payable.label }}</td>
+            <tr class="border-t-2 text-gray-500">
+              <td>Output tax less ITC, head by head (before set-off)</td>
               <td class="text-right">{{ formatCurrency(gstr3b.net_tax_payable.igst) }}</td>
               <td class="text-right">{{ formatCurrency(gstr3b.net_tax_payable.cgst) }}</td>
               <td class="text-right">{{ formatCurrency(gstr3b.net_tax_payable.sgst) }}</td>
@@ -594,6 +655,49 @@ onMounted(async () => {
             </tr>
           </tbody>
         </table>
+      </section>
+
+      <section v-if="gstr3b.payment?.length" data-testid="gstr3b-payment">
+        <h2 class="mb-1 text-sm font-semibold text-gray-900">6.1 — Payment of tax</h2>
+        <p class="mb-2 text-xs text-gray-500">
+          Credit is set off as the law requires: IGST credit first (against IGST, then CGST/SGST);
+          CGST credit against CGST, then IGST; SGST credit against SGST, then IGST; never CGST for SGST or the
+          other way round. Reverse-charge tax is paid in cash only.
+        </p>
+        <table class="report-table">
+          <thead>
+            <tr>
+              <th>Tax</th><th class="text-right">Tax payable</th><th class="text-right">Reverse charge</th>
+              <th class="text-right">Paid from IGST credit</th><th class="text-right">Paid from CGST credit</th>
+              <th class="text-right">Paid from SGST credit</th><th class="text-right">Paid from Cess credit</th>
+              <th class="text-right">Paid in cash</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="row in gstr3b.payment" :key="row.head">
+              <td>{{ row.head }}</td>
+              <td class="text-right">{{ formatCurrency(row.liability) }}</td>
+              <td class="text-right">{{ formatCurrency(row.rcm_liability) }}</td>
+              <td class="text-right">{{ formatCurrency(row.paid_igst_itc) }}</td>
+              <td class="text-right">{{ formatCurrency(row.paid_cgst_itc) }}</td>
+              <td class="text-right">{{ formatCurrency(row.paid_sgst_itc) }}</td>
+              <td class="text-right">{{ formatCurrency(row.paid_cess_itc) }}</td>
+              <td class="text-right font-semibold">{{ formatCurrency(row.paid_cash) }}</td>
+            </tr>
+          </tbody>
+        </table>
+        <div class="mt-3 flex flex-wrap gap-3 text-sm">
+          <div class="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2" data-testid="gstr3b-cash">
+            Pay by challan (PMT-06): <strong>{{ formatCurrency(gstr3b.cash_payable) }}</strong>
+          </div>
+          <div v-if="gstr3b.itc_carried_forward" class="rounded-lg border border-gray-200 bg-white px-4 py-2" data-testid="gstr3b-carry">
+            Credit carried forward:
+            IGST <strong>{{ formatCurrency(gstr3b.itc_carried_forward.igst) }}</strong> ·
+            CGST <strong>{{ formatCurrency(gstr3b.itc_carried_forward.cgst) }}</strong> ·
+            SGST <strong>{{ formatCurrency(gstr3b.itc_carried_forward.sgst) }}</strong> ·
+            Cess <strong>{{ formatCurrency(gstr3b.itc_carried_forward.cess) }}</strong>
+          </div>
+        </div>
       </section>
     </div>
 
@@ -683,7 +787,12 @@ onMounted(async () => {
         <span>SGST <strong>{{ formatCurrency(iff.totals.sgst) }}</strong></span>
         <span>IGST <strong>{{ formatCurrency(iff.totals.igst) }}</strong></span>
         <span>Invoices <strong>{{ iff.totals.invoice_count }}</strong></span>
-        <button class="btn-secondary ml-auto" @click="downloadJson('iff')">Download portal JSON</button>
+        <span v-if="checks?.error_count" class="ml-auto text-xs text-red-600">
+          Fix the problems above first — the portal would reject this file.
+        </span>
+        <button class="btn-secondary" :class="{ 'ml-auto': !checks?.error_count }" @click="downloadJson('iff')">
+          Download portal JSON
+        </button>
       </div>
       <p class="text-xs text-gray-500">
         The IFF furnishes B2B, B2C-Large and credit/debit notes for the first two months of a quarter;
@@ -708,7 +817,7 @@ onMounted(async () => {
                 <td>{{ inv.name }}</td>
                 <td>{{ formatDate(inv.posting_date) }}</td>
                 <td class="text-xs">{{ inv.place_of_supply }}</td>
-                <td class="text-right">{{ formatNumber(inv.rate) }}</td>
+                <td class="text-right">{{ rateLabel(inv) }}</td>
                 <td class="text-right">{{ formatCurrency(inv.taxable_value) }}</td>
                 <td class="text-right">{{ formatCurrency(inv.cgst) }}</td>
                 <td class="text-right">{{ formatCurrency(inv.sgst) }}</td>

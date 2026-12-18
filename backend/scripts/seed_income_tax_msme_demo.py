@@ -223,11 +223,12 @@ async def seed_registration(db: AsyncSession, actor: CurrentUser, company: Compa
         company.tan = "MUMT39214C"
     await db.flush()
 
+    # the registration carries the company's own PAN/TAN, the ones its GSTIN and TDS returns use
     await reg_service.upsert_registration(
         db,
         TaxRegistrationUpsert(
-            pan="AABCT3921C",
-            tan="MUMT39214C",
+            pan=company.pan,
+            tan=company.tan,
             cin="U28990MH2014PTC259321",
             assessee_class_code="Company",
             residential_status="Resident",

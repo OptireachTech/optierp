@@ -12,6 +12,7 @@ from tests.integration.conftest import coa_account
 pytestmark = pytest.mark.asyncio
 
 API = "/api/v1"
+SUP_GSTIN = "27ZZZZZ1234Z1Z5"  # a registered Maharashtra supplier
 
 
 async def _seed_hsn(rows: list[tuple[str, int, str]]) -> None:
@@ -163,7 +164,9 @@ async def test_purchase_invoice_derives_input_gst_from_hsn(ctx):
     await _seed_hsn([("84182100", 28, "Taxable")])
     wh = await _warehouse(client, headers)
     fridge = await _item(client, headers, "FRIDGE", wh, hsn_sac_code="84182100")
-    sup = (await client.post(f"{API}/suppliers", json={"supplier_name": "Vendor"}, headers=headers)).json()
+    # registered (a supplier with no GSTIN can't charge GST, so its bills carry none)
+    sup = (await client.post(f"{API}/suppliers", json={"supplier_name": "Vendor", "tax_id": SUP_GSTIN},
+                             headers=headers)).json()
 
     r = await client.post(
         f"{API}/purchase-invoices",
@@ -185,7 +188,8 @@ async def test_previews_for_orders_and_quotation(ctx):
     wh = await _warehouse(client, headers)
     fridge = await _item(client, headers, "FRIDGE", wh, hsn_sac_code="84182100")
     cust = (await client.post(f"{API}/customers", json={"customer_name": "Walk-in"}, headers=headers)).json()
-    sup = (await client.post(f"{API}/suppliers", json={"supplier_name": "Vendor"}, headers=headers)).json()
+    sup = (await client.post(f"{API}/suppliers", json={"supplier_name": "Vendor", "tax_id": SUP_GSTIN},
+                             headers=headers)).json()
     line = {"item_id": fridge["id"], "qty": 1, "rate": "15000"}
 
     so = (await client.post(f"{API}/sales-orders/preview",
