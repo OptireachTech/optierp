@@ -1,7 +1,7 @@
 # User and access management: built-in roles, customisable per company
 
 > **Status:** every recommendation in §12 was taken (2026-12-08). **Phase 0 built** 2026-12-08 (§14,
-> migration 0129). **Phase 1 built** 2026-12-08 (§15, migration 0130). **Phase 2 built** 2026-12-08 (§16, no migration). **Phase 3 built** 2026-12-08 (§17, migration 0131). **Phase 4 built** 2026-12-08 (§18, migration 0132). **Phase 5 built** 2026-12-09 (§19, no migration). **Phase 6 built** 2026-12-09 (§20, migration 0133): every phase of §11 is built. Test and demo steps with every login:
+> migration 0129). **Phase 1 built** 2026-12-08 (§15, migration 0130). **Phase 2 built** 2026-12-08 (§16, no migration). **Phase 3 built** 2026-12-08 (§17, migration 0131). **Phase 4 built** 2026-12-08 (§18, migration 0132). **Phase 5 built** 2026-12-09 (§19, no migration). **Phase 6 built** 2026-12-09 (§20, migration 0133): every phase of §11 is built. **Role preview built** 2026-12-11 (§21, migration 0134): whoever gives roles sees what they add up to before saving. Test and demo steps with every login:
 > [ACCESS_MANAGEMENT_DEMO_GUIDE.md](ACCESS_MANAGEMENT_DEMO_GUIDE.md).
 > **Revised 2026-12-08** after review: the product is for small and medium businesses, so the plan
 > centres on a good set of **built-in roles that each company can customise**. Fully custom
@@ -603,3 +603,63 @@ person's invoice by its address is *not available*; Sara (unlimited) lists all t
 Meera ticks *Sales documents* for Sara on Team and Sara's list narrows on her next click; the badge
 and *What can they do?* line show.
 
+## 21. See what roles allow before giving them (built, 2026-12-11)
+
+**The problem.** The New User form (Setup → Users) listed nineteen roles as bare checkboxes in one
+grid: business roles, a practice's roles and the owner role side by side, with no word on what any
+of them does. The descriptions behind them were too thin to choose by (*Manage sales*), and one
+was wrong (CS Trainee: *draft entries*; the role only reads). Team's grid showed levels, but what a
+mix of roles adds up to was visible only after saving, under *What can they do?*.
+
+**What it does.** As roles are ticked, a panel beside them says what this person will be able to do
+in this company, worked out by the server exactly as it will enforce it (this company's own copy of
+a role included):
+
+* **Each module** with its level (Manage, Enter, View, Looks up) and what the level means, which
+  ticked roles give it, and sentences built from the documents: *Creates and submits* …,
+  *Drafts only, cannot submit* … (a Sales User's invoices), *Can cancel, amend or delete* …,
+  *Only views* …, then the lists they add to or read. Open a module for a table of every action,
+  documents apart from lists and settings, with only the columns someone in it has.
+* **What they cannot open** (*No access to: …*) and whether personal details stay masked.
+* **Role by role**: each ticked role's plain-words summary (the Roles editor's), marked
+  *changed for this company* when customised, and *adds nothing* when the others already cover it.
+* **Warnings** before saving: a role that adds nothing (*Sales User adds nothing: Sales Manager
+  already allows everything it does*); System Manager with other roles; a practice's role in a
+  business or a module role in a practice; a module switched off for this company.
+* **System Manager** gets its own notice: everything, including people, roles, settings and
+  personal details.
+
+The form also groups the roles: *Runs the business* (owner), *By module* (Manager beside User per
+module, with the rule that a Manager also cancels, amends and deletes), *Extra roles*, and *For a
+CA or CS practice's own team* (folded away, since it opens nothing in a business). Each role shows
+its description. The same panel sits under the grid in Team's *Add a team member* and *Change*
+dialogs.
+
+**Decisions taken (recommendations, per §12's standing approval):** the server works the preview
+out (one rule, no second copy in the browser that could drift); the company record every role reads
+is left out (it would put Setup at View for everyone); descriptions say who the role is for, in
+words checked against each role's default grants, and are shipped like the classification (seed
+and migration agree, a test checks it).
+
+**As built.** Migration **0134_role_descriptions** (next free number: 0135) rewrites the sixteen
+built-in role descriptions (the old text is kept for downgrade); `scripts/seed.py` now keeps a
+built-in role's description in step with `data/seeds/roles.json`, as it does the classification.
+
+| Piece | Where |
+|---|---|
+| Preview | `app/services/access_preview.preview`; `POST /organisation/access-preview` `{roles}` (owners and partners; saves nothing) → `AccessPreviewOut`: `modules` (level, `doctypes` with `document`, `from_roles`, `enabled`), `no_access`, `sees_personal_data`, `roles` (summary, `customised`, `adds_nothing`), `warnings` |
+| Documents vs lists | `document` on each row of `…/team/{id}/access` too (`CATALOGUE[d].submittable`) |
+| Panel | `components/organisation/RoleAccessPreview.vue` (asks 200 ms after the last tick; the latest answer wins) |
+| Screens | `views/core/UserFormView.vue` (grouped roles, panel alongside, sticky on wide screens); `views/organisation/TeamView.vue` (under the grid in the add and change dialogs) |
+| Words | `data/seeds/roles.json`, migration 0134 |
+
+Tests: `tests/unit/test_role_descriptions.py` (3: the migration and the seed agree; every role a
+person can be given has a reviewed description; CS Trainee is not described as drafting);
+RLS `test_rls_access_preview.py` (3: levels, documents and drafts, and that saving the same roles
+gives the same levels on *What can they do?*; *adds nothing*, owner and practice warnings; a
+customised role previewed as this company has it and not as another's; owners and partners only, a
+practice's warning). Live in Edge on the Mango data as Meera: Sales User shows Sales, Inventory,
+Accounts and Setup at Enter and Taxation at View, with *Drafts only, cannot submit: Sales Invoice*;
+adding Sales Manager warns that Sales User adds nothing; System Manager shows the owner notice;
+Practice Staff warns it opens nothing in a business; Team's add dialog shows the panel under the
+grid.

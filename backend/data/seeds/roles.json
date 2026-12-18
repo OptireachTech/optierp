@@ -1,7 +1,7 @@
 [
   {
     "name": "System Manager",
-    "description": "Full administrative access (superuser)",
+    "description": "The owner: everything in every module, plus people, roles, settings and advisors.",
     "is_system": true,
     "kind": "owner",
     "module": null,
@@ -10,7 +10,7 @@
   },
   {
     "name": "Accounts Manager",
-    "description": "Manage accounting masters and transactions",
+    "description": "Runs the books: journals, payments, invoices, budgets, banks, assets and tax computations, including cancelling and amending them.",
     "is_system": true,
     "kind": "module",
     "module": "accounting",
@@ -19,7 +19,7 @@
   },
   {
     "name": "Accounts User",
-    "description": "Create accounting transactions",
+    "description": "An accounts clerk: enters and submits journals, payments and invoices; cannot cancel, amend or delete anything.",
     "is_system": true,
     "kind": "module",
     "module": "accounting",
@@ -28,7 +28,7 @@
   },
   {
     "name": "Stock Manager",
-    "description": "Manage inventory masters and transactions",
+    "description": "Runs the store: receipts, deliveries, stock entries and stock counts, including cancelling them; items and price lists.",
     "is_system": true,
     "kind": "module",
     "module": "stock",
@@ -37,7 +37,7 @@
   },
   {
     "name": "Stock User",
-    "description": "Create stock transactions",
+    "description": "A store keeper: records receipts, deliveries, stock entries and stock counts; cannot cancel, amend or delete anything.",
     "is_system": true,
     "kind": "module",
     "module": "stock",
@@ -46,7 +46,7 @@
   },
   {
     "name": "Purchase Manager",
-    "description": "Manage procurement",
+    "description": "Runs buying: material requests, RFQs, purchase orders, receipts and supplier invoices, including cancelling and amending them; suppliers.",
     "is_system": true,
     "kind": "module",
     "module": "buying",
@@ -55,7 +55,7 @@
   },
   {
     "name": "Purchase User",
-    "description": "Create purchase documents",
+    "description": "A buyer: raises material requests, RFQs, purchase orders and receipts, and drafts supplier invoices; cannot cancel, amend or delete anything.",
     "is_system": true,
     "kind": "module",
     "module": "buying",
@@ -64,7 +64,7 @@
   },
   {
     "name": "Sales Manager",
-    "description": "Manage sales",
+    "description": "Runs sales: quotations, sales orders, deliveries and invoices, including cancelling and amending them; customers and pricing.",
     "is_system": true,
     "kind": "module",
     "module": "selling",
@@ -73,7 +73,7 @@
   },
   {
     "name": "Sales User",
-    "description": "Create sales documents",
+    "description": "A salesperson: raises quotations, sales orders and deliveries, and drafts invoices; cannot cancel, amend or delete anything.",
     "is_system": true,
     "kind": "module",
     "module": "selling",
@@ -109,7 +109,7 @@
   },
   {
     "name": "Manufacturing Manager",
-    "description": "Manage BOMs and work orders",
+    "description": "Runs production: BOMs, production plans, work orders, job cards and inspections, including cancelling them; routings and workstations.",
     "is_system": true,
     "kind": "module",
     "module": "manufacturing",
@@ -118,7 +118,7 @@
   },
   {
     "name": "Manufacturing User",
-    "description": "Enter and submit work orders, job cards, stock entries and inspections",
+    "description": "On the shop floor: enters and submits work orders, job cards, stock entries and inspections; cannot cancel, amend or delete anything.",
     "is_system": true,
     "kind": "module",
     "module": "manufacturing",
@@ -154,7 +154,7 @@
   },
   {
     "name": "Company Secretary",
-    "description": "Manage statutory records, registers and compliance (Module 13)",
+    "description": "Runs statutory records, registers, meetings and compliance, including cancelling and amending them.",
     "is_system": true,
     "kind": "module",
     "module": "secretarial",
@@ -163,7 +163,7 @@
   },
   {
     "name": "CS Associate",
-    "description": "Create and edit secretarial records; cannot waive obligations or issue certified copies",
+    "description": "Prepares secretarial records and registers; cannot submit, cancel, waive obligations or issue certified copies.",
     "is_system": true,
     "kind": "module",
     "module": "secretarial",
@@ -172,7 +172,7 @@
   },
   {
     "name": "CS Trainee",
-    "description": "Read secretarial records and draft entries",
+    "description": "Reads secretarial records and registers; changes nothing.",
     "is_system": true,
     "kind": "extra",
     "module": "secretarial",
@@ -181,7 +181,7 @@
   },
   {
     "name": "Compliance Reviewer",
-    "description": "Review and publish statutory content; approve compliance completion",
+    "description": "Reviews compliance: approves items and publishes statutory content; reads the other secretarial records.",
     "is_system": true,
     "kind": "extra",
     "module": "secretarial",
@@ -190,7 +190,7 @@
   },
   {
     "name": "Viewer",
-    "description": "Read and print every business record; change nothing",
+    "description": "Reads, prints and reports on every business record; changes nothing.",
     "is_system": true,
     "kind": "extra",
     "module": null,

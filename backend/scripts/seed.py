@@ -454,6 +454,10 @@ async def seed_masters(db: AsyncSession) -> None:
             # roles.json on every seed (migration 0129 set it on existing databases).
             for key in ROLE_CLASSIFICATION_FIELDS:
                 setattr(role, key, row[key])
+            # So is a built-in role's description: screens show it to whoever gives the role
+            # (migration 0134 set it on existing databases).
+            if role.is_system:
+                role.description = row["description"]
     await db.flush()
 
     await _seed_hsn_codes(db)

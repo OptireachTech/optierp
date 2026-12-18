@@ -43,10 +43,45 @@ export interface MemberAccess {
   full_name: string;
   owner: boolean;
   roles: string[];
-  modules: { module: string; label: string; level: AccessLevel; doctypes: { doctype: string; actions: string[] }[] }[];
+  modules: { module: string; label: string; level: AccessLevel; doctypes: DoctypeAccess[] }[];
   sees_personal_data: string[];
   /** Areas where they see only the documents they raised (plan §20). */
   own_documents: DocumentArea[];
+}
+
+/** One row of a module's access: a document (draft → submitted → cancelled) or a list. */
+export interface DoctypeAccess {
+  doctype: string;
+  actions: string[];
+  document?: boolean;
+}
+
+/** What a set of roles would allow here, before saving (POST /organisation/access-preview, plan §21). */
+export interface AccessPreview {
+  company_name: string;
+  owner: boolean;
+  roles: {
+    name: string;
+    description: string | null;
+    kind: string;
+    /** This company uses its own copy of the role (Setup → Roles). */
+    customised: boolean;
+    /** What this role alone allows here, in plain words. */
+    summary: string[];
+    /** The other roles chosen already allow everything it does. */
+    adds_nothing: boolean;
+  }[];
+  modules: {
+    module: string;
+    label: string;
+    level: AccessLevel;
+    doctypes: DoctypeAccess[];
+    from_roles: string[];
+    enabled: boolean;
+  }[];
+  no_access: string[];
+  sees_personal_data: string[];
+  warnings: string[];
 }
 
 export interface Organisation {

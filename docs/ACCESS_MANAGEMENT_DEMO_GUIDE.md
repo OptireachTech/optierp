@@ -4,9 +4,9 @@
 > what one role alone can and cannot do, the Team grid, menus that show only what a person can
 > use, customising a built-in role, and a CA/CS practice's own roles and per-client levels.
 >
-> Scenarios A1–A17 and A23–A29 run on the seeded demo company **Mango Appliances Demo**, A18–A22 on
+> Scenarios A1–A17 and A23–A32 run on the seeded demo company **Mango Appliances Demo**, A18–A22 on
 > the demo practice **Verma & Co Demo** and its two clients. Every step and figure below was run on
-> 2026-12-08 (A1–A22) and 2026-12-09 (A23–A29) on the local stack. Update this guide whenever access
+> 2026-12-08 (A1–A22), 2026-12-09 (A23–A29) and 2026-12-11 (A30–A32) on the local stack. Update this guide whenever access
 > management changes. How it is built:
 > [USER_AND_ACCESS_MANAGEMENT_PLAN.md](USER_AND_ACCESS_MANAGEMENT_PLAN.md).
 
@@ -19,6 +19,7 @@
 | 4. CA/CS firm roles and client levels | Practice manager and Article; View / Prepare / Full per person per client, never beyond what a business granted | **Built** | A18–A22 |
 | 5. Close the access gaps | Submit, Cancel and follow-on buttons inside a document; reports and settings pages by role; download an access review | **Built** | A23–A26 |
 | 6. Own documents only | An owner limits a person to the sales or purchase documents they raised, enforced by the database | **Built** | A27–A29 |
+| Role preview | Before saving, the New User form and Team show what the roles ticked add up to: module by module, every action, which role gives what, and warnings; clearer role descriptions | **Built** | A30–A32 |
 
 ---
 
@@ -62,7 +63,7 @@ different server, with a different database).
    alembic upgrade head
    ```
 
-   It must reach `0133_own_document_scopes`. The Docker image on port 8000 is older and has none of
+   It must reach `0134_role_descriptions`. The Docker image on port 8000 is older and has none of
    this until it is rebuilt.
 3. **Load the demo logins** (safe to run again), from `backend/`:
 
@@ -545,6 +546,56 @@ practice's staff are limited per client instead (A20).
 2. **Download access review** (A26): Karan's **Own documents only** column says *Sales documents*.
 3. Every change is in the audit log (doctype *Member Document Scope*, before and after).
 
+### A30. Choosing roles shows what they add up to
+
+1. As **Meera**, **Setup → Users → New**. The roles are grouped: *Runs the business* (System
+   Manager), *By module* (Manager beside User for each module), *Extra roles*, and a folded *For a
+   CA or CS practice's own team*. Each role says who it is for, e.g. Sales User: *A salesperson:
+   raises quotations, sales orders and deliveries, and drafts invoices; cannot cancel, amend or
+   delete anything.*
+2. With nothing ticked, the panel on the right says *No role ticked yet. Without one they can sign
+   in but open nothing.*
+3. Tick **Sales User**. The panel shows **Sales**, **Inventory**, **Accounts** and **Setup** at
+   **Enter**, **Taxation** at **View**, each *From Sales User*, with a legend of what each level
+   means. Under Accounts: *Drafts only, cannot submit: Sales Invoice*. Under Sales: *Creates and
+   submits: Contribution Margin Plan, Quotation, Sales Order* and *Cannot cancel, amend or delete:
+   any document here*.
+4. Click **Accounts** → *Every action, document by document*: a table with Sales Invoice (View,
+   Create, Print, Reports ticked; no Submit column because nobody here may submit) and the lists
+   it reads.
+5. Below the modules: *No access to: Purchase, Manufacturing, Assets, Secretarial, Data Migration*
+   and *Personal details (phone, email, PAN, bank) stay masked for them.* At the bottom, *Role by
+   role* gives Sales User's summary in plain words.
+
+*Point out:* the server works this out exactly as it will check it once saved; nothing is saved
+until **Create User**.
+
+### A31. Warnings before saving
+
+1. Continuing A30, also tick **Sales Manager**. Amber: *Sales User adds nothing: Sales Manager
+   already allows everything it does.* Sales goes to **Manage**; *Role by role* marks Sales User
+   *adds nothing*.
+2. Tick **System Manager**: a violet notice, *Everything, like the owner*, and *System Manager
+   already gives everything, so the other roles add nothing.*
+3. Untick all three. Open *For a CA or CS practice's own team* and tick **Practice Staff**: *Practice
+   Staff is for a CA or CS practice. In a business it opens no records.*
+4. **Cancel**: nothing was created.
+
+### A32. The same panel on Team, and a customised role
+
+1. As **Meera**, **Team → + Add member**. Under the grid, the same panel follows the preset and
+   every change of level: *Data entry* shows Sales, Purchase, Inventory, Accounts, Assets and Setup
+   at **Enter**, and Taxation and Data Migration at **View**. Close it.
+2. **Change** on Suresh: the panel shows what Stock User gives him today (Purchase and Inventory at
+   **Enter**; Sales, Taxation and Setup at **Looks up**). Set Sales to *User*: Sales and Accounts
+   join at **Enter** before you decide. **Cancel** leaves him as he was.
+3. After A15 (Sales User customised so it cannot raise quotations), tick Sales User again in A30:
+   *Role by role* marks it *changed for this company*, and Quotation no longer has Create in the
+   Sales table.
+
+*Point out:* the panel answers "what would they be able to do?" before saving; *What can they do?*
+on Team (A7) answers it afterwards, and the two always agree.
+
 ## 5. For engineers: what the build checks
 
 Run from `backend/`:
@@ -568,6 +619,8 @@ Run from `backend/`:
 | `tests/rls/test_rls_access_review.py` | Under RLS: the review lists the team and the advisor but never another company; module columns equal *What can they do?*; customised roles flagged; owners and partners only; each download audited; a practice's assigned clients |
 | `tests/unit/test_document_scopes.py` | Every limited document is a company table with an owner; migration 0133's tables are exactly the area map's, with policies for select, update and delete (never insert); the setting's format |
 | `tests/rls/test_rls_own_documents.py` | Under RLS: a limited rep lists and opens only their own quotations, others' are *not found* (submit too) and new ones stay theirs; a colleague and the owner see all; shown on `/auth/me/access`, Team, *What can they do?* and the review; never an owner, owners and partners only, not in a practice; lifting it restores; both changes audited |
+| `tests/unit/test_role_descriptions.py` | Migration 0134 and `data/seeds/roles.json` give every built-in role the same description; every role a person can be given has a reviewed one; CS Trainee is not described as drafting |
+| `tests/rls/test_rls_access_preview.py` | Under RLS: the preview's levels equal *What can they do?* once the same roles are saved; documents apart from lists, drafts without submit; *adds nothing*, owner and practice warnings; a customised role previewed as its own company has it, not as another's; owners and partners only |
 | `tests/rls/test_rls_role_customisation.py` | Under RLS: a customised role applies in its company only and reset restores the default, both audited; the rules and owner-only saving; a release adds a document to the default, flagged *new* on a customised copy and left out of it |
 
 ## 6. Repeating a scenario
@@ -582,6 +635,7 @@ Run from `backend/`:
 * `python -m scripts.seed_access_demo` puts Suresh, Priya, Meera, Ravi and Neha back to exactly the
   roles in §3, resets their passwords, and returns any customised role in Mango to its default.
 * **A23–A26** change nothing (A26 adds an audit-log row per download).
+* **A30–A32** change nothing unless you press **Create User** or **Save**.
 * **A27:** Karan's quotation stays (he sees it next time). **A28:** run `python -m scripts.seed_access_demo` to
   put the limits back to Karan alone.
 * **A19–A21:** `python -m scripts.seed_practice_levels_demo` puts the Lotus and Rose teams back to
@@ -631,4 +685,7 @@ Run from `backend/`:
 | Thrown back to the sign-in page at random | The sign-in rate limit (§2) |
 | Karan sees every quotation | The database is older than 0133 (§2 step 2), or the seed was not run (§2 step 3) |
 | A document opens as an empty *new* form | The frontend is older than 2026-12-09: a lookup list the person may not read stopped the page loading (fixed in Phase 5); reload after updating |
+| The New User form shows roles in one plain grid with no panel | The frontend is older than 2026-12-11; reload after updating |
+| Role descriptions still say *Manage sales* | The database is older than 0134 (§2 step 2) |
+| The panel says *Only an owner or partner can give access* | You are signed in as someone who is not an owner of the open company |
 | Sara still sees Cancel on an invoice | Reload: the menus and buttons check again on page load or within a minute |
