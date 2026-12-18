@@ -254,6 +254,7 @@ async def split_invoice(
             split.tds_section = section_of(cat.category_name) if cat else None
             split.tds_rate = Decimal(cat.rate) if cat else None
     terms = await _terms_for(db, inv, settings)
+    split.terms_from_party = terms is not None and not inv.payment_terms_template_id
     if terms is not None and Decimal(terms.discount_percentage or 0) > ZERO:
         split.discount_until = inv.posting_date + timedelta(days=int(terms.discount_days or 0))
         split.discount_gst_mode = terms.discount_gst_mode
@@ -337,6 +338,78 @@ def _pick(splits: list[InvoiceSplit], line: Decimal) -> list[InvoiceSplit] | Non
     return None
 
 
+def _party_terms_notes(splits: list[InvoiceSplit], what: str) -> list[str]:
+    """A discount or interest taken from terms the invoice itself does not carry."""
+    names = [s.name for s in splits if s.terms_from_party]
+    if not names:
+        return []
+    return [f"The {what} comes from {splits[0].party_name or 'the party'}'s default payment terms; "
+            f"{', '.join(names)} does not state them. Check they were agreed before booking it."]
+
+
+@dataclass
+class LineFit:
+    """How one invoice can be made to agree with a bank amount."""
+
+    net: Decimal  # what the bank shows when it agrees
+    parts: list[tuple[str, Decimal]]  # ("TDS", 1000), ("discount", 236), ("interest", -174.58)
+    matches: bool  # the amount equals net
+
+    @property
+    def label(self) -> str | None:
+        return ", ".join(f"{k} {abs(v):,.2f}" for k, v in self.parts) or None
+
+    @property
+    def kinds(self) -> list[str]:
+        return list(dict.fromkeys(k.split(" ")[0] for k, _ in self.parts))
+
+
+def fit_line(split: InvoiceSplit, amount: Decimal, payment_type: str) -> LineFit:
+    """Whether ``amount`` is ``split`` less what the party keeps back (TDS, GST-TDS, TCS), less
+    an early-payment discount, plus late interest, or (no TDS section set) less TDS at a common
+    rate. The same reasons the settlement worksheet explains, for one invoice."""
+    withheld = [(label, v) for label, v in (
+        ("TDS", split.expected_tds), ("GST-TDS", split.expected_gst_tds),
+        ("GST-TCS", split.expected_gst_tcs), ("194-O", split.expected_ecom_tds)) if v]
+    tol = _tol(1)
+    base = LineFit(split.expected_net, withheld, abs(split.expected_net - amount) <= tol)
+    if base.matches:
+        return base
+    if split.discount_amount:
+        net = q2(split.expected_net - split.discount_amount)
+        if abs(net - amount) <= tol:
+            return LineFit(net, [*withheld, ("discount", split.discount_amount)], True)
+    if split.interest_due:
+        net = q2(split.expected_net + split.interest_due)
+        if abs(net - amount) <= max(tol, split.interest_due * Decimal("0.02")):
+            return LineFit(amount, [*withheld, ("interest", -split.interest_due)], True)
+    if payment_type == "Receive" and not split.expected_tds and split.taxable_open:
+        for rate in COMMON_TDS_RATES:
+            tds = q_rupee(split.taxable_open * rate / 100)
+            net = q2(split.expected_net - tds)
+            if abs(net - amount) <= tol:
+                return LineFit(net, [*withheld, (f"TDS {pct(rate)}%?", tds)], True)
+    return base
+
+
+def _gap_explained(chosen: list[InvoiceSplit], line: Decimal, payment_type: str) -> bool:
+    """The line is short of the chosen invoices' net by a known difference (an early-payment
+    discount, TDS at a common rate), not because it pays them only in part."""
+    if len(chosen) == 1:
+        return fit_line(chosen[0], line, payment_type).matches
+    tol = _tol(len(chosen))
+    net = sum((s.expected_net for s in chosen), ZERO)
+    disc = sum((s.discount_amount for s in chosen), ZERO)
+    if disc and abs(net - disc - line) <= tol:
+        return True
+    if payment_type == "Receive" and not any(s.expected_tds for s in chosen):
+        for rate in COMMON_TDS_RATES:
+            guess = sum((q_rupee(s.taxable_open * rate / 100) for s in chosen), ZERO)
+            if abs(net - guess - line) <= tol:
+                return True
+    return False
+
+
 def explain(
     splits: list[InvoiceSplit], line: Decimal, payment_type: str, *, fifo: bool, has_gst: dict[uuid.UUID, bool],
 ) -> tuple[list[SettlementAdjustmentOut], Decimal, list[str]]:
@@ -367,6 +440,7 @@ def explain(
                         gst_mode="Credit Note" if has_gst.get(s.invoice_id) and s.discount_gst_mode != "Financial" else "None",
                     ))
             rest = q2(rest - disc)
+            notes += _party_terms_notes([s for s in selected if s.discount_amount], "discount")
         elif payment_type == "Receive" and not any(a.kind == "TDS" for a in adjustments):
             taxable = sum((s.taxable_open for s in selected), ZERO)
             for rate in COMMON_TDS_RATES:
@@ -396,6 +470,7 @@ def explain(
                     gst_mode=("Invoice" if has_gst.get(s.invoice_id) else "None"),
                 ))
             rest = ZERO
+            notes += _party_terms_notes([s for s in selected if s.interest_due], "interest")
         elif any(s.days_late > 0 for s in selected):
             notes.append(f"{-rest:,.2f} more than the invoices: interest for late payment? Add it as Interest, "
                          "or leave it on account as an advance.")
@@ -462,7 +537,8 @@ async def propose(
         for s in splits:
             s.selected = s.invoice_id in wanted
         chosen = [s for s in splits if s.selected]
-        fifo = sum((s.expected_net for s in chosen), ZERO) > line + _tol(len(chosen))
+        fifo = (sum((s.expected_net for s in chosen), ZERO) > line + _tol(len(chosen))
+                and not _gap_explained(chosen, line, payment_type))
     else:
         picked = _pick(splits, line)
         if picked is not None:
@@ -773,6 +849,10 @@ async def tax_dues(db: AsyncSession, company_id: uuid.UUID, kind: str, frm: date
                      + ("" if heads else " Nothing more is due."))
     elif paid:
         notes.append(f"{paid:,.2f} was already deposited for this period: lower the heads by it.")
+    if kind in ("TDS", "TCS") and not heads and accounts:
+        # Nothing open for the period: offer the heads at zero so a challan for another period
+        # (or TDS booked elsewhere) can still be typed in, instead of a dead end.
+        heads = [TaxDueHead(account_id=a.id, label=a.account_name, amount=ZERO) for a in accounts]
     total = q2(sum((h.amount for h in heads), ZERO))
     return TaxDues(kind=kind, period_from=frm, period_to=to, due_date=tax_due_date(kind, to),
                    heads=heads, total=total, already_paid=q2(paid), notes=notes)

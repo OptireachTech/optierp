@@ -319,7 +319,8 @@ class InvoiceMatchSuggestion(BaseModel):
     amount_matches: bool = False  # the line's amount equals the outstanding, to the cent
     expected_net: Decimal | None = None  # outstanding less what the party withholds (TDS, GST-TDS)
     net_matches: bool = False  # the line equals that net (within the rupee rounding of TDS)
-    expected_deductions: str | None = None  # e.g. "TDS 1,000.00"
+    expected_deductions: str | None = None  # e.g. "TDS 1,000.00", "discount 236.00", "interest 174.58"
+    difference_kinds: list[str] = []  # e.g. ["TDS", "discount"]: what the worksheet will book
 
 
 class BankTransactionPayInvoiceIn(BaseModel):
@@ -411,6 +412,9 @@ class InvoiceSplit(BaseModel):
     discount_until: date | None = None
     discount_amount: Decimal = Decimal("0")  # early-payment discount if paid in time
     discount_gst_mode: str | None = None  # Credit Note | Financial (from the payment terms)
+    # The discount/interest terms are the party's defaults, not written on the invoice (an
+    # invoice made before invoices took the party's terms): the party may not know of them.
+    terms_from_party: bool = False
     days_late: int = 0
     interest_due: Decimal = Decimal("0")  # late-payment interest to date
     selected: bool = False
@@ -695,13 +699,16 @@ class StatementPreview(BaseModel):
     # the same file was imported before
     previous_import_name: str | None = None
     previous_import_on: date | None = None
+    # PDF statements only: pages read; and anything to double-check
+    pdf_pages: int | None = None
+    warnings: list[str] = Field(default_factory=list)
 
 
 class StatementImportIn(BaseModel):
     bank_account_id: uuid.UUID
     file_name: str | None = None
     file_hash: str | None = None
-    source_format: str = Field(default="Manual", pattern="^(CSV|Excel|MT940|Manual)$")
+    source_format: str = Field(default="Manual", pattern="^(CSV|Excel|MT940|PDF|Manual)$")
     detected_layout: str | None = None
     opening_balance: Decimal | None = None
     closing_balance: Decimal | None = None

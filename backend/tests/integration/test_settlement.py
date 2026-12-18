@@ -216,7 +216,14 @@ async def test_supplier_tds_deposit_and_bank_charges_with_gst(ctx):
     assert next(g for g in items["groups"] if g["loop"] == "TDS to deposit")["count"] == 0
     dues = (await client.get("/api/v1/settlement/tax-dues", params={
         "kind": "TDS", "period_from": str(month_start), "period_to": str(TODAY)}, headers=headers)).json()
-    assert dues["heads"] == [] and D(str(dues["already_paid"])) == D("1000")
+    # nothing more is due: the heads come back at zero, so another challan can still be typed in
+    assert D(str(dues["total"])) == 0 and D(str(dues["already_paid"])) == D("1000")
+    assert [(h["account_id"], D(str(h["amount"]))) for h in dues["heads"]] == [(tds_payable, D("0"))]
+    last_month = month_start - timedelta(days=1)
+    empty = (await client.get("/api/v1/settlement/tax-dues", params={
+        "kind": "TDS", "period_from": str(last_month.replace(day=1)), "period_to": str(last_month)}, headers=headers)).json()
+    assert any("No TDS was deducted" in n for n in empty["notes"])
+    assert [(h["account_id"], D(str(h["amount"]))) for h in empty["heads"]] == [(tds_payable, D("0"))]
 
     charges = await _line(client, headers, ba, "SMS ALERT CHGS INCL GST", withdrawal=59)
     indirect = await coa_account(client, company, headers, "Indirect Expenses")
@@ -254,3 +261,118 @@ async def test_supplier_paid_net_of_early_payment_discount(ctx):
     assert await _outstanding(client, headers, "purchase-invoices", bill["id"]) == 0
     pe = (await client.get(f"/api/v1/payment-entries/{line['matches'][0]['voucher_id']}", headers=headers)).json()
     assert D(str(pe["deductions"][0]["amount"])) == D("-200")  # Cr Discount Received
+
+
+async def _terms(client, headers, name, **fields):
+    res = await client.post("/api/v1/registry/payment-terms-template", json={
+        "template_name": name, "terms": [{"invoice_portion": 100, "credit_days": 30}], **fields,
+    }, headers=headers)
+    assert res.status_code in (200, 201), res.text
+    return res.json()["id"]
+
+
+@pytest.mark.asyncio
+async def test_an_invoice_takes_the_customers_terms_and_prints_them(ctx):
+    """A new invoice carries the customer's default terms (so the discount settlement books is on
+    the invoice the customer got); terms given on the invoice win; a credit note carries none."""
+    client, company, headers = ctx
+    _bank, gst, _tds, _ba = await _setup(client, company, headers)
+    both = await _terms(client, headers, "2/10 net 30, 18% after 7 days", discount_percentage=2, discount_days=10,
+                        discount_gst_mode="Credit Note", interest_rate=18, interest_grace_days=7)
+    net45 = await _terms(client, headers, "Net 45 plain")
+    cust = await _customer(client, headers, "Opal Stores", payment_terms_template_id=both)
+
+    inv = await _sales_invoice(client, headers, cust, gst, 10000)
+    assert inv["payment_terms_template_id"] == both
+    own = await _sales_invoice(client, headers, cust, gst, 5000, payment_terms_template_id=net45)
+    assert own["payment_terms_template_id"] == net45
+    note = (await client.post("/api/v1/sales-invoices", json={
+        "customer_id": cust, "posting_date": str(TODAY), "is_return": True, "return_against_id": inv["id"],
+        "items": [{"item_name": "Consulting", "qty": 1, "rate": 1000, "hsn_sac_code": "998311"}],
+        "taxes": [{"charge_type": "On Net Total", "rate": 18, "account_head_id": gst}],
+    }, headers=headers))
+    assert note.status_code in (200, 201), note.text
+    assert note.json()["payment_terms_template_id"] is None
+
+    res = await client.get(f"/api/v1/print/Sales Invoice/{inv['id']}", params={"format": "html"}, headers=headers)
+    assert res.status_code == 200, res.text
+    html = res.text
+    assert "Early payment: 2%" in html and "236.00" in html
+    assert "Late payment: interest at 18% a year" in html and "from 7 days after the due date" in html
+
+
+@pytest.mark.asyncio
+async def test_a_line_short_by_the_discount_is_offered_as_a_discount_not_a_part_payment(ctx):
+    """The single-invoice list sees the early-payment discount (not only TDS), and the worksheet
+    opened for that one invoice books the discount instead of leaving 2% outstanding."""
+    client, company, headers = ctx
+    _bank, gst, _tds, ba = await _setup(client, company, headers)
+    terms = await _terms(client, headers, "2/10 net 30 CN", discount_percentage=2, discount_days=10,
+                         discount_gst_mode="Credit Note")
+    cust = await _customer(client, headers, "Topaz Retail", payment_terms_template_id=terms)
+    inv = await _sales_invoice(client, headers, cust, gst, 20000)  # 23,600
+    txn = await _line(client, headers, ba, "IMPS TOPAZ RETAIL", deposit=23128)
+
+    sugg = (await client.get(f"/api/v1/bank-transactions/{txn['id']}/invoice-suggestions", headers=headers)).json()
+    mine = next(s for s in sugg if s["invoice_id"] == inv["id"])
+    assert mine["net_matches"] is True and D(str(mine["expected_net"])) == D("23128")
+    assert mine["expected_deductions"] == "discount 472.00" and mine["difference_kinds"] == ["discount"]
+
+    # the one-click settle warns that the gap is the discount
+    res = await client.post(f"/api/v1/bank-transactions/{txn['id']}/pay-invoice", json={
+        "invoice_type": "Sales Invoice", "invoice_id": inv["id"]}, headers=headers)
+    assert res.status_code == 422 and "the difference is discount 472.00" in res.text, res.text
+
+    prop = (await client.post(f"/api/v1/bank-transactions/{txn['id']}/settlement-proposal",
+                              json={"party_id": cust, "invoice_ids": [inv["id"]]}, headers=headers)).json()
+    assert prop["explained"] is True, prop
+    assert [(a["kind"], D(str(a["amount"]))) for a in prop["adjustments"]] == [("Discount", D("472"))]
+    assert not any("default payment terms" in n for n in prop["notes"])  # the invoice states them
+    await _record_from_proposal(client, headers, txn, prop)
+    assert await _outstanding(client, headers, "sales-invoices", inv["id"]) == 0
+
+
+@pytest.mark.asyncio
+async def test_one_template_gives_a_discount_when_early_and_interest_when_late(ctx):
+    client, company, headers = ctx
+    _bank, gst, _tds, ba = await _setup(client, company, headers)
+    terms = await _terms(client, headers, "2/10 net 30 + 18%", discount_percentage=2, discount_days=10,
+                         discount_gst_mode="Credit Note", interest_rate=18)
+    cust = await _customer(client, headers, "Beryl Traders", payment_terms_template_id=terms)
+    early = await _sales_invoice(client, headers, cust, gst, 10000)  # 11,800, paid today: 2% off
+    posted = TODAY - timedelta(days=60)
+    late = await _sales_invoice(client, headers, cust, gst, 10000, posting=posted)  # due +30: 30 days late
+    interest = (D("11800") * D("18") / 100 * 30 / 365).quantize(D("0.01"))
+
+    t1 = await _line(client, headers, ba, "NEFT BERYL TRADERS", deposit=11564)
+    p1 = (await client.post(f"/api/v1/bank-transactions/{t1['id']}/settlement-proposal",
+                            json={"party_id": cust, "invoice_ids": [early["id"]]}, headers=headers)).json()
+    assert p1["explained"] and [a["kind"] for a in p1["adjustments"]] == ["Discount"], p1
+
+    t2 = await _line(client, headers, ba, "RTGS BERYL TRADERS", deposit=str(D("11800") + interest))
+    sugg = (await client.get(f"/api/v1/bank-transactions/{t2['id']}/invoice-suggestions", headers=headers)).json()
+    mine = next(s for s in sugg if s["invoice_id"] == late["id"])
+    assert mine["net_matches"] and mine["difference_kinds"] == ["interest"], mine
+    p2 = (await client.post(f"/api/v1/bank-transactions/{t2['id']}/settlement-proposal",
+                            json={"party_id": cust, "invoice_ids": [late["id"]]}, headers=headers)).json()
+    assert p2["explained"] and [(a["kind"], D(str(a["amount"]))) for a in p2["adjustments"]] == [("Interest", -interest)]
+
+
+@pytest.mark.asyncio
+async def test_a_discount_from_terms_the_invoice_does_not_state_is_flagged(ctx):
+    """An invoice made before the customer had terms: the discount still comes from the
+    customer's defaults, with a note that the invoice does not state them."""
+    client, company, headers = ctx
+    _bank, gst, _tds, ba = await _setup(client, company, headers)
+    cust = await _customer(client, headers, "Jade Mart")
+    inv = await _sales_invoice(client, headers, cust, gst, 10000)
+    assert inv["payment_terms_template_id"] is None
+    terms = await _terms(client, headers, "2/10 later", discount_percentage=2, discount_days=10)
+    res = await client.patch(f"/api/v1/registry/customer/{cust}", json={"payment_terms_template_id": terms},
+                             headers=headers)
+    assert res.status_code == 200, res.text
+    txn = await _line(client, headers, ba, "IMPS JADE MART", deposit=11564)
+    prop = (await client.post(f"/api/v1/bank-transactions/{txn['id']}/settlement-proposal",
+                              json={"party_id": cust}, headers=headers)).json()
+    assert [a["kind"] for a in prop["adjustments"]] == ["Discount"], prop
+    assert any("default payment terms" in n and inv["name"] in n for n in prop["notes"]), prop["notes"]

@@ -5,7 +5,7 @@
 // entry for bank-only lines, a transfer between own accounts, and opposite lines that cancel
 // out (a reversed debit, a returned cheque).
 
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { api } from "@/api/client";
 import { formatCurrency, formatDate } from "@/utils/format";
 import { useCompanyCurrency } from "@/composables/useCompanyCurrency";
@@ -66,9 +66,10 @@ interface InvoiceSuggestion {
   outstanding_amount: string;
   party_in_line: boolean;
   amount_matches: boolean;
-  expected_net: string | null; // outstanding less what the customer keeps back (TDS, GST-TDS)
+  expected_net: string | null; // outstanding less what is kept back (TDS, GST-TDS), less a discount, plus interest
   net_matches: boolean; // the line equals that net
-  expected_deductions: string | null; // "TDS 1,000.00"
+  expected_deductions: string | null; // "TDS 1,000.00", "discount 236.00", "interest 174.58"
+  difference_kinds?: string[]; // ["TDS", "discount"]
 }
 
 const props = defineProps<{ txn: BankTxn; bankGlAccountId: string | null; canCancelPayments: boolean }>();
@@ -179,6 +180,9 @@ function payDoubts(inv: InvoiceSuggestion): string[] {
       }
     } else {
       doubts.push(`It pays only part of the invoice: ${money(-diff)} will stay outstanding.`);
+    }
+    if (inv.net_matches && inv.expected_deductions) {
+      doubts.push(`The difference is ${inv.expected_deductions}: press Cancel and use "Settle with ${(inv.difference_kinds ?? []).join(", ")}…" so the invoice closes.`);
     }
   }
   return doubts;
@@ -300,17 +304,70 @@ const bsrCode = ref("");
 const cin = ref("");
 const taxSection = ref("");
 const taxTotal = computed(() => r2(taxHeads.value.reduce((s, h) => s + (Number(h.amount) || 0), 0)));
+interface TaxDues { heads: { account_id: string; label: string; amount: string }[]; notes: string[]; due_date: string | null; total: string }
+function showDues(d: TaxDues): void {
+  taxHeads.value = d.heads.map((h) => ({ ...h, amount: Number(h.amount) }));
+  taxNotes.value = d.notes;
+  taxDue.value = d.due_date;
+}
+async function fetchDues(from: string, to: string): Promise<TaxDues> {
+  return (await api.get<TaxDues>("/settlement/tax-dues", { params: { kind: taxKind.value, period_from: from, period_to: to } })).data;
+}
 async function loadTaxDues(): Promise<void> {
   try {
-    const resp = await api.get<{ heads: { account_id: string; label: string; amount: string }[]; notes: string[]; due_date: string | null }>(
-      "/settlement/tax-dues", { params: { kind: taxKind.value, period_from: taxFrom.value, period_to: taxTo.value } });
-    taxHeads.value = resp.data.heads.map((h) => ({ ...h, amount: Number(h.amount) }));
-    taxNotes.value = resp.data.notes;
-    taxDue.value = resp.data.due_date;
+    showDues(await fetchDues(taxFrom.value, taxTo.value));
   } catch (e) {
     emit("error", e as ErrorEnvelope);
   }
 }
+// The period whose TDS/TCS comes to the line: last month (the usual 7th-of-next-month deposit),
+// else this month so far (deposited early), else both. Falls back to last month.
+async function findTaxPeriod(): Promise<void> {
+  const lineDate = props.txn.date.slice(0, 10);
+  const thisMonth = `${lineDate.slice(0, 8)}01`;
+  const lastFrom = iso(prevMonthStart);
+  const lastTo = iso(new Date(prevMonthStart.getFullYear(), prevMonthStart.getMonth() + 1, 0));
+  const tries: [string, string][] = taxKind.value === "GST"
+    ? [[lastFrom, lastTo]]
+    : [[lastFrom, lastTo], [thisMonth, lineDate], [lastFrom, lineDate]];
+  try {
+    let first: TaxDues | null = null;
+    for (const [from, to] of tries) {
+      const dues = await fetchDues(from, to);
+      first ??= dues;
+      if (Math.abs(Number(dues.total) - lineOpenAbs.value) < 0.005) {
+        taxFrom.value = from;
+        taxTo.value = to;
+        showDues(dues);
+        return;
+      }
+    }
+    [taxFrom.value, taxTo.value] = tries[0];
+    if (first) showDues(first);
+  } catch (e) {
+    emit("error", e as ErrorEnvelope);
+  }
+}
+function addTaxHead(): void {
+  taxHeads.value.push({ account_id: "", label: "", amount: r2(Math.max(lineOpenAbs.value - taxTotal.value, 0)) });
+}
+// Challan 281: BSR code 7 digits, challan serial 5 digits; the CIN is BSR + deposit date
+// (DDMMYYYY) + serial, which 26Q quotes. Built for the user from the two, still editable.
+const bsrBad = computed(() => taxKind.value !== "GST" && !!bsrCode.value && !/^\d{7}$/.test(bsrCode.value.trim()));
+const serialBad = computed(() => taxKind.value !== "GST" && !!challanNo.value && !/^\d{5}$/.test(challanNo.value.trim()));
+const builtCin = computed(() => {
+  if (taxKind.value === "GST" || !bsrCode.value || !challanNo.value || bsrBad.value || serialBad.value) return "";
+  const [y, m, d] = props.txn.date.slice(0, 10).split("-");
+  return `${bsrCode.value.trim()}${d}${m}${y}${challanNo.value.trim()}`;
+});
+const cinWasBuilt = ref(false); // the CIN shown is the built one, not typed
+watch(builtCin, (next) => {
+  if (!cin.value || cinWasBuilt.value) {
+    cin.value = next;
+    cinWasBuilt.value = !!next;
+  }
+});
+const taxHeadsReady = computed(() => taxHeads.value.every((h) => !Number(h.amount) || !!h.account_id));
 async function recordTax(): Promise<void> {
   await post(`/bank-transactions/${props.txn.id}/tax-payment`, {
     kind: taxKind.value, period_from: taxFrom.value, period_to: taxTo.value,
@@ -535,7 +592,7 @@ onMounted(async () => {
             class="btn-primary px-3 py-1 text-xs"
             :disabled="working"
             @click="settleNet(inv)"
-          >Settle with {{ (inv.expected_deductions ?? "").split(" ")[0] }}…</button>
+          >Settle with {{ (inv.difference_kinds?.length ? inv.difference_kinds.join(", ") : (inv.expected_deductions ?? "").split(" ")[0]) }}…</button>
           <button
             v-else
             class="px-3 py-1 text-xs"
@@ -579,13 +636,13 @@ onMounted(async () => {
       <section v-if="!isDeposit" class="border-t border-gray-200 pt-3" data-testid="tax-payment">
         <div class="mb-1 flex items-center justify-between">
           <span class="text-xs uppercase text-gray-500">Or a tax deposit: TDS / TCS challan 281, GST PMT-06</span>
-          <button class="btn-secondary px-3 py-1 text-xs" @click="showTax = !showTax; if (showTax && !taxHeads.length) loadTaxDues()">
+          <button class="btn-secondary px-3 py-1 text-xs" @click="showTax = !showTax; if (showTax && !taxHeads.length) findTaxPeriod()">
             {{ showTax ? "Hide" : "Record a tax deposit…" }}
           </button>
         </div>
         <div v-if="showTax" class="space-y-2 rounded border border-gray-200 bg-white p-3 text-xs">
           <div class="flex flex-wrap items-center gap-2">
-            <select v-model="taxKind" class="form-input w-24 py-1" @change="loadTaxDues">
+            <select v-model="taxKind" class="form-input w-24 py-1" @change="findTaxPeriod">
               <option>TDS</option><option>TCS</option><option>GST</option>
             </select>
             <span>for</span>
@@ -596,25 +653,50 @@ onMounted(async () => {
               due {{ formatDate(taxDue) }}<template v-if="txn.date > taxDue"> — paid late: interest applies</template>
             </span>
           </div>
-          <div v-for="(h, i) in taxHeads" :key="i" class="grid grid-cols-12 items-center gap-2">
-            <span class="col-span-8">{{ h.label }}</span>
+          <div v-for="(h, i) in taxHeads" :key="i" class="grid grid-cols-12 items-center gap-2" data-testid="tax-head">
+            <span v-if="h.label" class="col-span-8">{{ h.label }}</span>
+            <select v-else v-model="h.account_id" class="form-input col-span-8 py-0.5"
+                    @change="h.label = store.accountOptions.find((o) => o.value === h.account_id)?.label ?? ''">
+              <option value="">Liability account (e.g. TDS Payable)…</option>
+              <option v-for="o in store.accountOptions" :key="o.value" :value="o.value">{{ o.label }}</option>
+            </select>
             <input v-model.number="h.amount" type="number" step="any" class="form-input col-span-4 py-0.5 text-right" />
           </div>
+          <button v-if="Math.abs(taxTotal - lineOpenAbs) > 0.005" class="text-primary hover:underline" @click="addTaxHead">+ Add a head</button>
           <ul v-if="taxNotes.length" class="list-disc pl-5 text-gray-500">
             <li v-for="(t, i) in taxNotes" :key="i">{{ t }}</li>
           </ul>
-          <div class="flex flex-wrap items-center gap-2">
-            <input v-if="taxKind !== 'GST'" v-model="taxSection" placeholder="Section (194C)" class="form-input w-28 py-1" />
-            <input v-model="challanNo" :placeholder="taxKind === 'GST' ? 'CPIN' : 'Challan serial no.'" class="form-input w-36 py-1" />
-            <input v-if="taxKind !== 'GST'" v-model="bsrCode" placeholder="BSR code" class="form-input w-28 py-1" />
-            <input v-model="cin" placeholder="CIN" class="form-input w-44 py-1" />
+          <div class="flex flex-wrap items-start gap-2">
+            <label v-if="taxKind !== 'GST'" class="flex flex-col gap-0.5">
+              <span class="text-gray-500">Section</span>
+              <input v-model="taxSection" placeholder="194C" class="form-input w-24 py-1" />
+            </label>
+            <label class="flex flex-col gap-0.5">
+              <span class="text-gray-500">{{ taxKind === 'GST' ? 'CPIN' : 'Challan serial no. (5 digits)' }}</span>
+              <input v-model="challanNo" :placeholder="taxKind === 'GST' ? 'CPIN' : '04521'" inputmode="numeric"
+                     class="form-input w-36 py-1" :class="serialBad ? 'border-red-400' : ''" />
+            </label>
+            <label v-if="taxKind !== 'GST'" class="flex flex-col gap-0.5">
+              <span class="text-gray-500">BSR code (7 digits)</span>
+              <input v-model="bsrCode" placeholder="0510308" inputmode="numeric"
+                     class="form-input w-28 py-1" :class="bsrBad ? 'border-red-400' : ''" />
+            </label>
+            <label class="flex flex-col gap-0.5">
+              <span class="text-gray-500">CIN{{ taxKind !== 'GST' ? ' (BSR + date + serial)' : '' }}</span>
+              <input v-model="cin" class="form-input w-52 py-1" @input="cinWasBuilt = false" />
+            </label>
           </div>
+          <p v-if="serialBad || bsrBad" class="text-red-600">
+            <template v-if="serialBad">The challan serial number is 5 digits. </template>
+            <template v-if="bsrBad">The BSR code is 7 digits.</template>
+            Check the counterfoil: 26Q matches the deposit by these numbers.
+          </p>
           <div class="flex items-center justify-between">
             <span :class="Math.abs(taxTotal - lineOpenAbs) > 0.005 ? 'text-red-600' : 'text-gray-600'">
               Heads {{ money(taxTotal) }} · line {{ money(lineOpenAbs) }}
               <template v-if="Math.abs(taxTotal - lineOpenAbs) > 0.005"> — must agree</template>
             </span>
-            <button class="btn-primary px-3 py-1 text-xs" :disabled="working || Math.abs(taxTotal - lineOpenAbs) > 0.005" @click="recordTax">
+            <button class="btn-primary px-3 py-1 text-xs" :disabled="working || Math.abs(taxTotal - lineOpenAbs) > 0.005 || !taxHeadsReady" @click="recordTax">
               Record {{ taxKind }} deposit &amp; match
             </button>
           </div>
