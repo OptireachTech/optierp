@@ -5,8 +5,9 @@
 // and a Total Quantity / Total footer. Two-way bound via v-model; selecting an
 // item emits `item-change` so the parent can resolve the rate.
 
-import { computed, ref, watch } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { api } from "@/api/client";
+import { useStockStore } from "@/stores/stock";
 import { formatCurrency } from "@/utils/format";
 import { rowKey } from "@/utils/rowKey";
 import DateField from "@/components/shared/DateField.vue";
@@ -122,21 +123,81 @@ function patchMany(index: number, changes: Record<string, unknown>): void {
 }
 
 // --- free-text item combobox: type an ad-hoc item OR pick a master one ---------
-// Mirrors the HSN typeahead: the cell shows the picked item's label / the typed
-// free-text name; while focused it becomes a search box over itemOptions. Typing
-// stores the name and clears item_id (free text); picking sets item_id + prefills.
-// The dropdown is rendered in a <Teleport to="body"> with FIXED positioning so it
-// escapes the grid's `overflow-x-auto` wrapper (which would otherwise clip it to the
-// row height). `anchor` is the input's viewport rect, captured on focus/type.
+// The cell shows the picked item's label / the typed free-text name; while focused it is a
+// search box over itemOptions. Typing stores the name and clears item_id (free text); picking
+// sets item_id + prefills. The dropdown is rendered in a <Teleport to="body"> with FIXED
+// positioning so it escapes the grid's `overflow-x-auto` wrapper (which would otherwise clip it
+// to the row height); it follows the input while the page scrolls.
+//
+// Search rules (shared with "Add multiple"):
+// - on focus the whole list shows; it filters only once the user types (a picked item's own
+//   label must not narrow the list to itself)
+// - every typed word must appear in "CODE — Name", in any order; code matches rank first
+// - only the first 200 items are loaded up front, so typing also searches the server and
+//   merges what it finds (stock.searchItems) — an item past that page can still be picked
+// - ↑/↓ move, Enter picks (and never submits the surrounding form), Esc closes
+// - leaving the cell with text that IS an item's code or name links that item instead of
+//   keeping a free-text line that would miss its rate, HSN and stock
 interface Anchor { left: number; top: number; width: number }
-const itemBox = ref<{ index: number; query: string; anchor: Anchor } | null>(null);
+type Opt = { value: string; label: string };
+const stock = useStockStore();
+const itemBox = ref<{
+  index: number; query: string; typed: boolean; active: number; anchor: Anchor; el: HTMLElement;
+} | null>(null);
+const searching = ref(false);
+let searchTimer: ReturnType<typeof setTimeout> | undefined;
 
 function anchorOf(el: HTMLElement): Anchor {
   const r = el.getBoundingClientRect();
   return { left: r.left, top: r.bottom, width: r.width };
 }
 function dropStyle(a: Anchor): Record<string, string> {
-  return { left: `${a.left}px`, top: `${a.top}px`, width: `${Math.max(a.width, 224)}px` };
+  return { left: `${a.left}px`, top: `${a.top}px`, width: `${Math.max(a.width, 288)}px` };
+}
+
+const words = (q: string): string[] => q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+const codeOf = (label: string): string => label.split(" — ")[0] ?? label;
+const nameOf = (label: string): string => label.split(" — ").slice(1).join(" — ") || label;
+
+// rank: exact code > code starts with query > name starts with query > word starts > anywhere
+function rank(o: Opt, q: string, ws: string[]): number {
+  const label = o.label.toLowerCase();
+  if (!ws.every((w) => label.includes(w))) return -1;
+  const code = codeOf(label);
+  const name = nameOf(label);
+  if (code === q || name === q) return 0;
+  if (code.startsWith(q)) return 1;
+  if (name.startsWith(q)) return 2;
+  if (ws.every((w) => label.split(/[\s\-—_/.,()]+/).some((part) => part.startsWith(w)))) return 3;
+  return 4;
+}
+function searchOptions(query: string, limit = 50): Opt[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return props.itemOptions.slice(0, limit);
+  const ws = words(q);
+  return props.itemOptions
+    .map((o, i) => ({ o, i, r: rank(o, q, ws) }))
+    .filter((x) => x.r >= 0)
+    .sort((a, b) => a.r - b.r || a.i - b.i)
+    .slice(0, limit)
+    .map((x) => x.o);
+}
+
+// the longest word goes to the server (it ANDs words too); debounced
+function searchServer(query: string): void {
+  clearTimeout(searchTimer);
+  const q = query.trim();
+  if (q.length < 2 || stock.items.length >= stock.itemsTotal) return;
+  searchTimer = setTimeout(async () => {
+    searching.value = true;
+    try {
+      await stock.searchItems(q);
+    } catch {
+      // best effort: the local list still filters
+    } finally {
+      searching.value = false;
+    }
+  }, 250);
 }
 
 function itemLabelOf(value: string): string {
@@ -145,31 +206,77 @@ function itemLabelOf(value: string): string {
 function itemCellValue(index: number, col: GridColumn, row: Row): string {
   if (itemBox.value?.index === index) return itemBox.value.query;
   const id = row[col.key] as string | null;
-  if (id) return itemLabelOf(id);
+  if (id) return itemLabelOf(id) || ((row[col.nameKey ?? "item_name"] as string) ?? "");
   return (row[col.nameKey ?? "item_name"] as string) ?? "";
 }
-function itemSuggestions(): { value: string; label: string }[] {
-  const q = (itemBox.value?.query ?? "").trim().toLowerCase();
-  const opts = props.itemOptions;
-  return (q ? opts.filter((o) => o.label.toLowerCase().includes(q)) : opts).slice(0, 12);
-}
+const itemSuggestions = computed<Opt[]>(() =>
+  itemBox.value ? searchOptions(itemBox.value.typed ? itemBox.value.query : "") : [],
+);
 function onItemFocus(index: number, col: GridColumn, row: Row, event: Event): void {
-  itemBox.value = { index, query: itemCellValue(index, col, row), anchor: anchorOf(event.target as HTMLElement) };
+  const el = event.target as HTMLInputElement;
+  // nothing highlighted until the user types or arrows, so Enter on a filled cell changes nothing
+  itemBox.value = { index, query: itemCellValue(index, col, row), typed: false, active: -1, anchor: anchorOf(el), el };
+  el.select(); // typing replaces the current label instead of appending to it
 }
 function onItemText(index: number, col: GridColumn, event: Event): void {
   const el = event.target as HTMLInputElement;
-  itemBox.value = { index, query: el.value, anchor: anchorOf(el) };
+  itemBox.value = { index, query: el.value, typed: true, active: 0, anchor: anchorOf(el), el };
+  searchServer(el.value);
   // typing = free text: store the name + clear the master link in ONE emit
   patchMany(index, { [col.nameKey ?? "item_name"]: el.value, [col.key]: null });
 }
-function pickItem(index: number, col: GridColumn, opt: { value: string; label: string }): void {
+function pickItem(index: number, col: GridColumn, opt: Opt): void {
   patch(index, col.key, opt.value);
   itemBox.value = null;
   emit("item-change", index); // parent resolves item_name / rate / uom / hsn
 }
-function closeItemBox(): void {
-  window.setTimeout(() => { itemBox.value = null; }, 150);
+function onItemKey(index: number, col: GridColumn, event: KeyboardEvent): void {
+  if (event.key === "Enter") event.preventDefault(); // never submit the invoice/order from the item cell
+  const box = itemBox.value;
+  if (!box || box.index !== index) return;
+  const list = itemSuggestions.value;
+  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    event.preventDefault();
+    if (!list.length) return;
+    const step = event.key === "ArrowDown" ? 1 : -1;
+    box.active = box.active < 0
+      ? (step > 0 ? 0 : list.length - 1)
+      : (box.active + step + list.length) % list.length;
+    document.getElementById(`item-opt-${index}-${box.active}`)?.scrollIntoView({ block: "nearest" });
+  } else if (event.key === "Enter") {
+    const opt = box.active >= 0 ? list[box.active] : undefined;
+    if (opt) pickItem(index, col, opt);
+  } else if (event.key === "Escape") {
+    itemBox.value = null;
+  }
 }
+// leaving the cell: a typed text that names exactly one item links it
+function onItemBlur(index: number, col: GridColumn): void {
+  const box = itemBox.value;
+  window.setTimeout(() => {
+    if (itemBox.value?.index === index) itemBox.value = null;
+  }, 150);
+  if (!box || box.index !== index || !box.typed) return;
+  const q = box.query.trim().toLowerCase();
+  if (!q) return;
+  const exact = props.itemOptions.filter(
+    (o) => o.label.toLowerCase() === q || codeOf(o.label).toLowerCase() === q || nameOf(o.label).toLowerCase() === q,
+  );
+  if (exact.length === 1 && exact[0]) {
+    patch(index, col.key, exact[0].value);
+    emit("item-change", index);
+  }
+}
+function repositionItemBox(): void {
+  if (itemBox.value) itemBox.value.anchor = anchorOf(itemBox.value.el);
+}
+window.addEventListener("scroll", repositionItemBox, true);
+window.addEventListener("resize", repositionItemBox);
+onBeforeUnmount(() => {
+  window.removeEventListener("scroll", repositionItemBox, true);
+  window.removeEventListener("resize", repositionItemBox);
+  clearTimeout(searchTimer);
+});
 
 // --- "hsn" column: per-line HSN/SAC typeahead over the HSN master ------------
 // The cell shows the stored 8-digit code; while focused it becomes a search box
@@ -241,11 +348,10 @@ const showMulti = ref(false);
 const multiFilter = ref("");
 const multiSelected = ref<Set<string>>(new Set());
 
-const filteredOptions = computed(() => {
-  const q = multiFilter.value.trim().toLowerCase();
-  if (!q) return props.itemOptions;
-  return props.itemOptions.filter((o) => o.label.toLowerCase().includes(q));
-});
+const filteredOptions = computed(() =>
+  multiFilter.value.trim() ? searchOptions(multiFilter.value, 200) : props.itemOptions,
+);
+watch(multiFilter, (q) => searchServer(q));
 
 function openMulti(): void {
   multiSelected.value = new Set();
@@ -326,26 +432,42 @@ function confirmMulti(): void {
                     :value="itemCellValue(i, col, row)"
                     class="form-input py-1.5 pr-7"
                     placeholder="Type or pick an item…"
+                    autocomplete="off"
+                    role="combobox"
+                    :aria-expanded="itemBox?.index === i"
                     @focus="onItemFocus(i, col, row, $event)"
                     @input="onItemText(i, col, $event)"
-                    @blur="closeItemBox"
+                    @keydown="onItemKey(i, col, $event)"
+                    @blur="onItemBlur(i, col)"
                   />
                   <!-- dropdown affordance: signals this is a picker (click focuses the input → opens the list) -->
                   <span class="pointer-events-none absolute inset-y-0 right-2 flex items-center text-gray-400">▾</span>
                   <!-- Teleported to body so the grid's overflow-x-auto wrapper can't clip it -->
                   <Teleport to="body">
                     <ul
-                      v-if="itemBox && itemBox.index === i && itemSuggestions().length"
-                      class="fixed z-50 max-h-64 overflow-auto rounded-md border border-gray-200 bg-white text-left shadow-lg"
+                      v-if="itemBox && itemBox.index === i && (itemSuggestions.length || itemBox.typed)"
+                      class="fixed z-50 max-h-72 overflow-auto rounded-md border border-gray-200 bg-white text-left shadow-lg"
                       :style="dropStyle(itemBox.anchor)"
+                      role="listbox"
+                      data-testid="item-suggestions"
                     >
                       <li
-                        v-for="o in itemSuggestions()"
+                        v-for="(o, k) in itemSuggestions"
+                        :id="`item-opt-${i}-${k}`"
                         :key="o.value"
-                        class="cursor-pointer border-b border-gray-50 px-3 py-1.5 text-xs last:border-0 hover:bg-primary/5"
+                        role="option"
+                        :aria-selected="k === itemBox.active"
+                        class="cursor-pointer border-b border-gray-50 px-3 py-1.5 text-xs last:border-0"
+                        :class="k === itemBox.active ? 'bg-primary/10' : 'hover:bg-primary/5'"
+                        @mouseenter="itemBox.active = k"
                         @mousedown.prevent="pickItem(i, col, o)"
                       >
-                        {{ o.label }}
+                        <span class="font-mono text-gray-500">{{ codeOf(o.label) }}</span>
+                        <span v-if="nameOf(o.label) !== o.label" class="text-gray-800"> — {{ nameOf(o.label) }}</span>
+                      </li>
+                      <li v-if="searching" class="px-3 py-1.5 text-xs text-gray-400">Searching all items…</li>
+                      <li v-else-if="!itemSuggestions.length" class="px-3 py-2 text-xs text-gray-500">
+                        No item matches “{{ itemBox.query }}”. It will be saved as a free-text line.
                       </li>
                     </ul>
                   </Teleport>

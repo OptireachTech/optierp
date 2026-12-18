@@ -7,6 +7,9 @@ import type { Item, ItemGroup, ItemListItem, ItemRate, PriceList, Warehouse } fr
 
 interface StockState {
   items: ItemListItem[];
+  // how many (enabled) items the company has; when more than were loaded, pickers also
+  // search the server so an item past the first page can still be found
+  itemsTotal: number;
   warehouses: Warehouse[];
   itemGroups: ItemGroup[];
   priceLists: PriceList[];
@@ -15,6 +18,7 @@ interface StockState {
 export const useStockStore = defineStore("stock", {
   state: (): StockState => ({
     items: [],
+    itemsTotal: 0,
     warehouses: [],
     itemGroups: [],
     priceLists: [],
@@ -31,7 +35,23 @@ export const useStockStore = defineStore("stock", {
       const resp = await api.get<ListResponse<ItemListItem>>("/items", {
         params: { page_size: 200 },
       });
-      this.items = resp.data.items;
+      // keep items merged in by searchItems (they are not on the first page)
+      const loaded = new Set(resp.data.items.map((i) => i.id));
+      this.items = [...resp.data.items, ...this.items.filter((i) => !loaded.has(i.id))];
+      this.itemsTotal = resp.data.total ?? resp.data.items.length;
+    },
+    // Server-side item search (code or name). Only the first 200 items are loaded up front, so a
+    // picker typing a code past that page would otherwise find nothing. Results are merged into
+    // `items`, which makes them appear in `itemOptions` (and so in every picker) at once.
+    async searchItems(query: string): Promise<void> {
+      const q = query.trim();
+      if (!q || this.items.length >= this.itemsTotal) return;
+      const resp = await api.get<ListResponse<ItemListItem>>("/items", {
+        params: { search: q, page_size: 50 },
+      });
+      const known = new Set(this.items.map((i) => i.id));
+      const fresh = resp.data.items.filter((i) => !known.has(i.id));
+      if (fresh.length) this.items = [...this.items, ...fresh];
     },
     async fetchWarehouses(): Promise<void> {
       const resp = await api.get<Warehouse[]>("/warehouses");
