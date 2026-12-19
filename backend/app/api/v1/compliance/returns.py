@@ -16,6 +16,7 @@ from app.core.permissions import require_permission
 from app.core.security import CurrentUser, get_tenant_db
 from app.schemas.compliance import (
     Cmp08Report,
+    GstCheckReport,
     Gstr1Report,
     Gstr2bReconReport,
     Gstr2bReconRequest,
@@ -23,7 +24,7 @@ from app.schemas.compliance import (
     Gstr4Report,
     IffReport,
 )
-from app.services import gst_returns, gst_settings, gstr2b_recon
+from app.services import gst_checks, gst_returns, gst_settings, gstr2b_recon
 from app.services.accounts_common import get_company
 
 router = APIRouter(prefix="/gst-returns", tags=["compliance: gst returns"])
@@ -44,6 +45,25 @@ async def _reject_if_composition(db: AsyncSession, company_id: uuid.UUID) -> Non
             "GSTR-4 instead of GSTR-1 / GSTR-3B.",
             code="ERR_COMPOSITION",
         )
+
+
+@router.get(
+    "/checks",
+    response_model=GstCheckReport,
+    summary="Pre-filing checks",
+    description="Problems in the period's documents that the GST portal would reject or that would "
+    "make the return wrong — invalid GSTINs, invoice numbers over 16 characters, missing or bad HSN "
+    "codes, wrong tax head, tax that doesn't match the rates, drafts, purchase bills without a "
+    "supplier invoice number — each with the documents to fix.",
+)
+async def get_checks(
+    current_user: Annotated[CurrentUser, Depends(require_permission("GST Return", "report"))],
+    db: Annotated[AsyncSession, Depends(get_tenant_db)],
+    from_date: date,
+    to_date: date,
+) -> GstCheckReport:
+    company = await get_company(db, _company(current_user))
+    return await gst_checks.prefiling_checks(db, company, from_date=from_date, to_date=to_date)
 
 
 @router.get(

@@ -109,6 +109,10 @@ def _line_names(txn: BankTransaction, party_name: str | None, invoice_name: str)
     line = f"{txn.description or ''} {txn.reference_number or ''}"
     if invoice_name and invoice_name.lower() in line.lower():
         return True
+    # Banks often drop "/" and "-" from narrations: SINV/26-27/00001 arrives as SINV262700001.
+    number = _norm_ref(invoice_name)
+    if len(number) >= 6 and number in _norm_ref(line):
+        return True
     words = {w for w in _words(party_name) if len(w) >= 3}
     telling = (words - _NAME_NOISE) or words  # a name made only of generic words still counts whole
     return bool(telling & _words(line))
@@ -121,6 +125,16 @@ def _norm_ref(text: str | None) -> str:
 def _reference_on_line(txn: BankTransaction, reference: str | None) -> bool:
     """A voucher's cheque/UTR number appears in the line's reference or narration."""
     ref = _norm_ref(reference)
+    if ref.isdigit():
+        # Banks zero-pad cheque numbers (000000000086); a payment may hold just "86" or "000086".
+        # A short number is trusted only as the line's whole reference, never as digits found
+        # inside a longer number or the narration (an amount or date would match it).
+        number = ref.lstrip("0")
+        if not number:
+            return False
+        tokens = re.findall(r"[a-z0-9]+", (txn.reference_number or "").lower())
+        if any(t.isdigit() and t.lstrip("0") == number for t in tokens):
+            return True
     if len(ref) < 4:
         return False
     return ref in _norm_ref(txn.reference_number) or ref in _norm_ref(txn.description)
@@ -724,21 +738,20 @@ async def invoice_suggestions(
             settings_by_party[pid] = await settlement.party_settings(
                 db, "Customer" if is_deposit else "Supplier", await db.get(Customer if is_deposit else Supplier, pid))
         split = await settlement.split_invoice(db, inv, pname, settings_by_party[pid], txn.date)
-        net_differs = split.expected_net != split.outstanding_amount
+        # The line agrees with the invoice once what the party keeps back, an early-payment
+        # discount or late interest is taken into account: settle it in the worksheet.
+        fit = settlement.fit_line(split, amount, "Receive" if is_deposit else "Pay")
+        net_differs = fit.net != split.outstanding_amount
         suggestions.append(InvoiceMatchSuggestion(
             invoice_type=itype, invoice_id=inv.id, name=inv.name, party_id=pid, party_name=pname,
             posting_date=inv.posting_date, due_date=getattr(inv, "due_date", None),
             grand_total=inv.base_grand_total, outstanding_amount=inv.outstanding_amount,
             party_in_line=_line_names(txn, pname, inv.name) or _recorded_for(recorded, txn, pname),
             amount_matches=abs(Decimal(inv.outstanding_amount) - amount) <= TOLERANCE,
-            expected_net=split.expected_net if net_differs else None,
-            net_matches=net_differs and abs(split.expected_net - amount) <= Decimal(1) + TOLERANCE,
-            expected_deductions=", ".join(
-                f"{label} {value:,.2f}" for label, value in (
-                    ("TDS", split.expected_tds), ("GST-TDS", split.expected_gst_tds),
-                    ("GST-TCS", split.expected_gst_tcs), ("194-O", split.expected_ecom_tds),
-                ) if value
-            ) or None,
+            expected_net=fit.net if net_differs else None,
+            net_matches=net_differs and fit.matches,
+            expected_deductions=fit.label,
+            difference_kinds=fit.kinds,
         ))
     if party_id is not None:  # one party's invoices: oldest first, to settle in order
         suggestions.sort(key=lambda s: (s.posting_date, s.name))
@@ -994,6 +1007,15 @@ async def pay_invoice(
             doubts.append(f"{amount - outstanding:,.2f} more than the invoice's outstanding would sit on account")
         elif amount < outstanding - TOLERANCE:
             doubts.append(f"it pays only part of the invoice ({outstanding - amount:,.2f} would stay outstanding)")
+        if abs(amount - outstanding) > TOLERANCE and party is not None:
+            # The gap may be a known difference: settled here it stays open (or on account)
+            # instead of being booked as TDS, a discount or interest.
+            settings = await settlement.party_settings(db, "Customer" if is_deposit else "Supplier", party)
+            split = await settlement.split_invoice(db, inv, party_name, settings, txn.date)
+            fit = settlement.fit_line(split, amount, "Receive" if is_deposit else "Pay")
+            if fit.matches and fit.parts:
+                doubts.append(f"the difference is {fit.label}: settle it with the settlement worksheet "
+                              "so the invoice closes")
         if doubts:
             raise ValidationError(
                 f"Check before settling {inv.name}: " + "; ".join(doubts) + ". Confirm to settle it anyway.",

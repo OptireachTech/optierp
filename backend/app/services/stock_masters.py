@@ -243,9 +243,11 @@ async def list_items(
     stmt = select(Item).where(Item.company_id == company_id).order_by(Item.item_code)
     if not include_disabled:
         stmt = stmt.where(Item.disabled.is_(False))
-    if search:
-        like = f"%{search}%"
-        stmt = stmt.where(Item.item_code.ilike(like) | Item.item_name.ilike(like))
+    # every word must appear in the code or the name, in any order ("shirt red" finds
+    # "RED-SHIRT-XL — Red Shirt"); LIKE wildcards typed by the user are matched literally
+    for word in (search or "").split():
+        like = "%" + word.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        stmt = stmt.where(Item.item_code.ilike(like, escape="\\") | Item.item_name.ilike(like, escape="\\"))
     return await paginate(db, stmt, page, page_size)
 
 

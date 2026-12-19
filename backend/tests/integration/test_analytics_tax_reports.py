@@ -22,11 +22,12 @@ async def test_challan_due_dates():
 # --- I2 ITC at Risk --------------------------------------------------------------------------
 
 
-async def _purchase(client, headers, item, supplier_id, posting_date, rate, bill_no):
+async def _purchase(client, headers, item, supplier_id, posting_date, rate, bill_no, taxes=None):
     r = await client.post(
         f"{API}/purchase-invoices",
         json={"supplier_id": supplier_id, "posting_date": posting_date, "bill_no": bill_no,
-              "items": [{"item_id": item["id"], "item_name": "FRIDGE", "qty": 1, "rate": rate}]},
+              "items": [{"item_id": item["id"], "item_name": "FRIDGE", "qty": 1, "rate": rate}],
+              **({"taxes": taxes} if taxes else {})},
         headers=headers,
     )
     assert r.status_code == 201, r.text
@@ -37,7 +38,8 @@ async def _purchase(client, headers, item, supplier_id, posting_date, rate, bill
 
 async def _itc_book(ctx):
     """As on 31 Dec 2026. Every bill carries 18% GST.
-    C-1    1-Dec  1,000 from an unregistered supplier  -> ITC 180, GSTIN missing (all at risk)
+    C-1    1-Dec  1,000 from an unregistered supplier, GST keyed in by hand
+                                                       -> ITC 180, GSTIN missing (all at risk)
     B-WARN 12-Jul 8,000 unpaid, 172 days old           -> ITC 1,440, reaches 180 days in 8 days (warning)
     B-OLD  1-May  5,000 half paid, 244 days old        -> ITC 900, half unpaid -> 450 to reverse
     B-PAID 20-Jul 3,000 paid in full                   -> no risk"""
@@ -52,7 +54,11 @@ async def _itc_book(ctx):
     bank = (await client.post(f"{API}/accounts", json={"account_name": "HDFC Current",
                              "parent_account_id": group["id"], "account_type": "Bank"}, headers=h)).json()
 
-    await _purchase(client, h, item, cash_vendor["id"], "2026-12-01", "1000", "C-1")
+    # A bill from a supplier with no GSTIN carries no GST by default; this one has it typed in.
+    input_gst = await coa_account(client, company, h, "Input GST")
+    await _purchase(client, h, item, cash_vendor["id"], "2026-12-01", "1000", "C-1",
+                    taxes=[{"charge_type": "On Net Total", "rate": 18, "account_head_id": input_gst["id"],
+                            "description": "Input GST"}])
     await _purchase(client, h, item, vendor["id"], "2026-07-12", "8000", "B-WARN")
     old = await _purchase(client, h, item, vendor["id"], "2026-05-01", "5000", "B-OLD")
     paid = await _purchase(client, h, item, vendor["id"], "2026-07-20", "3000", "B-PAID")

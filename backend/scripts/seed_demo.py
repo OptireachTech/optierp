@@ -77,6 +77,7 @@ from sqlalchemy import func, select, text  # noqa: E402
 from sqlalchemy.ext.asyncio import AsyncSession  # noqa: E402
 
 from app.core.database import async_session_factory, engine, set_company_context  # noqa: E402
+from app.core.gst_states import gstin_check_char  # noqa: E402
 from app.core.security import CurrentUser  # noqa: E402
 from app.models.accounts import (  # noqa: E402
     Account,
@@ -393,7 +394,9 @@ async def main() -> None:  # noqa: PLR0915 — linear demo scenario, clearer uns
                 abbr=ARGS.abbr,
                 default_currency=ARGS.currency,
                 country_code=ARGS.country,
-                tax_id="27AAEPM1234C1Z5",
+                tax_id="27AABCM1234C1Z3",  # = state 27 + the PAN below + 1Z + check character
+                pan="AABCM1234C",
+                tan="MUMM12345A",
             ),
             actor,
         )
@@ -626,7 +629,8 @@ async def main() -> None:  # noqa: PLR0915 — linear demo scenario, clearer uns
             )
             state = gstin_state.get(category)
             if state:
-                cust.tax_id = f"{state}AAAAA{i:04d}A1Z5"  # 15-char GSTIN (only state code matters here)
+                gstin = f"{state}AAAAA{i:04d}A1Z"
+                cust.tax_id = gstin + gstin_check_char(gstin)  # valid check character: passes GST checks
             slug = "".join(ch for ch in name.lower() if ch.isalnum()) or f"cust{i + 1}"
             cust.email_id = f"{slug}@example.com"  # demo inbox (Mailhog catches all dev mail)
             customers.append(cust)
@@ -637,7 +641,8 @@ async def main() -> None:  # noqa: PLR0915 — linear demo scenario, clearer uns
                 db, SupplierCreate(supplier_name=name, tax_category_id=category_ids[category]), actor)
             state = gstin_state.get(category)  # In-State→27, Out-of-State→29; None→no GSTIN
             if state:
-                sup.tax_id = f"{state}BBBBB{j:04d}B1Z5"  # 15-char GSTIN (state code is what matters)
+                gstin = f"{state}BBBBB{j:04d}B1Z"
+                sup.tax_id = gstin + gstin_check_char(gstin)  # valid check character
             slug = "".join(ch for ch in name.lower() if ch.isalnum()) or f"supp{j + 1}"
             sup.email_id = f"{slug}@example.com"
             suppliers.append(sup)
@@ -659,7 +664,7 @@ async def main() -> None:  # noqa: PLR0915 — linear demo scenario, clearer uns
             # sprinkle per-line discounts + cost centers so those columns have data
             return [
                 InvoiceItemIn(
-                    item_name=item, qty=_d(rng.randint(1, 8)), rate=_d(rate),
+                    item_name=item, qty=_d(rng.randint(1, 8)), rate=_d(rate), uom="Nos",
                     account_id=income_account.id, hsn_sac_code=hsn,
                     discount_percentage=_d(rng.choice([0, 0, 0, 5, 10])),
                     cost_center_id=extras["cc_sales"] if rng.random() < 0.3 else None,
@@ -670,7 +675,7 @@ async def main() -> None:  # noqa: PLR0915 — linear demo scenario, clearer uns
         def purchase_items(max_lines: int = 3) -> list[InvoiceItemIn]:
             return [
                 InvoiceItemIn(
-                    item_name=item, qty=_d(rng.randint(10, 120)), rate=_d(rate),
+                    item_name=item, qty=_d(rng.randint(10, 120)), rate=_d(rate), uom="Nos",
                     account_id=expense_account.id, hsn_sac_code=hsn,
                     discount_percentage=_d(rng.choice([0, 0, 0, 5])),
                     cost_center_id=extras["cc_ops"] if rng.random() < 0.3 else None,

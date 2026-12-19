@@ -53,6 +53,9 @@ class AccessOptionsOut(BaseModel):
 class DoctypeAccessOut(BaseModel):
     doctype: str
     actions: list[str]
+    # A document with a draft → submitted → cancelled life (an invoice, an order), not a list
+    # or a setting (a customer, an item).
+    document: bool = False
 
 
 class ModuleAccessOut(BaseModel):
@@ -61,6 +64,48 @@ class ModuleAccessOut(BaseModel):
     # none | lookup (reads only the lists its other work picks from) | view | enter | manage | full
     level: str
     doctypes: list[DoctypeAccessOut] = Field(default_factory=list)
+
+
+class AccessPreviewIn(BaseModel):
+    """Roles being chosen for someone, before they are saved (plan §21)."""
+
+    roles: list[str] = Field(default_factory=list, max_length=40)
+
+
+class RoleEffectOut(BaseModel):
+    name: str
+    description: str | None = None
+    kind: str
+    # This company uses its own copy of the role (Setup → Roles).
+    customised: bool = False
+    # What this role alone allows here, in plain words.
+    summary: list[str] = Field(default_factory=list)
+    # Everything it allows is already given by the other roles chosen.
+    adds_nothing: bool = False
+
+
+class ModulePreviewOut(ModuleAccessOut):
+    # The chosen roles that give anything in this module.
+    from_roles: list[str] = Field(default_factory=list)
+    # Switched off in this company's module settings.
+    enabled: bool = True
+
+
+class AccessPreviewOut(BaseModel):
+    """What a person would be able to do here with ``roles``, worked out exactly as for a
+    member (GET /organisation/team/{id}/access), before anything is saved."""
+
+    company_name: str
+    owner: bool
+    roles: list[RoleEffectOut]
+    # Modules the roles open, most access first.
+    modules: list[ModulePreviewOut]
+    # Labels of the modules they cannot open at all.
+    no_access: list[str] = Field(default_factory=list)
+    sees_personal_data: list[str] = Field(default_factory=list)
+    # Things to know before saving: a role that adds nothing, a role meant for another kind of
+    # organisation, a module switched off here.
+    warnings: list[str] = Field(default_factory=list)
 
 
 class MyAccessOut(BaseModel):

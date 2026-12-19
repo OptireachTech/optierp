@@ -6,6 +6,7 @@ export interface Customer extends DocumentMeta {
   customer_name: string;
   customer_type: string;
   tax_id: string | null;
+  payment_terms_template_id?: string | null; // default terms, copied onto a new invoice
   disabled: boolean;
 }
 
@@ -13,6 +14,7 @@ export interface Supplier extends DocumentMeta {
   supplier_name: string;
   supplier_type: string;
   tax_id: string | null;
+  payment_terms_template_id?: string | null; // default terms, copied onto a new invoice
   disabled: boolean;
 }
 

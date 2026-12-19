@@ -4,7 +4,7 @@ import uuid
 from datetime import date
 from decimal import Decimal
 
-from pydantic import field_validator
+from pydantic import field_validator, model_validator
 
 from app.schemas.common import DocumentMeta, ORMModel
 
@@ -49,6 +49,17 @@ class PurchaseInvoiceCreate(InvoiceCreateBase):
     supplier_address_id: uuid.UUID | None = None
     shipping_address_id: uuid.UUID | None = None
     contact_person_id: uuid.UUID | None = None
+    # The bill carries no GST at all (an exempt or non-GST purchase): no tax template and no
+    # GST from the items' HSN. Bills from a supplier with no GSTIN get this automatically.
+    no_gst: bool = False
+
+    @model_validator(mode="after")
+    def _no_gst_is_exclusive(self) -> "PurchaseInvoiceCreate":
+        if self.no_gst and self.is_reverse_charge:
+            raise ValueError("A bill can't be both 'no GST' and reverse charge")
+        if self.no_gst and (self.taxes or self.tax_template_id):
+            raise ValueError("A bill marked 'no GST' can't also carry tax rows or a tax template")
+        return self
 
 
 # --- Opening Invoice Creation Tool -----------------------------------------------------------

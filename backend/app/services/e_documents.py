@@ -25,18 +25,10 @@ from app.models.accounts import SalesInvoice
 from app.models.core import Company
 from app.models.selling import Address
 from app.services.accounts_common import _hsn_rates
+from app.services.gst_uqc import uqc_for
 
 ZERO = Decimal("0")
 Q2 = Decimal("0.01")
-
-# NIC unit-quantity codes (UQC). Anything unmapped falls back to OTH-OTHERS.
-_UQC = {
-    "nos": "NOS", "no": "NOS", "unit": "NOS", "units": "NOS", "pcs": "PCS", "pc": "PCS",
-    "kg": "KGS", "kgs": "KGS", "gram": "GMS", "g": "GMS", "litre": "LTR", "l": "LTR",
-    "ltr": "LTR", "mtr": "MTR", "m": "MTR", "box": "BOX", "set": "SET", "pair": "PRS",
-    "dozen": "DOZ", "ton": "TON", "sqm": "SQM", "sqf": "SQF", "roll": "ROL", "bag": "BAG",
-    "bottle": "BTL", "can": "CAN", "cartons": "CTN", "carton": "CTN",
-}
 
 
 def _q(x: Decimal) -> Decimal:
@@ -44,7 +36,8 @@ def _q(x: Decimal) -> Decimal:
 
 
 def _uqc(uom: str | None) -> str:
-    return _UQC.get((uom or "").strip().lower(), "OTH")
+    """NIC unit-quantity code for a line UOM (shared with the GSTR-1 HSN summary)."""
+    return uqc_for(uom)
 
 
 def _fmt(d: date) -> str:

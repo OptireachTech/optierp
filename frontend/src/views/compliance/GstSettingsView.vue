@@ -2,7 +2,7 @@
 // GST Settings — per-company GST configuration that the India-compliance layer reads
 // (registration type, filing cadence, e-invoice / e-way-bill applicability, SEZ). The
 // GSTIN + place-of-supply state are derived from the company (set the GSTIN on the Company).
-import { onMounted, reactive, ref } from "vue";
+import { computed, onMounted, reactive, ref } from "vue";
 import { api } from "@/api/client";
 import type { ErrorEnvelope } from "@/types/core";
 
@@ -17,8 +17,10 @@ interface GstSettings {
   is_ecommerce_operator: boolean;
   tcs_rate: string;
   gsp_provider: string | null;
+  sales_invoice_series: string;
   gstin: string | null;
   gst_state: string | null;
+  next_sales_invoice: string | null;
 }
 
 const form = reactive<GstSettings>({
@@ -32,8 +34,46 @@ const form = reactive<GstSettings>({
   is_ecommerce_operator: false,
   tcs_rate: "0.5",
   gsp_provider: null,
+  sales_invoice_series: "SINV/.FY./",
   gstin: null,
   gst_state: null,
+  next_sales_invoice: null,
+});
+
+// GST Rule 46: an invoice number is at most 16 characters of letters, digits, '-' and '/'.
+// This preview only guides typing; the server checks the series again when it is saved.
+const GST_NUMBER_MAX = 16;
+const SERIES_PRESETS = ["SINV/.FY./", "INV/.FY./", "SI-.YY.-.####"];
+
+function expandSeries(pattern: string, on: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const fyStart = on.getMonth() >= 3 ? on.getFullYear() : on.getFullYear() - 1;
+  const tokens: Record<string, string> = {
+    YYYY: String(on.getFullYear()),
+    YY: pad(on.getFullYear() % 100),
+    MM: pad(on.getMonth() + 1),
+    DD: pad(on.getDate()),
+    FY: `${pad(fyStart % 100)}-${pad((fyStart + 1) % 100)}`,
+  };
+  let digits = 5;
+  let out = "";
+  for (const part of pattern.trim().split(".")) {
+    if (part in tokens) out += tokens[part];
+    else if (/^#+$/.test(part)) digits = part.length;
+    else out += part;
+  }
+  return out + "1".padStart(digits, "0");
+}
+
+const seriesSample = computed(() => expandSeries(form.sales_invoice_series || "", new Date()));
+const seriesProblem = computed<string | null>(() => {
+  const literals = (form.sales_invoice_series || "").trim().split(".")
+    .filter((p) => !["YYYY", "YY", "MM", "DD", "FY"].includes(p) && !/^#+$/.test(p));
+  if (!form.sales_invoice_series?.trim()) return "Enter a numbering series.";
+  if (literals.some((p) => !/^[A-Za-z0-9/-]*$/.test(p))) return "Only letters, digits, '-' and '/' are allowed.";
+  if (seriesSample.value.length > GST_NUMBER_MAX)
+    return `Numbers would be ${seriesSample.value.length} characters — GST allows at most ${GST_NUMBER_MAX}.`;
+  return null;
 });
 const loading = ref(false);
 const saving = ref(false);
@@ -190,8 +230,55 @@ onMounted(load);
       </div>
     </section>
 
+    <section class="rounded-lg border border-gray-200 bg-white p-6 shadow-sm" data-testid="invoice-numbering">
+      <h2 class="mb-1 text-sm font-semibold text-gray-900">Invoice numbering</h2>
+      <p class="mb-3 text-xs text-gray-500">
+        How sales invoices and credit notes are numbered. GST allows at most 16 characters — letters,
+        digits, <code>-</code> and <code>/</code> — unique within the financial year. Use
+        <code>.FY.</code> for the financial year (26-27); <code>.YYYY.</code>, <code>.YY.</code> or
+        <code>.MM.</code> for dates; and <code>.####.</code> to set how many digits the counter has (5 by default).
+      </p>
+      <div class="grid grid-cols-2 gap-4">
+        <div>
+          <label class="form-label" for="sales-invoice-series">Sales invoice series</label>
+          <input
+            id="sales-invoice-series"
+            v-model="form.sales_invoice_series"
+            class="form-input font-mono"
+            :class="seriesProblem ? 'border-red-400' : ''"
+            placeholder="SINV/.FY./"
+          />
+          <div class="mt-1 flex flex-wrap gap-1">
+            <button
+              v-for="p in SERIES_PRESETS"
+              :key="p"
+              type="button"
+              class="rounded border border-gray-200 px-1.5 py-0.5 font-mono text-[11px] text-gray-600 hover:bg-gray-50"
+              @click="form.sales_invoice_series = p"
+            >{{ p }}</button>
+          </div>
+        </div>
+        <div class="text-sm">
+          <p class="text-gray-500">Looks like</p>
+          <p class="font-mono font-medium" data-testid="series-sample">
+            {{ seriesSample }}
+            <span class="text-xs font-normal" :class="seriesProblem ? 'text-red-600' : 'text-gray-400'">
+              ({{ seriesSample.length }} characters)
+            </span>
+          </p>
+          <p v-if="form.next_sales_invoice" class="mt-1 text-xs text-gray-500">
+            Next invoice with the saved series: <span class="font-mono">{{ form.next_sales_invoice }}</span>
+          </p>
+        </div>
+      </div>
+      <p v-if="seriesProblem" class="mt-2 text-xs text-red-600">{{ seriesProblem }}</p>
+      <p class="mt-2 text-xs text-gray-500">
+        Changing the series affects new invoices only; numbers already issued stay as they are.
+      </p>
+    </section>
+
     <div class="flex justify-end">
-      <button class="btn-primary" :disabled="saving || loading" @click="save">
+      <button class="btn-primary" :disabled="saving || loading || !!seriesProblem" @click="save">
         {{ saving ? "Saving…" : "Save GST settings" }}
       </button>
     </div>

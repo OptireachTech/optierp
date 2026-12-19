@@ -6,6 +6,7 @@
 import { computed, onMounted, reactive, ref } from "vue";
 import { api } from "@/api/client";
 import AccessGrid from "@/components/organisation/AccessGrid.vue";
+import RoleAccessPreview from "@/components/organisation/RoleAccessPreview.vue";
 import { useOrganisationStore } from "@/stores/organisation";
 import type { ErrorEnvelope } from "@/types/core";
 import { DOCUMENT_AREAS, type AccessLevel, type AccessOptions, type DocumentArea, type MemberAccess, type TeamMember } from "@/types/organisation";
@@ -311,7 +312,7 @@ onMounted(load);
     </div>
 
     <div v-if="showAdd" class="fixed inset-0 z-40 flex items-center justify-center bg-black/30 p-4" @click.self="showAdd = false">
-      <div class="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl bg-white p-6 shadow-xl">
+      <div class="max-h-[90vh] w-full overflow-y-auto rounded-xl bg-white p-6 shadow-xl" :class="grid ? 'max-w-2xl' : 'max-w-lg'">
         <template v-if="!added">
           <h2 class="text-lg font-semibold text-gray-900">Add a team member</h2>
           <div class="mt-4 grid gap-3 sm:grid-cols-2">
@@ -324,6 +325,7 @@ onMounted(load);
             <div v-if="grid && options" class="sm:col-span-2">
               <div class="mb-1 text-sm font-medium text-gray-700">Access *</div>
               <AccessGrid v-model="form.roles" :options="options" />
+              <RoleAccessPreview :roles="form.roles" class="mt-3" />
             </div>
             <label v-else class="text-sm sm:col-span-2"><span class="font-medium text-gray-700">Access *</span>
               <select v-model="form.profile" class="form-input mt-1" data-testid="member-profile">
@@ -382,10 +384,11 @@ onMounted(load);
 
     <div v-if="editing && options" class="fixed inset-0 z-40 flex items-center justify-center bg-black/30 p-4"
          @click.self="editing = null">
-      <div class="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl bg-white p-6 shadow-xl" data-testid="edit-access">
+      <div class="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-xl bg-white p-6 shadow-xl" data-testid="edit-access">
         <h2 class="text-lg font-semibold text-gray-900">Access for {{ editing.member.full_name }}</h2>
         <p class="mt-1 text-xs text-gray-500">Applies from their next click; nobody needs to sign in again.</p>
         <div class="mt-4"><AccessGrid v-model="editing.roles" :options="options" /></div>
+        <RoleAccessPreview v-if="grid" :roles="editing.roles" class="mt-4" />
         <fieldset v-if="!editingOwner" class="mt-4 rounded-md border border-gray-200 p-3" data-testid="own-documents">
           <legend class="px-1 text-sm font-medium text-gray-800">Only the documents they raised</legend>
           <label v-for="a in DOCUMENT_AREAS" :key="a.key" class="mt-1 flex items-start gap-2 text-sm text-gray-700">

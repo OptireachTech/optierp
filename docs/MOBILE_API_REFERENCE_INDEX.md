@@ -1,6 +1,6 @@
 # Mobile app: API endpoint index (generated)
 
-> **Generated** 2026-12-09 by `backend/scripts/export_mobile_reference.py` from the running FastAPI app (732 operations). Do not edit by hand: rerun the script. Request and response bodies are in the live OpenAPI document (`/openapi.json`, `/docs`). Conventions, auth and errors: [MOBILE_APP_DEVELOPER_GUIDE.md](MOBILE_APP_DEVELOPER_GUIDE.md) §4.
+> **Generated** 2026-12-18 by `backend/scripts/export_mobile_reference.py` from the running FastAPI app (736 operations). Do not edit by hand: rerun the script. Request and response bodies are in the live OpenAPI document (`/openapi.json`, `/docs`). Conventions, auth and errors: [MOBILE_APP_DEVELOPER_GUIDE.md](MOBILE_APP_DEVELOPER_GUIDE.md) §4.
 
 **Permission** is what the server checks before the handler runs, as `Document type: action`. `A or B` means either is enough. An owner (System Manager) passes every document-type check.
 
@@ -62,6 +62,13 @@
 | GET | `/api/v1/contribution-margin/unclassified` | List P&L leaf accounts without a cm_class | Account: read |
 | GET | `/api/v1/contribution-margin/settings` | Get Contribution Margin settings for this company | Account: read |
 | PUT | `/api/v1/contribution-margin/settings` | Save Contribution Margin settings | Account: write |
+
+## accounts: invoice links
+
+| Method | Path | What it does | Permission |
+|---|---|---|---|
+| GET | `/api/v1/sales-invoices/{invoice_id}/linked-documents` | Linked documents of a Sales Invoice | Sales Invoice: read |
+| GET | `/api/v1/purchase-invoices/{invoice_id}/linked-documents` | Linked documents of a Purchase Invoice | Purchase Invoice: read |
 
 ## accounts: journal entries
 
@@ -316,6 +323,7 @@
 
 | Method | Path | What it does | Permission |
 |---|---|---|---|
+| GET | `/api/v1/gst-returns/checks` | Pre-filing checks | GST Return: report |
 | GET | `/api/v1/gst-returns/gstr-1` | GSTR-1 (outward supplies) | GST Return: report |
 | GET | `/api/v1/gst-returns/gstr-1/json` | GSTR-1 portal JSON | GST Return: report |
 | GET | `/api/v1/gst-returns/iff` | IFF (QRMP — monthly B2B upload) | GST Return: report |
@@ -330,7 +338,7 @@
 | Method | Path | What it does | Permission |
 |---|---|---|---|
 | GET | `/api/v1/gst-settings` | Get this company's GST settings | System Settings: read or GST Return: read |
-| PUT | `/api/v1/gst-settings` | Save this company's GST settings | System Settings: write |
+| PUT | `/api/v1/gst-settings` | Save this company's GST settings | System Settings: write or GST Return: write |
 
 ## compliance: hsn lookup
 
@@ -607,6 +615,7 @@
 | GET | `/api/v1/organisation/team` | Your team | owner or partner (checked in service) |
 | POST | `/api/v1/organisation/team` | Add a team member | owner or partner (checked in service) |
 | GET | `/api/v1/organisation/access-options` | What the Team grid offers | owner or partner (checked in service) |
+| POST | `/api/v1/organisation/access-preview` | What roles would allow, before saving | owner or partner (checked in service) |
 | GET | `/api/v1/organisation/team/{member_id}/access` | What a member can do | owner or partner (checked in service) |
 | PUT | `/api/v1/organisation/team/{member_id}/document-scope` | Limit a member to their own documents | owner or partner (checked in service) |
 | GET | `/api/v1/organisation/access-review` | Download an access review (CSV) | owner or partner (checked in service) |
@@ -1186,11 +1195,11 @@
 
 | Method | Path | What it does | Permission |
 |---|---|---|---|
-| GET | `/api/v1/tax/registrations` | Get this company's tax registration | System Settings: read |
-| PUT | `/api/v1/tax/registrations` | Create or update this company's tax registration | System Settings: write |
-| GET | `/api/v1/tax/elections` | List regime elections for this company | System Settings: read |
-| POST | `/api/v1/tax/elections` | Create or update a per-AY regime election | System Settings: write |
-| GET | `/api/v1/tax/overrides` | List tax policy overrides | System Settings: read |
+| GET | `/api/v1/tax/registrations` | Get this company's tax registration | System Settings: read or Income Tax Computation: read |
+| PUT | `/api/v1/tax/registrations` | Create or update this company's tax registration | System Settings: write or Income Tax Computation: write |
+| GET | `/api/v1/tax/elections` | List regime elections for this company | System Settings: read or Income Tax Computation: read |
+| POST | `/api/v1/tax/elections` | Create or update a per-AY regime election | System Settings: write or Income Tax Computation: write |
+| GET | `/api/v1/tax/overrides` | List tax policy overrides | System Settings: read or Income Tax Computation: read |
 | POST | `/api/v1/tax/overrides` | Create a tax policy override (audited reason required) | System Settings: write |
 
 ## tax: workspace

@@ -16,6 +16,8 @@ from app.core.rate_limit import rate_limit_invitation_redeem
 from app.core.security import CurrentUser, get_current_user, get_tenant_db
 from app.schemas.organisation import (
     AccessOptionsOut,
+    AccessPreviewIn,
+    AccessPreviewOut,
     CustomRoleDetailOut,
     CustomRoleIn,
     CustomRoleOut,
@@ -42,6 +44,7 @@ from app.schemas.advisor import (
 )
 from app.schemas.practice import PracticeClientOut
 from app.services import organisation as service
+from app.services import access_preview as access_preview_service
 from app.services import access_review, document_scope, role_customisation
 from app.services.practice import access_requests, appointments, connections, engagement_changes, profiles
 from app.services.practice.certificates import consent_for_engagement, pdf_response
@@ -99,6 +102,15 @@ async def add_member(payload: TeamMemberIn, user: Me, db: Db) -> TeamMemberOut:
             "Owner or partner only. A practice gets its profiles and no grid.")
 async def access_options(user: Me, db: Db) -> AccessOptionsOut:
     return await service.access_options(db, user)
+
+
+@router.post("/access-preview", response_model=AccessPreviewOut, summary="What roles would allow, before saving",
+             description="Module by module and document by document, what someone given `roles` could do in the "
+             "open company (its own copy of a role included), which role gives each module, what each role alone "
+             "allows in plain words, and warnings: a role that adds nothing, one meant for another kind of "
+             "organisation, a module switched off here. Saves nothing. Owner or partner only.")
+async def access_preview(payload: AccessPreviewIn, user: Me, db: Db) -> AccessPreviewOut:
+    return await access_preview_service.preview(db, user, list(payload.roles))
 
 
 @router.get("/team/{member_id}/access", response_model=MemberAccessOut, summary="What a member can do",

@@ -1,0 +1,38 @@
+{% extends "base/layout.html" %}
+{% import "base/_macros.html" as m %}
+{# Journal voucher. accounts and parties come from print_service._journal_entry_extra. #}
+{% block body %}
+<div class="ph-parties">
+  <div class="ph-party">
+    <div class="ph-label">Voucher Type</div>
+    <div class="ph-party-name">{{ doc.voucher_type or "Journal Entry" }}</div>
+  </div>
+  <div class="ph-party ph-right">
+    <div><span class="ph-muted">Date:</span> {{ doc.posting_date }}</div>
+    {% if doc.clearance_date %}<div><span class="ph-muted">Cleared in bank:</span> {{ doc.clearance_date }}</div>{% endif %}
+  </div>
+</div>
+
+<table class="ph-items">
+  <thead>
+    <tr><th style="width:4%">#</th><th>Account</th><th>Party / Against</th><th class="num" style="width:16%">Debit</th><th class="num" style="width:16%">Credit</th></tr>
+  </thead>
+  <tbody>
+    {% for r in doc.accounts %}
+    <tr>
+      <td>{{ r.idx }}</td>
+      <td><strong>{{ accounts.get(r.account_id, "—") }}</strong>{% if r.user_remark %}<br><span class="ph-muted">{{ r.user_remark }}</span>{% endif %}</td>
+      <td>{% if r.party_id %}{{ parties.get(r.party_id, "") }} <span class="ph-muted">({{ r.party_type }})</span>{% endif %}{% if r.reference_type %}<br><span class="ph-muted">{{ r.reference_type }}</span>{% endif %}</td>
+      <td class="num">{% if r.debit and r.debit|float != 0 %}{{ m.money(r.debit) }}{% endif %}</td>
+      <td class="num">{% if r.credit and r.credit|float != 0 %}{{ m.money(r.credit) }}{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+
+<table class="ph-totals">
+  <tr class="grand"><td>Total</td><td class="num">{{ m.money(doc.total_debit) }} / {{ m.money(doc.total_credit) }}</td></tr>
+</table>
+
+{% if doc.remarks %}<div class="ph-remarks ph-muted"><strong>Narration:</strong> {{ doc.remarks }}</div>{% endif %}
+{% endblock %}

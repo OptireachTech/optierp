@@ -247,6 +247,32 @@ action that closes it:
 suites on a scratch Postgres; vue-tsc. A browser walk of all nine demo lines and the control
 screen, with no API or page errors.
 
+**Changes on 11 Dec 2026**
+
+* **Invoices carry the party's payment terms.** A new sales or purchase invoice takes the
+  customer's or supplier's default payment terms when none are given. Credit and debit notes
+  take none. The invoice form fills them in, and an order's own terms win. The invoice screen
+  and print show each due date, the early-payment discount (amount and last day, and whether a
+  GST credit note follows) and the late-payment interest. One template can carry both a discount
+  and interest. An invoice without terms still falls back to the party's terms, with a note in
+  the worksheet that the invoice does not state them (`InvoiceSplit.terms_from_party`).
+* **The single-invoice list sees every known difference.** `settlement.fit_line` checks one
+  invoice against the line: kept-back TDS/GST-TDS/TCS, then the discount, then interest, then TDS
+  at a common rate. `invoice-suggestions` returns its `expected_deductions` label and
+  `difference_kinds`, and the button reads **Settle with discount…** (or TDS, interest).
+  `pay-invoice` names the difference in its warning.
+* **A worksheet opened for chosen invoices** no longer treats a short line as a part payment when
+  a discount or a common-rate TDS explains the gap (`_gap_explained`).
+* **Edited difference rows** work out their rate, base and description again from what was
+  typed (*TDS 194J 1.25% of taxable ₹4,00,000.00 on … (entered); ₹8,000.00 expected*), so the
+  saved deduction never quotes the proposal's figures.
+* **Tax deposit.** The period is found from the line: last month, this month to the line date,
+  or both. A period with nothing open returns the heads at zero, and **+ Add a head** is
+  offered, so the form is never a dead end. The challan fields are labelled, the serial (5
+  digits) and BSR code (7 digits) are checked, and the CIN is built from them.
+* Tests: `tests/unit/test_settlement_fit.py` (8), a print test in `test_print_formats.py`, and 4
+  more in `tests/integration/test_settlement.py` (now 9).
+
 **Limits, still open:**
 
 * **Closing a loop by hand.** **Mark seen in 26AS** and **Mark credited** are done by hand. There

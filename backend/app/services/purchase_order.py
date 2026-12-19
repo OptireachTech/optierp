@@ -32,6 +32,7 @@ from app.services.accounts_common import (
     item_tax_rates,
     require_draft,
     require_submitted,
+    supplier_is_unregistered,
 )
 from app.services.audit import log_audit
 from app.services.material_request import set_material_request_status
@@ -216,11 +217,16 @@ async def create_purchase_order(
         else:
             rates.append(Decimal("0"))  # free-text line with no rate given
 
-    tax_rows_in = await _load_tax_rows(db, payload, supplier)
+    # An unregistered supplier (no GSTIN, no tax category) can't charge GST: no template, no
+    # GST from the items — the same rule the bill and the preview follow.
+    unregistered = (
+        not payload.taxes and not payload.tax_template_id and supplier_is_unregistered(company, supplier)
+    )
+    tax_rows_in = [] if unregistered else await _load_tax_rows(db, payload, supplier)
     item_rates = await item_tax_rates(db, payload.items)  # per-item GST overrides
     # No tax template resolved: derive Input GST from each line's HSN so the PO
     # shows GST too. Only fires on the otherwise-zero-tax path.
-    if not tax_rows_in:
+    if not tax_rows_in and not unregistered:
         auto_rows, auto_overrides = await auto_gst_from_items(
             db, company=company, party_gstin=supplier.tax_id, place_of_supply=None,
             payload_items=payload.items, item_rates=item_rates, is_sales=False,

@@ -114,8 +114,10 @@ What there is to work with:
 * **HDFC Current A/C**: 12 statement lines from the seed, none matched. Books ₹4,15,248.17.
 * **ICICI Savings A/C**: no statement lines. Four customer receipts in the books are not cleared
   yet (Hooli, Pied Piper, Acme, Globex). Books ₹1,12,446.00.
-* Open invoices used below: sales `ACC-SINV-2026-00002` (Umbrella ₹7,956), `…00007` (Acme
-  ₹25,267), `…00018` and `…00029` (Stark ₹25,001 and ₹9,566), `…00021` (Wayne ₹39,648); purchase
+* Sales invoice numbers follow the GST series (`SINV/26-27/00001`) since 2026-12-18; the old
+  `ACC-SINV-2026-…` numbers were renumbered (old → new: `docs/demo-data/sales_invoice_renumbering_2026-12-18.json`).
+* Open invoices used below: sales `SINV/25-26/00001` (Umbrella ₹7,956), `SINV/26-27/00024` (Acme
+  ₹25,267), `SINV/26-27/00018` and `SINV/26-27/00036` (Stark ₹25,001 and ₹9,566), `SINV/26-27/00034` (Wayne ₹39,648); purchase
   `ACC-PINV-2026-00001` (Duff ₹31,435) and `…00010` (Tyrell ₹35,915.76).
 * Ledgers **Bank Charges** and **Interest Income**, and four modes of payment (Cash, Cheque,
   NEFT / RTGS, UPI). The seed adds them to a fresh database.
@@ -237,9 +239,9 @@ Statement Import**, **Bank Reconciliation** and **Uncleared Items**.
 #### B6. A receipt and a supplier cheque the books do not have yet
 
 1. **08-10-2026 · NEFT CR ACME HOME STORES INV 0007 · ₹25,267.00** → **Find match**. Under **Open
-   sales invoices to settle**, the top row is `ACC-SINV-2026-00007 · Acme Home Stores ·
+   sales invoices to settle**, the top row is `SINV/26-27/00024 · Acme Home Stores ·
    outstanding ₹25,267.00`, tagged **party matches the line** and **amount agrees**. Click **Create
-   receipt for this invoice & match** on that row: *ACC-SINV-2026-00007 settled from ACC-BTN-…*. A receipt from Acme is created
+   receipt for this invoice & match** on that row: *SINV/26-27/00024 settled from ACC-BTN-…*. A receipt from Acme is created
    with reference UTR-AH-2210, allocated to the invoice, and cleared; the invoice is **Paid**.
    *Point out (important):* when an entry is already in the books, match it (B4, B12). The **Create receipt …** and
    **Create payment …** buttons record a *new* payment.
@@ -342,7 +344,7 @@ Statement Import**, **Bank Reconciliation** and **Uncleared Items**.
 #### B14. A returned cheque
 
 1. **10-11-2026 · CHQ DEP 004512 UMBRELLA TRADERS · ₹7,956.00** → **Find match** →
-   `ACC-SINV-2026-00002` (Umbrella, both tags) → **Create receipt for this invoice & match**. The invoice is paid.
+   `SINV/25-26/00001` (Umbrella, both tags) → **Create receipt for this invoice & match**. The invoice is paid.
 2. **12-11-2026 · CHQ RET 004512 FUNDS INSUFFICIENT · ₹7,956.00** → **Find match**. At the bottom,
    **Opposite lines of the same amount** lists the deposit, and Arun reads *A returned cheque
    cancels the receipt: an Accounts Manager can record it.*
@@ -359,11 +361,11 @@ Statement Import**, **Bank Reconciliation** and **Uncleared Items**.
 #### B15. One receipt that pays several invoices
 
 1. **20-11-2026 · NEFT CR STARK ELECTRICALS INV 18 29 · ₹34,567.00** → **Find match**. At the top
-   of the invoices, in green: *ACC-SINV-2026-00018 + ACC-SINV-2026-00029 (Stark Electricals) add up
+   of the invoices, in green: *SINV/26-27/00018 + SINV/26-27/00036 (Stark Electricals) add up
    to the line, ₹34,567.00.*
 2. Click **Create one receipt for these 2 invoices & match**: *One receipt for Stark Electricals
-   settles ACC-SINV-2026-00018 and ACC-SINV-2026-00029.* Open the receipt: ₹25,001.00 to `…00018`,
-   ₹9,566.00 to `…00029`, nothing unallocated. Both invoices are **Paid**.
+   settles SINV/26-27/00018 and SINV/26-27/00036.* Open the receipt: ₹25,001.00 to `SINV/26-27/00018`,
+   ₹9,566.00 to `SINV/26-27/00036`, nothing unallocated. Both invoices are **Paid**.
    *Point out:* the screen finds 2 to 4 invoices of the party the line names that add up to it
    exactly. The single-invoice buttons below say **for this invoice only**: one of them would settle
    invoice 18 alone and put ₹9,566 on account. That screen warns you about it and names invoice 29.
@@ -378,7 +380,7 @@ Statement Import**, **Bank Reconciliation** and **Uncleared Items**.
    **Create receipt for this invoice & match** on a row *without* **party matches the line** (another customer's). The screen
    asks first, and says what would stay outstanding or sit on account. **Cancel**: nothing is
    recorded.
-2. Now **Create receipt for this invoice & match** on `ACC-SINV-2026-00021 · Wayne Distributors` (both tags).
+2. Now **Create receipt for this invoice & match** on `SINV/26-27/00034 · Wayne Distributors` (both tags).
 3. **30-11-2026 · NEFT DR DUFF COMPONENTS · ₹31,435.00** → `ACC-PINV-2026-00001` → **Create payment for this invoice & match**.
 4. **30-11-2026 · SMS ALERT CHARGES · ₹17.70** → **Bank Charges** → **Create journal entry & match**.
 5. ICICI is done: **12 / 12**, Balance per Books, Cleared balance and Balance per Statement all
@@ -414,10 +416,10 @@ Statement Import**, **Bank Reconciliation** and **Uncleared Items**.
 
 #### P1. Receive a customer's payment from the invoice, with the UTR number
 
-Permanent. It uses up the invoice. The next run uses Initech's `ACC-SINV-2026-00001` (₹16,815).
+Permanent. It uses up the invoice. The next run uses Initech's `SINV/25-26/00002` (₹16,815).
 After that, pick any overdue invoice.
 
-1. **Invoicing → Sales Invoice** → status filter **Overdue** → open `ACC-SINV-2026-00001` (Initech
+1. **Invoicing → Sales Invoice** → status filter **Overdue** → open `SINV/25-26/00002` (Initech
    Solutions) → **Receive Payment**.
 2. **Payment Entries** opens with **Type** Receive and **Customer** Initech filled in, and below,
    Initech's open invoices with **Allocate** boxes.
@@ -463,7 +465,7 @@ Permanent. Needs P3.
 
 1. **Payments → Payment Reconciliation** → **Customer** → **Acme Home Stores**. Left: the ₹30,000
    advance. Right: Acme's open invoices.
-2. Select the payment, allocate **22455** to `ACC-SINV-2026-00022` and **7545** to `…00024` (*Allocating
+2. Select the payment, allocate **22455** to `SINV/26-27/00016` and **7545** to `SINV/26-27/00030` (*Allocating
    ₹30,000.00 of ₹30,000.00 available*) → **Reconcile**: *2 allocation(s) applied.*
    *Point out:* allocate more than the payment has and the footer turns red and **Reconcile** stays
    disabled.
@@ -494,7 +496,7 @@ before running §5).
 #### P7. Ask a customer to pay: a payment request
 
 1. **Payments → Payment Requests** → **New Payment Request** → **Customer: Globex Retail** →
-   **Against invoice** `ACC-SINV-2026-00028 — ₹20,237.00 due` (the amount fills in) → **Pay By**,
+   **Against invoice** `SINV/26-27/00035 — ₹20,237.00 due` (the amount fills in) → **Pay By**,
    **Message** → **Create**.
 2. The row shows **Requested**. **Print / PDF** opens a preview with Mango's letterhead, Globex's
    GSTIN, the pay-by date and the amount. **Send by Email** attaches the PDF (it arrives in the
@@ -571,11 +573,11 @@ The nine lines (dated 7 Dec 2026 on this machine; a later seed dates them from t
 
 | # | Line | Amount | The invoice | Why they differ |
 |---|---|---|---|---|
-| S1 | NEFT CR ORION CONSULTING PVT LTD | +1,08,000.00 | ACC-SINV-2026-00030, ₹1,18,000 (₹1,00,000 + GST) | TDS 194J 10% on ₹1,00,000 (never on the GST) |
-| S2 | RTGS CR PWD PUNE DIVISION RA BILL 3 | +4,56,000.00 | ACC-SINV-2026-00031, ₹4,72,000 | TDS 194C 2% ₹8,000 + GST-TDS 2% ₹8,000 |
-| S3 | KARTIFY PAYOUT WK48 | +58,700.00 | ACC-SINV-2026-00032, ₹59,000 | GST-TCS 0.5% ₹250 + TDS 194-O 0.1% ₹50 |
-| S4 | IMPS SAPPHIRE RETAIL LLP | +23,128.00 | ACC-SINV-2026-00033, ₹23,600, 4 days old | 2% early-payment discount ₹472 |
-| S5 | NEFT CR LOTUS HOSPITALITY | +36,011.01 | ACC-SINV-2026-00034, ₹35,400, due 2 Nov | 35 days late at 18%: interest ₹611.01 |
+| S1 | NEFT CR ORION CONSULTING PVT LTD | +1,08,000.00 | SINV/26-27/…, ₹1,18,000 (₹1,00,000 + GST) | TDS 194J 10% on ₹1,00,000 (never on the GST) |
+| S2 | RTGS CR PWD PUNE DIVISION RA BILL 3 | +4,56,000.00 | SINV/26-27/…, ₹4,72,000 | TDS 194C 2% ₹8,000 + GST-TDS 2% ₹8,000 |
+| S3 | KARTIFY PAYOUT WK48 | +58,700.00 | SINV/26-27/…, ₹59,000 | GST-TCS 0.5% ₹250 + TDS 194-O 0.1% ₹50 |
+| S4 | IMPS SAPPHIRE RETAIL LLP | +23,128.00 | SINV/26-27/…, ₹23,600, 4 days old | 2% early-payment discount ₹472 |
+| S5 | NEFT CR LOTUS HOSPITALITY | +36,011.01 | SINV/26-27/…, ₹35,400, due 2 Nov | 35 days late at 18%: interest ₹611.01 |
 | S6 | NEFT DR VERTEX LOGISTICS VL/2026/1187 | −57,420.00 | ACC-PINV-2026-00018, ₹59,000 less TDS ₹1,000 at the bill = ₹58,000 | 1% discount for paying within 7 days: ₹580 |
 | S7 | TAX PAYMENT CHALLAN 281 TDS | −1,000.00 | (none) | The TDS deducted from Vertex, deposited |
 | S8 | SMS ALERT CHARGES INCL GST | −59.00 | (none) | Bank charges ₹50 + GST ₹9 |
@@ -583,7 +585,7 @@ The nine lines (dated 7 Dec 2026 on this machine; a later seed dates them from t
 
 #### S1. A customer keeps back TDS
 
-1. Click **Find match** on the Orion line. Under the open sales invoices, ACC-SINV-2026-00030
+1. Click **Find match** on the Orion line. Under the open sales invoices, SINV/26-27/…
    is tagged **agrees after TDS …**: the amounts differ, but the line is the invoice less 10% of
    its taxable value.
 2. Click **Settle with TDS…**. The **settlement worksheet** opens with the invoice split into
@@ -613,8 +615,11 @@ The same steps as S2. The worksheet shows **GST-TCS** ₹250 (0.5%, s.52) and **
 
 #### S4. An early-payment discount, with a GST credit note
 
-1. Click **Find match** on the Sapphire line, then **Settle with TDS, discount, interest…**. The
-   invoice row is tagged **discount ₹472.00**: it was paid within 10 days.
+1. Click **Find match** on the Sapphire line. SINV/26-27/… is tagged **agrees after
+   discount 472.00**, and its button reads **Settle with discount…**. (The plain **Create receipt
+   for this invoice & match** would leave ₹472 outstanding; that is why it is not offered here.)
+   Click it. The invoice row in the worksheet is tagged **discount ₹472.00**: it was paid within
+   10 days.
 2. The difference row is **Discount** ₹472, set to **GST credit note**. Under the terms the
    discount is agreed up front, so GST comes down with it (s.15(3)(b)).
 3. Click **Record receipt & match**. OptiERP makes and submits a **credit note** against the
@@ -622,6 +627,14 @@ The same steps as S2. The worksheet shows **GST-TCS** ₹250 (0.5%, s.52) and **
    The payment entry links to the credit note.
 4. *Point out:* set to **Financial, no GST change**, the discount goes to Discount Allowed
    instead, and GST stays as invoiced.
+5. *Point out:* the discount has to be agreed before the sale, so it is written on the invoice.
+   A new invoice takes the customer's payment terms. The invoice screen and the printed invoice
+   show *Early payment: 2% (₹472.00) off if paid in full by …; a GST credit note is issued for
+   it*, and any late-payment interest the terms charge. One payment terms template can carry
+   both a discount and interest; settlement uses whichever applies on the day.
+   Invoices made before 11 Dec 2026 carry no terms of their own. For those the worksheet adds a
+   note: *The discount comes from Sapphire Retail LLP's default payment terms; SINV/26-27/… does
+   not state them. Check they were agreed before booking it.*
 
 #### S5. Late payment with interest: an interest invoice with GST
 
@@ -648,10 +661,14 @@ The same steps as S2. The worksheet shows **GST-TCS** ₹250 (0.5%, s.52) and **
 #### S7. Depositing the TDS: the challan line
 
 1. Click **Find match** on the challan line, then **Record a tax deposit…**. **Kind:** TDS.
-   **Period:** 1 Dec 2026 to 7 Dec 2026. The heads load from the books: **TDS Payable**
-   ₹1,000, due 7 Jan 2027.
-2. Type **Section** `194C`, **Challan serial no.** `04521`, **BSR code** `0510308`. Click
-   **Record TDS deposit & match**.
+   The period is found for you. OptiERP tries last month first (the usual deposit by the 7th),
+   then this month up to the line date, then both, and keeps the one whose TDS comes to the
+   line. Here that is **1 Dec 2026** to the line date, because the Vertex TDS was deducted in
+   December. The heads load from the books: **TDS Payable** ₹1,000, due 7 Jan 2027.
+   If no period agrees, the heads show at zero: type the amount, or use **+ Add a head**.
+2. Type **Section** `194C`, **Challan serial no. (5 digits)** `04521` and **BSR code (7 digits)**
+   `0510308`. The **CIN** fills itself: BSR code + deposit date (DDMMYYYY) + serial. A serial or
+   BSR code of the wrong length is flagged in red. Click **Record TDS deposit & match**.
 3. OptiERP posts a journal (TDS Payable to HDFC) and keeps the challan details. Load the dues
    for the same period again: nothing is left to pay. GST works the same way: **Kind: GST**
    lists output tax less input tax, and the CPIN.

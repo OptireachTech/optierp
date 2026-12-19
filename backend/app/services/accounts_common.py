@@ -18,7 +18,8 @@ ZERO = Decimal("0")
 # ERPNext v15 default naming series per voucher
 NAMING_SERIES = {
     "Journal Entry": "ACC-JV-.YYYY.-",
-    "Sales Invoice": "ACC-SINV-.YYYY.-",
+    # GST: 16 characters max (Rule 46). Per-company override: GST Settings → sales_invoice_series.
+    "Sales Invoice": "SINV/.FY./",
     "Purchase Invoice": "ACC-PINV-.YYYY.-",
     "Payment Entry": "ACC-PAY-.YYYY.-",
     "Period Closing Voucher": "ACC-PCV-.YYYY.-",
@@ -114,6 +115,36 @@ def _gstin_state(value: str | None) -> str | None:
     """Two-digit state code of a 15-char GSTIN, else None."""
     s = (value or "").strip()
     return s[:2] if len(s) == 15 and s[:2].isdigit() else None
+
+
+NO_GST_UNREGISTERED = (
+    "No GST: the supplier has no GSTIN, and an unregistered supplier can't charge GST. "
+    "If the supplier is registered, add its GSTIN; if this is reverse charge, tick Reverse charge."
+)
+NO_GST_CHOSEN = "No GST on this bill, as marked."
+RCM_NO_RATE = ("Reverse charge: the GST rate for these lines isn't known. Give each line an HSN/SAC code "
+               "that has a rate in the HSN master, choose a purchase tax template, or enter the tax rows.")
+
+
+def template_gst_rate(rows) -> Decimal | None:
+    """The GST rate a purchase tax template charges: its Add rows on the net total, summed."""
+    total = sum(
+        (Decimal(r.rate or 0) for r in rows
+         if r.charge_type == "On Net Total" and (r.add_deduct_tax or "Add") == "Add"),
+        Decimal(0),
+    )
+    return total or None
+
+
+def supplier_is_unregistered(company, supplier) -> bool:
+    """A GST-registered company buying from a supplier with no GSTIN — and no tax category
+    picked by hand — is buying from an unregistered person: the bill carries no GST (no
+    input tax credit), unless the purchase is under reverse charge."""
+    return (
+        _gstin_state(getattr(company, "tax_id", None)) is not None
+        and not (getattr(supplier, "tax_id", None) or "").strip()
+        and getattr(supplier, "tax_category_id", None) is None
+    )
 
 
 async def _hsn_rates(db: AsyncSession, codes: set[str]) -> dict[str, Decimal]:
@@ -317,6 +348,7 @@ async def reverse_charge_tax_rows(
     db: AsyncSession, *, company: Company, party_gstin: str | None,
     place_of_supply: str | None, payload_items: list,
     item_rates: dict[uuid.UUID, dict] | None = None,
+    default_rate: Decimal | None = None,
 ) -> tuple[list, dict[uuid.UUID, dict]]:
     """Reverse-charge (RCM) purchase tax rows: the supplier charges no GST — the buyer
     self-assesses it. We book the GST as **both** an input-tax-credit (``Input GST``, an
@@ -326,8 +358,11 @@ async def reverse_charge_tax_rows(
     and the returns pick up 3.1(d) + ITC 4(A)(3).
 
     Kept self-contained (mirrors ``auto_gst_from_items``' rate/account logic) so the normal
-    auto-GST path is untouched. Returns ``([], {})`` when RCM GST can't be derived (no GST
-    accounts / nothing taxable), leaving the caller's behaviour unchanged.
+    auto-GST path is untouched. A taxable line whose HSN/SAC has no rate in the master (the
+    master holds no service codes) takes ``default_rate`` — the rate of the purchase tax
+    template that would otherwise apply. Returns ``([], {})`` when RCM GST can't be derived
+    (no GST accounts / nothing taxable / no rate); callers must then refuse, never fall back
+    to the supplier-charged template (that would put GST on the supplier's payable).
     """
     from app.models.accounts import Account
     from app.models.stock import Item
@@ -371,6 +406,8 @@ async def reverse_charge_tax_rows(
             continue
         hsn, treatment = t
         rate = hsn_rate.get(hsn) if treatment == "Taxable" else None
+        if treatment == "Taxable" and not rate and default_rate:
+            rate = default_rate
         totals[_line_key(item, idx)] = rate if rate and rate > 0 else Decimal(0)
     if not any(v > 0 for v in totals.values()):
         return [], {}
@@ -511,6 +548,7 @@ async def compute_doc_tax_preview(
     apply_discount_on: str = "Grand Total",
     additional_discount_percentage: Decimal = Decimal(0), discount_amount: Decimal = Decimal(0),
     is_reverse_charge: bool = False, gst_category: str = "Regular", export_with_payment: bool = False,
+    no_gst: bool = False,
 ):
     """Compute the GST + totals a transaction document (invoice / order / quotation)
     would apply, WITHOUT persisting — for the draft form's live preview. Mirrors the
@@ -530,12 +568,19 @@ async def compute_doc_tax_preview(
     from app.services.taxes_and_totals import ItemRow, TaxRow, calculate_taxes_and_totals
 
     is_sales = kind == "sales"
+    # A purchase with no GST: marked so, or from an unregistered supplier (not reverse charge).
+    # Mirrors create_purchase_invoice / create_purchase_order so preview == create.
+    no_gst_note = None
+    if not is_sales and no_gst:
+        no_gst_note = NO_GST_CHOSEN
+    elif not is_sales and not is_reverse_charge and supplier_is_unregistered(company, party):
+        no_gst_note = NO_GST_UNREGISTERED
     # Zero-rated sales (SEZ/Export u/s 16 IGST Act): under LUT/bond → NO tax; with payment →
     # IGST (always inter-state). Mirrors create_sales_invoice so preview == create.
     zero_rated = is_sales and gst_category in ("SEZ", "Export")
     lut = zero_rated and not export_with_payment
     template = (
-        None if zero_rated
+        None if zero_rated or no_gst_note
         else await resolve_tax_template(db, company.id, kind, party.tax_category_id, party_gstin=party.tax_id)
     )
     tax_rows_in = (
@@ -550,16 +595,19 @@ async def compute_doc_tax_preview(
     item_rates = await item_tax_rates(db, items)
     # Reverse-charge purchase: self-assess GST (Input Add + Output Deduct), overriding any
     # resolved template — mirrors create_purchase_invoice so preview == create.
-    if not is_sales and is_reverse_charge:
+    rcm = not is_sales and is_reverse_charge
+    if rcm:
         rcm_rows, rcm_overrides = await reverse_charge_tax_rows(
             db, company=company, party_gstin=party.tax_id, place_of_supply=place_of_supply,
-            payload_items=items, item_rates=item_rates,
+            payload_items=items, item_rates=item_rates, default_rate=template_gst_rate(tax_rows_in),
         )
-        if rcm_rows:
-            tax_rows_in = rcm_rows
-            for iid, heads in rcm_overrides.items():
-                item_rates.setdefault(iid, {}).update(heads)
-    if not tax_rows_in and not lut:
+        # never the supplier-charged template on a reverse-charge bill
+        tax_rows_in = rcm_rows
+        for iid, heads in rcm_overrides.items():
+            item_rates.setdefault(iid, {}).update(heads)
+        if not rcm_rows and any(getattr(i, "hsn_sac_code", None) or getattr(i, "item_id", None) for i in items):
+            no_gst_note = RCM_NO_RATE
+    if not tax_rows_in and not lut and not no_gst_note and not rcm:
         auto_rows, auto_overrides = await auto_gst_from_items(
             db, company=company, party_gstin=party.tax_id, place_of_supply=place_of_supply,
             payload_items=items, item_rates=item_rates, is_sales=is_sales,
@@ -603,6 +651,7 @@ async def compute_doc_tax_preview(
         place_of_supply=(
             place_of_supply or gst_state_label_of(party.tax_id) or gst_state_label_of(company.tax_id)
         ),
+        note=no_gst_note,
         taxes=[
             InvoiceTaxLinePreview(
                 description=t.description or "", rate=et.rate,

@@ -24,6 +24,10 @@ def _line(description, reference=None):
         # the invoice number in the narration or reference is enough
         ("NEFT CR 4471", "ACC-SINV-2026-00025", "Initech", "ACC-SINV-2026-00025", True),
         ("Supplier RTGS", None, "Initech", "ACC-PINV-2026-00001", False),
+        # GST-style numbers, with the bank stripping the "/" and "-"
+        ("NEFT CR SINV/26-27/00042", None, "Initech", "SINV/26-27/00042", True),
+        ("NEFT CR SINV262700042 INITECH", None, "Stark Industries", "SINV/26-27/00042", True),
+        ("NEFT CR SINV262700043", None, "Stark Industries", "SINV/26-27/00042", False),
         # a name of nothing but generic words still matches on those words
         ("NEFT CR GLOBAL TRADERS", None, "Global Traders", "X-1", True),
         (None, None, "Initech", "X-1", False),

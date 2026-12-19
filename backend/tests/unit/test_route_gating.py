@@ -59,6 +59,7 @@ ALLOWLIST: dict[tuple[str, str], str] = {
     ("DELETE", "/organisation/team/{member_id}"): OWNER,
     ("GET", "/organisation/access-options"): OWNER,
     ("GET", "/organisation/access-review"): OWNER,
+    ("POST", "/organisation/access-preview"): OWNER,
     ("PUT", "/organisation/team/{member_id}/document-scope"): OWNER,
     ("GET", "/organisation/roles"): OWNER,
     ("GET", "/organisation/roles/{role}"): OWNER,

@@ -877,10 +877,12 @@ async def seed_subscriptions(db: AsyncSession, ctx: Ctx) -> str:
         return "skipped — no customer"
 
     plans: dict[str, SubscriptionPlan] = {}
-    for code, plan_name, price, interval, count in [
-        ("SVC-AMC-GOLD", "AMC Gold — Monthly", 12_500, "Month", 1),
-        ("SVC-CLOUD", "Cloud Monitoring — Quarterly", 27_000, "Month", 3),
-        ("SVC-SUPPORT", "Priority Support — Annual", 96_000, "Year", 1),
+    # SAC codes so the subscription invoices are GST-ready: maintenance & repair of other
+    # goods, IT infrastructure & network management, IT consulting & support.
+    for code, plan_name, price, interval, count, sac in [
+        ("SVC-AMC-GOLD", "AMC Gold — Monthly", 12_500, "Month", 1, "998719"),
+        ("SVC-CLOUD", "Cloud Monitoring — Quarterly", 27_000, "Month", 3, "998316"),
+        ("SVC-SUPPORT", "Priority Support — Annual", 96_000, "Year", 1, "998313"),
     ]:
         item = await _ensure_item(
             db,
@@ -891,7 +893,11 @@ async def seed_subscriptions(db: AsyncSession, ctx: Ctx) -> str:
             is_sales_item=True,
             is_purchase_item=False,
             description=f"Recurring service — {plan_name}",
+            hsn_sac_code=sac,
+            gst_treatment="Taxable",
         )
+        if not item.hsn_sac_code:  # an item made by an earlier run, before it had a SAC code
+            item.hsn_sac_code = sac
 
         plan = await db.scalar(
             select(SubscriptionPlan).where(

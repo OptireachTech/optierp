@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.models.accounts import Account, PurchaseInvoice
+from app.models.buying import Supplier
 from app.models.core import Company
 from app.schemas.compliance import (
     Gstr2bReconReport,
@@ -65,16 +66,26 @@ def _parse_date(s) -> date | None:
 
 
 def _extract(ctin: str, obj: dict, inum, dt, *, sign: int) -> dict:
-    """One portal invoice/note → a comparable record (item taxes summed)."""
-    taxable = tax = ZERO
-    for it in obj.get("itms", []) or []:
-        d = it.get("itm_det", it)
-        taxable += _dec(d.get("txval"))
+    """One portal invoice/note → a comparable record (item taxes summed).
+
+    The portal's GSTR-2B lists lines under ``items`` (flat); GSTR-1-style files use ``itms``
+    with an ``itm_det`` each. A document with no lines is read from its own totals."""
+
+    def _tax(d: dict) -> Decimal:
         # GSTR-2B uses igst/cgst/sgst/cess; accept iamt/camt/samt/csamt too (GSTR-1 style)
-        tax += (
+        return (
             _dec(d.get("igst")) + _dec(d.get("cgst")) + _dec(d.get("sgst")) + _dec(d.get("cess"))
             + _dec(d.get("iamt")) + _dec(d.get("camt")) + _dec(d.get("samt")) + _dec(d.get("csamt"))
         )
+
+    taxable = tax = ZERO
+    lines = obj.get("items") or obj.get("itms") or []
+    for it in lines:
+        d = it.get("itm_det", it)
+        taxable += _dec(d.get("txval"))
+        tax += _tax(d)
+    if not lines:
+        taxable, tax = _dec(obj.get("txval")), _tax(obj)
     return {
         "ctin": (ctin or "").strip().upper(),
         "inum": str(inum or "").strip(),
@@ -96,7 +107,8 @@ def _parse_2b(doc: dict) -> list[dict]:
     for blk in node.get("b2b", []) or []:
         ctin = blk.get("ctin", "")
         for inv in blk.get("inv", []) or []:
-            out.append(_extract(ctin, inv, inv.get("inum"), inv.get("dt"), sign=1))
+            out.append({**_extract(ctin, inv, inv.get("inum"), inv.get("dt"), sign=1),
+                        "trdnm": (blk.get("trdnm") or "").strip()})
     for blk in node.get("cdnr", []) or []:
         ctin = blk.get("ctin", "")
         for nt in blk.get("nt", []) or []:
@@ -171,6 +183,13 @@ async def reconcile_gstr2b(
 ) -> Gstr2bReconReport:
     portal = _parse_2b(gstr2b)
     books = await _books(db, company, from_date, to_date)
+    # name a bill we haven't booked by the supplier we know under that GSTIN
+    known = dict(
+        (await db.execute(
+            select(Supplier.tax_id, Supplier.supplier_name).where(
+                Supplier.company_id == company.id, Supplier.tax_id.in_({p["ctin"] for p in portal} or {""}))
+        )).all()
+    )
 
     portal_by_key: dict[tuple, dict] = {(p["ctin"], _norm(p["inum"])): p for p in portal}
     books_by_key: dict[tuple, dict] = {(b["ctin"], _norm(b["inum"])): b for b in books}
@@ -216,7 +235,8 @@ async def reconcile_gstr2b(
             only_2b += 1
             rows.append(
                 Gstr2bReconRow(
-                    supplier_gstin=p["ctin"], invoice_no=p["inum"], invoice_date=p["dt"],
+                    supplier_gstin=p["ctin"], supplier_name=known.get(p["ctin"]) or p.get("trdnm") or None,
+                    invoice_no=p["inum"], invoice_date=p["dt"],
                     portal_taxable=_q(p["taxable"]), portal_tax=_q(p["tax"]),
                     status="Only in 2B",
                 )

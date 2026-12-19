@@ -12,6 +12,7 @@ holds k lines with that fingerprint — so a statement that genuinely has two id
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from collections import Counter
 from dataclasses import dataclass, field
@@ -41,7 +42,9 @@ from app.services.bank_statement_parser import (
     file_hash,
     line_fingerprint,
     parse_statement,
+    parse_tabular,
 )
+from app.services.bank_statement_pdf import MAX_PDF_BYTES, read_pdf_rows
 
 ZERO = Decimal("0")
 MAX_FILE_BYTES = 5 * 1024 * 1024
@@ -113,14 +116,25 @@ def _mark_duplicates(fps: list[str | None], have: Counter) -> list[bool]:
 
 async def preview(
     db: AsyncSession, user: CurrentUser, *, bank_account_id: uuid.UUID, data: bytes, filename: str,
-    mapping: dict[str, str | None] | None = None,
+    mapping: dict[str, str | None] | None = None, password: str | None = None,
 ) -> StatementPreview:
     company = await get_company(db, user.company_id)
     await _bank_account(db, company.id, bank_account_id)
-    if len(data) > MAX_FILE_BYTES:
-        raise ValidationError("The file is larger than 5 MB", field="file")
+    is_pdf = data[:5] == b"%PDF-"
+    limit = MAX_PDF_BYTES if is_pdf else MAX_FILE_BYTES
+    if len(data) > limit:
+        raise ValidationError(f"The file is larger than {limit // (1024 * 1024)} MB", field="file")
+    pdf_pages = None
+    warnings: list[str] = []
     try:
-        parsed = parse_statement(data, filename, mapping)
+        if is_pdf:  # text layer, read locally: the file never leaves the server
+            rows, pdf_pages = await asyncio.to_thread(read_pdf_rows, data, password)
+            parsed = parse_tabular(rows, "PDF", mapping)
+            if parsed.opening_balance is None:
+                warnings.append("This PDF has no running-balance column, so missing lines cannot be "
+                                "detected. Check the count against the statement.")
+        else:
+            parsed = parse_statement(data, filename, mapping)
     except StatementParseError as exc:
         raise ValidationError(str(exc), field="file") from exc
 
@@ -163,6 +177,7 @@ async def preview(
         new_lines=len(rows) - errors - duplicates, duplicate_lines=duplicates, error_lines=errors,
         previous_import_name=previous.file_name if previous else None,
         previous_import_on=previous.creation.date() if previous else None,
+        pdf_pages=pdf_pages, warnings=warnings,
     )
 
 

@@ -32,8 +32,11 @@ from app.services.accounts_common import (
     item_tax_rates,
     require_draft,
     require_submitted,
+    RCM_NO_RATE,
     reverse_charge_tax_rows,
+    template_gst_rate,
     set_invoice_status,
+    supplier_is_unregistered,
 )
 from app.services.audit import log_audit
 from app.services.pagination import paginate
@@ -165,6 +168,19 @@ async def preview_purchase_invoice(db: AsyncSession, payload: PurchaseInvoiceCre
         additional_discount_percentage=payload.additional_discount_percentage,
         discount_amount=payload.discount_amount,
         is_reverse_charge=payload.is_reverse_charge,
+        no_gst=payload.no_gst,
+    )
+
+
+def _bill_without_gst(payload: PurchaseInvoiceCreate, company, supplier) -> bool:
+    """No GST on this bill: marked so, or bought from an unregistered supplier (not reverse
+    charge) with no tax rows or template given — an unregistered supplier can't charge GST,
+    so there is no input credit to book."""
+    if payload.no_gst:
+        return True
+    return (
+        not payload.is_reverse_charge and not payload.taxes and not payload.tax_template_id
+        and supplier_is_unregistered(company, supplier)
     )
 
 
@@ -186,26 +202,31 @@ async def create_purchase_invoice(
     )
     # Opening (migration-in) invoices carry no tax — they just establish the
     # outstanding payable against the Temporary Opening account.
-    tax_rows_in = [] if payload.is_opening else await _load_tax_rows(db, payload, supplier)
+    without_gst = _bill_without_gst(payload, company, supplier)
+    tax_rows_in = [] if payload.is_opening or without_gst else await _load_tax_rows(db, payload, supplier)
     item_rates = await item_tax_rates(db, payload.items)
     # India RCM: a reverse-charge inward supply self-assesses GST — the buyer books it as
     # both ITC (Input GST, an Add row → Dr) and a liability (Output CGST/SGST/IGST, Deduct
     # rows → Cr), netting the payable to the base. It overrides the normal tax resolution
     # (the supplier charges no GST) whenever the caller didn't pass explicit tax rows.
-    if payload.is_reverse_charge and not payload.is_opening and not payload.taxes:
+    rcm = payload.is_reverse_charge and not payload.is_opening and not payload.taxes
+    if rcm:
         rcm_rows, rcm_overrides = await reverse_charge_tax_rows(
             db, company=company, party_gstin=supplier.tax_id,
             place_of_supply=payload.place_of_supply, payload_items=payload.items,
-            item_rates=item_rates,
+            item_rates=item_rates, default_rate=template_gst_rate(tax_rows_in),
         )
-        if rcm_rows:
-            tax_rows_in = rcm_rows
-            for iid, heads in rcm_overrides.items():
-                item_rates.setdefault(iid, {}).update(heads)
+        if not rcm_rows:
+            # Never fall back to the supplier-charged template: that puts the GST on the
+            # supplier's payable and raises no reverse-charge liability.
+            raise ValidationError(RCM_NO_RATE, field="is_reverse_charge")
+        tax_rows_in = rcm_rows
+        for iid, heads in rcm_overrides.items():
+            item_rates.setdefault(iid, {}).update(heads)
     # No tax template resolved (supplier with no GST category and no default): fall
     # back to the line items' own GST (Input GST from the item's HSN / template),
     # so purchase GST applies too. Only fires on the otherwise-zero-tax path.
-    if not tax_rows_in and not payload.is_opening:
+    if not tax_rows_in and not payload.is_opening and not without_gst and not rcm:
         auto_rows, auto_overrides = await auto_gst_from_items(
             db, company=company, party_gstin=supplier.tax_id,
             place_of_supply=payload.place_of_supply, payload_items=payload.items,
@@ -281,7 +302,11 @@ async def create_purchase_invoice(
         supplier_address_id=payload.supplier_address_id,
         shipping_address_id=payload.shipping_address_id,
         contact_person_id=payload.contact_person_id,
-        payment_terms_template_id=payload.payment_terms_template_id,
+        # The supplier's default terms when the bill names none (not on a debit note).
+        payment_terms_template_id=(
+            payload.payment_terms_template_id
+            or (None if payload.is_return else supplier.payment_terms_template_id)
+        ),
         currency=currency,
         conversion_rate=payload.conversion_rate,
         remarks=payload.remarks,

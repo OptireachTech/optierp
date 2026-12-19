@@ -8,17 +8,19 @@ the GST portal expects.
 Design notes / deliberate simplifications (v1):
 - Tax amounts come from the invoices' **actual tax rows** (join to the Account name to bucket
   CGST / SGST / IGST / Cess), so the totals tie to the Output GST ledger.
-- An invoice's overall **rate** is derived from its tax ÷ taxable value. GSTR-1 groups B2B/B2CL/
-  CDN rows one-per-invoice at that rate — exact for the common single-rate invoice; a mixed-rate
-  invoice is reported at its blended rate.
-- The **HSN summary** and the **3.1 taxable/exempt split** are computed line-by-line: each line's
-  rate is looked up from the HSN master (``_hsn_rates``) and the invoice's real tax is allocated to
-  its lines by ``taxable × rate`` weight, so nil/exempt lines get zero and the allocation still
-  sums to the ledger tax.
+- Every line gets a **GST rate**: its Item Tax Template rate (for the invoice's own GST heads),
+  else the HSN master rate (``_hsn_rates``), snapped to a valid GST slab. The invoice's real tax
+  is allocated to its lines by ``taxable × rate`` weight, so nil/exempt lines get zero and the
+  allocation still sums to the ledger tax. A document that carries no GST at all (an export or
+  SEZ supply under LUT) reports its lines at 0%.
+- B2B / B2CL / CDN / export rows carry **one item per rate** (never a blended rate), the way the
+  portal requires. The HSN summary (Table 12, split B2B/B2C), the nil/exempt/non-GST table
+  (Table 8) and the 3.1 taxable/exempt split are all built from the same line allocation.
 - **ITC** (GSTR-3B §4) reads Purchase-Invoice tax rows; an unlabelled "Input GST" head is split to
   IGST vs CGST+SGST by the purchase's inter/intra state, matching the auto-GST posting.
 """
 
+import re
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date
@@ -44,18 +46,22 @@ from app.schemas.compliance import (
     Gstr1Export,
     Gstr1Hsn,
     Gstr1Invoice,
+    Gstr1Nil,
+    Gstr1RateLine,
     Gstr1Report,
     Gstr1Totals,
     Gstr3bInterStateRow,
     Gstr3bItcRow,
+    Gstr3bPaymentRow,
     Gstr3bReport,
     Gstr3bTaxRow,
     Gstr4Report,
     IffReport,
     composition_rate_for,
 )
-from app.services.accounts_common import _hsn_rates
+from app.services.accounts_common import _hsn_rates, item_tax_rates
 from app.services.gst_settings import get_gst_settings
+from app.services.gst_uqc import is_service, uqc_for
 
 ZERO = Decimal("0")
 Q2 = Decimal("0.01")
@@ -64,9 +70,30 @@ Q2 = Decimal("0.01")
 # rest are consolidated (B2CS). Reduced from ₹2.5L to ₹1L (Notf. 12/2024).
 B2CL_THRESHOLD = Decimal("100000")
 
+# GST rates the portal accepts on a return line (incl. the 2025 40% slab and the special
+# 0.1% / 0.25% / 1.5% / 3% / 6% / 7.5% rates).
+VALID_RATES = tuple(
+    Decimal(r) for r in ("0", "0.1", "0.25", "1", "1.5", "3", "5", "6", "7.5", "12", "18", "28", "40")
+)
+
+# GSTR-1 document-summary (Table 13) codes for the document kinds this ERP issues.
+DOC_OUTWARD_INVOICE = 1
+DOC_CREDIT_NOTE = 5
+_DOC_NATURE = {DOC_OUTWARD_INVOICE: "Invoices for outward supply", DOC_CREDIT_NOTE: "Credit Note"}
+
+GSTR1_JSON_VERSION = "GST3.1.6"
+
 
 def _q(x: Decimal) -> Decimal:
     return Decimal(x or 0).quantize(Q2)
+
+
+def _snap_rate(rate: Decimal) -> Decimal:
+    """The nearest valid GST slab, when within half a percent (paise rounding, a 9+9 split
+    summed as 17.99…); otherwise the rate rounded to 2 places (a data problem to surface)."""
+    rate = Decimal(rate or 0)
+    best = min(VALID_RATES, key=lambda v: abs(v - rate))
+    return best if abs(best - rate) <= Decimal("0.5") else rate.quantize(Q2)
 
 
 def _component(name: str | None) -> str | None:
@@ -145,6 +172,9 @@ class _Doc:
     rate: Decimal
     is_return: bool
     line_tax: list = field(default_factory=list)  # [(line, treatment, rate, _Split), ...]
+    original_value: Decimal | None = None  # a credit note's original invoice value (B2CL test)
+    uoms: dict = field(default_factory=dict)  # item_id → item-master UOM (when a line has none)
+    expected: list = field(default_factory=list)  # [(treatment, template/HSN rate)] per line
     ecommerce_gstin: str | None = None  # ECO GSTIN this supply was made through (Table 14a)
     # SEZ / Export (zero-rated u/s 16 IGST Act) classification, driving GSTR-1 routing +
     # GSTR-3B 3.1(b). ``zero_rated`` = {SEZ, Export} only (Deemed Export is taxed normally).
@@ -157,6 +187,68 @@ class _Doc:
     @property
     def zero_rated(self) -> bool:
         return self.gst_category in ("SEZ", "Export")
+
+    def _reportable(self) -> list:
+        """Lines reported in the rate-wise sections (B2B/B2CL/B2CS/CDN/EXP). Nil-rated, exempt
+        and non-GST lines go to Table 8 instead — except on a zero-rated (SEZ/export) document,
+        which is reported whole in its own section."""
+        if self.zero_rated:
+            return self.line_tax
+        return [lt for lt in self.line_tax if lt[1] == "Taxable"]
+
+    @property
+    def has_rate_lines(self) -> bool:
+        return bool(self._reportable())
+
+    @property
+    def rate_lines(self) -> list[Gstr1RateLine]:
+        """The document's reportable lines grouped by GST rate, rounded to paise so the
+        rate lines add up exactly to the rounded document totals."""
+        groups: dict[Decimal, dict] = {}
+        for li, _treatment, rate, s in self._reportable():
+            g = groups.setdefault(_q(rate), {"taxable": ZERO, "s": _Split()})
+            g["taxable"] += Decimal(li.base_net_amount or 0)
+            g["s"].add(s)
+        if not groups:
+            return []
+        rates = sorted(groups, key=lambda r: (-abs(groups[r]["taxable"]), r))
+        totals = {
+            "taxable": _q(sum((g["taxable"] for g in groups.values()), ZERO)),
+            "cgst": _q(self.split.cgst), "sgst": _q(self.split.sgst),
+            "igst": _q(self.split.igst), "cess": _q(self.split.cess),
+        }
+        # nil/exempt lines carry no tax, so the tax totals are the document's own
+        out: list[Gstr1RateLine] = []
+        used = {k: ZERO for k in totals}
+        for i, r in enumerate(rates):
+            g = groups[r]
+            vals = {
+                "taxable": _q(g["taxable"]), "cgst": _q(g["s"].cgst), "sgst": _q(g["s"].sgst),
+                "igst": _q(g["s"].igst), "cess": _q(g["s"].cess),
+            }
+            if i == len(rates) - 1:  # the last slice takes the paise remainder
+                vals = {k: totals[k] - used[k] for k in totals}
+            for k in used:
+                used[k] += vals[k]
+            out.append(
+                Gstr1RateLine(
+                    rate=r, taxable_value=vals["taxable"], cgst=vals["cgst"], sgst=vals["sgst"],
+                    igst=vals["igst"], cess=vals["cess"],
+                )
+            )
+        return sorted(out, key=lambda x: x.rate)
+
+    @property
+    def main_rate(self) -> Decimal:
+        """The rate of the largest slice (the single rate on an ordinary invoice)."""
+        lines = self.rate_lines
+        if not lines:
+            return ZERO
+        return max(lines, key=lambda x: (abs(x.taxable_value), x.rate)).rate
+
+    @property
+    def reportable_taxable(self) -> Decimal:
+        return sum((Decimal(li.base_net_amount or 0) for li, *_ in self._reportable()), ZERO)
 
 
 def _split_invoice(inv, acct_names: dict, *, inter: bool) -> _Split:
@@ -180,44 +272,72 @@ def _split_invoice(inv, acct_names: dict, *, inter: bool) -> _Split:
     return s
 
 
-def _allocate_lines(inv, split: _Split, hsn_rate: dict, treat: dict) -> list:
+def _expected_rate(li, treatment: str, hsn_rate: dict, tmpl: dict, gst_heads: set) -> Decimal:
+    """A line's GST rate before allocation: its Item Tax Template's rate on the invoice's own
+    GST heads (a per-item slab override), else the HSN master rate; 0 when not Taxable."""
+    if treatment != "Taxable":
+        return ZERO
+    t = tmpl.get(li.item_id) if li.item_id else None
+    if t:
+        r = sum((rate for acct, rate in t.items() if acct in gst_heads), ZERO)
+        if r > ZERO:
+            return r
+    return hsn_rate.get(li.hsn_sac_code or "", ZERO)
+
+
+def _allocate_lines(inv, split: _Split, expected: list[tuple[str, Decimal]]) -> list:
     """Attribute the invoice's real tax to its lines by ``taxable × rate`` weight so
     nil/exempt lines get zero and the allocation sums back to the invoice tax.
-    Returns [(line, treatment, rate, _Split), ...]."""
+    ``expected`` is ``[(treatment, rate), ...]`` aligned with ``inv.items``.
+    Returns [(line, treatment, rate, _Split), ...] with each rate a valid GST slab."""
     infos = []
-    weights = []
     total_w = ZERO
-    for li in inv.items:
-        treatment = treat.get(li.item_id, "Taxable") if li.item_id else "Taxable"
-        rate = hsn_rate.get(li.hsn_sac_code or "", ZERO) if treatment == "Taxable" else ZERO
+    for li, (treatment, rate) in zip(inv.items, expected):
         base = Decimal(li.base_net_amount or 0)
-        w = abs(base) * (rate if rate else ZERO)
-        infos.append([li, treatment, rate, base])
-        weights.append(w)
+        w = abs(base) * rate
+        infos.append([li, treatment, rate, w])
         total_w += w
-    # Fallback: a taxable invoice whose lines carry no HSN rate — distribute by value
-    # so the ledger tax is never lost.
-    if total_w == ZERO and split.tax:
-        weights = [abs(Decimal(li.base_net_amount or 0)) for li in inv.items]
-        total_w = sum(weights, ZERO)
+    has_tax = bool(split.tax or split.cess)
+    # Fallback: a taxed invoice whose lines carry no known rate — spread the tax over its
+    # taxable lines by value so the ledger tax is never lost (rates are then derived below).
+    if total_w == ZERO and has_tax:
+        taxable = [i for i in infos if i[1] == "Taxable"] or infos
+        for i in taxable:
+            i[3] = abs(Decimal(i[0].base_net_amount or 0))
+        total_w = sum((i[3] for i in taxable), ZERO)
 
     out = []
-    for (li, treatment, rate, _base), w in zip(infos, weights):
+    for li, treatment, rate, w in infos:
         frac = (w / total_w) if total_w else ZERO
-        out.append(
-            (
-                li,
-                treatment,
-                rate,
-                _Split(
-                    cgst=split.cgst * frac,
-                    sgst=split.sgst * frac,
-                    igst=split.igst * frac,
-                    cess=split.cess * frac,
-                ),
-            )
+        s = _Split(
+            cgst=split.cgst * frac, sgst=split.sgst * frac, igst=split.igst * frac, cess=split.cess * frac
         )
+        if treatment == "Taxable":
+            base = Decimal(li.base_net_amount or 0)
+            if not has_tax:
+                rate = ZERO  # the document carries no GST (e.g. export/SEZ under LUT)
+            elif rate == ZERO and s.tax and base:
+                rate = abs(s.tax / base * 100)  # no known rate: what the books actually charged
+            rate = _snap_rate(rate)
+        else:
+            rate = ZERO
+        out.append((li, treatment, rate, s))
     return out
+
+
+async def _hsn_treatments(db: AsyncSession, codes: set[str]) -> dict[str, str]:
+    """HSN → GST treatment from the master, for free-text lines (no item to read it from).
+    A code listed with more than one treatment counts as Taxable."""
+    from app.models.core import HsnCode
+
+    if not codes:
+        return {}
+    found: dict[str, set] = {}
+    for code, treatment in (
+        await db.execute(select(HsnCode.hsn_code, HsnCode.gst_treatment).where(HsnCode.hsn_code.in_(codes)))
+    ).all():
+        found.setdefault(code, set()).add(treatment or "Taxable")
+    return {c: next(iter(t)) if len(t) == 1 else "Taxable" for c, t in found.items()}
 
 
 async def _load_docs(
@@ -249,13 +369,33 @@ async def _load_docs(
         .all()
     )
     item_ids = {li.item_id for inv in rows for li in inv.items if li.item_id}
-    treat = (
-        dict((await db.execute(select(Item.id, Item.gst_treatment).where(Item.id.in_(item_ids)))).all())
-        if item_ids
-        else {}
-    )
+    treat: dict = {}
+    item_uom: dict = {}
+    if item_ids:
+        for iid, treatment, stock_uom in (
+            await db.execute(select(Item.id, Item.gst_treatment, Item.stock_uom).where(Item.id.in_(item_ids)))
+        ).all():
+            treat[iid] = treatment
+            item_uom[iid] = stock_uom  # a line without a UOM is counted in stock units
     hsn_codes = {li.hsn_sac_code for inv in rows for li in inv.items if li.hsn_sac_code}
     hsn_rate = await _hsn_rates(db, hsn_codes)
+    hsn_treat = await _hsn_treatments(db, {li.hsn_sac_code for inv in rows for li in inv.items
+                                           if li.hsn_sac_code and not li.item_id})
+    tmpl_rates = await item_tax_rates(db, [li for inv in rows for li in inv.items])
+
+    # A credit note's original invoice value decides B2CL (CDNUR) vs B2C-Small netting.
+    orig_ids = {inv.return_against_id for inv in rows if inv.is_return and inv.return_against_id}
+    orig_value = (
+        dict(
+            (
+                await db.execute(
+                    select(SalesInvoice.id, SalesInvoice.base_grand_total).where(SalesInvoice.id.in_(orig_ids))
+                )
+            ).all()
+        )
+        if orig_ids
+        else {}
+    )
 
     company_code = state_code_of(company.tax_id)
     docs: list[_Doc] = []
@@ -275,6 +415,17 @@ async def _load_docs(
         split = _split_invoice(inv, acct_names, inter=inter)
         taxable = Decimal(inv.base_net_total or 0)
         rate = (split.tax / taxable * 100) if taxable else ZERO
+        gst_heads = {
+            t.account_head_id
+            for t in inv.taxes
+            if _component(acct_names.get(t.account_head_id)) or _component(t.description)
+        }
+        expected = []
+        for li in inv.items:
+            treatment = (treat.get(li.item_id, "Taxable") if li.item_id
+                         else hsn_treat.get(li.hsn_sac_code or "", "Taxable"))
+            expected.append((treatment, _expected_rate(li, treatment, hsn_rate, tmpl_rates, gst_heads)))
+        ov = orig_value.get(inv.return_against_id) if inv.return_against_id else None
         docs.append(
             _Doc(
                 inv=inv,
@@ -288,7 +439,10 @@ async def _load_docs(
                 split=split,
                 rate=rate,
                 is_return=bool(inv.is_return),
-                line_tax=_allocate_lines(inv, split, hsn_rate, treat),
+                line_tax=_allocate_lines(inv, split, expected),
+                expected=expected,
+                original_value=Decimal(ov) if ov is not None else None,
+                uoms=item_uom,
                 ecommerce_gstin=eco_gstin,
                 gst_category=(inv.gst_category or "Regular"),
                 export_with_payment=bool(inv.export_with_payment),
@@ -432,12 +586,13 @@ def _to_invoice(d: _Doc) -> Gstr1Invoice:
         invoice_value=_q(d.invoice_value),
         place_of_supply=d.pos,
         reverse_charge=bool(d.inv.is_reverse_charge),
-        rate=_q(d.rate),
-        taxable_value=_q(d.taxable),
+        rate=d.main_rate,
+        taxable_value=_q(d.reportable_taxable),
         cgst=_q(d.split.cgst),
         sgst=_q(d.split.sgst),
         igst=_q(d.split.igst),
         cess=_q(d.split.cess),
+        items=d.rate_lines,
         is_return=d.is_return,
         gst_category=d.gst_category,
         export_with_payment=d.export_with_payment,
@@ -455,11 +610,20 @@ def _to_export(d: _Doc) -> Gstr1Export:
         shipping_bill_date=d.shipping_bill_date,
         port_code=d.port_code,
         invoice_value=_q(d.invoice_value),
-        rate=_q(d.rate),
-        taxable_value=_q(d.taxable),
+        rate=d.main_rate,
+        taxable_value=_q(d.reportable_taxable),
         igst=_q(d.split.igst),  # WOPAY → 0
         cess=_q(d.split.cess),
+        items=d.rate_lines,
     )
+
+
+def _is_b2cl_note(d: _Doc) -> bool:
+    """A credit note to an unregistered buyer is reported invoice-wise (CDNUR, type B2CL) only
+    when it amends a B2C-Large invoice: inter-state and above the threshold. Every other
+    unregistered note is netted into B2C-Small instead."""
+    value = d.original_value if d.original_value is not None else abs(d.invoice_value)
+    return d.inter and abs(value) > B2CL_THRESHOLD
 
 
 async def gstr1(db: AsyncSession, company: Company, *, from_date: date, to_date: date) -> Gstr1Report:
@@ -475,9 +639,24 @@ async def gstr1(db: AsyncSession, company: Company, *, from_date: date, to_date:
     cdnur: list[Gstr1Invoice] = []
     exp: list[Gstr1Export] = []
 
+    def _to_b2cs(d: _Doc) -> None:
+        sply = "INTER" if d.inter else "INTRA"
+        for rl in d.rate_lines:
+            key = (d.pos, sply, rl.rate)
+            b2cs_map[key].add(_Split(cgst=rl.cgst, sgst=rl.sgst, igst=rl.igst, cess=rl.cess))
+            b2cs_taxable[key] += rl.taxable_value
+
     for d in docs:
+        # A document (or note) with only nil/exempt/non-GST lines lives in Table 8 alone.
+        if not d.has_rate_lines:
+            continue
         if d.is_return:
-            (cdnr if d.gstin else cdnur).append(_to_invoice(d))
+            if d.gstin:
+                cdnr.append(_to_invoice(d))
+            elif d.gst_category == "Export" or _is_b2cl_note(d):
+                cdnur.append(_to_invoice(d))
+            else:
+                _to_b2cs(d)  # a small/intra-state B2C note reduces B2C-Small (negative values)
             continue
         # Exports → Table 6A (an export has no recipient GSTIN and must NOT fall into
         # B2C-Large/Small). SEZ / Deemed Export keep their GSTIN → B2B, tagged at JSON time.
@@ -489,9 +668,7 @@ async def gstr1(db: AsyncSession, company: Company, *, from_date: date, to_date:
         elif d.inter and d.invoice_value > B2CL_THRESHOLD:
             b2cl.append(_to_invoice(d))
         else:
-            key = (d.pos, "INTER" if d.inter else "INTRA", _q(d.rate))
-            b2cs_map[key].add(d.split)
-            b2cs_taxable[key] += d.taxable
+            _to_b2cs(d)
 
     b2b = []
     for gstin, ds in sorted(b2b_map.items()):
@@ -501,7 +678,7 @@ async def gstr1(db: AsyncSession, company: Company, *, from_date: date, to_date:
                 gstin=gstin,
                 party_name=ds[0].party_name,
                 invoices=invoices,
-                taxable_value=_q(sum((d.taxable for d in ds), ZERO)),
+                taxable_value=_q(sum((d.reportable_taxable for d in ds), ZERO)),
                 total_tax=_q(sum((d.split.tax + d.split.cess for d in ds), ZERO)),
             )
         )
@@ -517,11 +694,13 @@ async def gstr1(db: AsyncSession, company: Company, *, from_date: date, to_date:
             igst=_q(s.igst),
             cess=_q(s.cess),
         )
-        for (pos, sply, rate), s in sorted(b2cs_map.items(), key=lambda kv: (kv[0][0], str(kv[0][2])))
+        for (pos, sply, rate), s in sorted(b2cs_map.items(), key=lambda kv: (kv[0][0], kv[0][1], kv[0][2]))
+        if b2cs_taxable[(pos, sply, rate)] or s.tax or s.cess  # a sale fully returned nets to nothing
     ]
 
     hsn = _hsn_summary(docs)
-    report_docs = _doc_summary(docs)
+    report_docs = _doc_summary(docs, await _cancelled_docs(db, company, from_date, to_date))
+    nil = _nil_table(docs)
     eco = _eco_table14(docs)
     advances, advances_adjusted = await _load_advances(db, company, from_date, to_date)
 
@@ -546,6 +725,7 @@ async def gstr1(db: AsyncSession, company: Company, *, from_date: date, to_date:
         exp=sorted(exp, key=lambda e: e.name),
         hsn=hsn,
         docs=report_docs,
+        nil=nil,
         eco=eco,
         advances=advances,
         advances_adjusted=advances_adjusted,
@@ -561,21 +741,35 @@ async def gstr1(db: AsyncSession, company: Company, *, from_date: date, to_date:
 
 
 def _hsn_summary(docs: list[_Doc]) -> list[Gstr1Hsn]:
+    """Table 12, split into the B2B tab (registered recipients) and the B2C tab (everyone
+    else, exports included), per HSN × rate. Units are portal UQCs; services carry ``NA``
+    and no quantity."""
     agg: dict[tuple, dict] = {}
     for d in docs:
-        for li, treatment, rate, s in d.line_tax:
-            key = (li.hsn_sac_code or "", _q(rate))
+        section = "B2B" if d.gstin else "B2C"
+        for li, _treatment, rate, s in d.line_tax:
+            hsn = (li.hsn_sac_code or "").strip()
+            key = (section, hsn, _q(rate))
+            service = is_service(hsn)
             e = agg.setdefault(
                 key,
-                {"desc": li.item_name, "uqc": li.uom, "qty": ZERO, "taxable": ZERO, "s": _Split()},
+                {
+                    "desc": li.item_name,
+                    "uqc": "NA" if service else uqc_for(li.uom or d.uoms.get(li.item_id)),
+                    "qty": ZERO,
+                    "taxable": ZERO,
+                    "s": _Split(),
+                },
             )
-            e["qty"] += Decimal(li.qty or 0)
+            if not service:
+                e["qty"] += Decimal(li.qty or 0)  # return lines already carry negative qty
             e["taxable"] += Decimal(li.base_net_amount or 0)
             e["s"].add(s)
     rows = []
-    for (hsn, rate), e in sorted(agg.items(), key=lambda kv: (kv[0][0], str(kv[0][1]))):
+    for (section, hsn, rate), e in sorted(agg.items(), key=lambda kv: (kv[0][0], kv[0][1], kv[0][2])):
         rows.append(
             Gstr1Hsn(
+                section=section,
                 hsn_code=hsn or None,
                 description=e["desc"],
                 uqc=e["uqc"],
@@ -591,29 +785,100 @@ def _hsn_summary(docs: list[_Doc]) -> list[Gstr1Hsn]:
     return rows
 
 
-def _doc_summary(docs: list[_Doc]) -> list[Gstr1DocSummary]:
-    """Document-issued summary, split by nature (invoice vs credit note). Cancelled
-    docs are not loaded (docstatus filter), so cancelled = 0 here."""
-    groups = {
-        "Invoices for outward supply": [d for d in docs if not d.is_return],
-        "Credit Note": [d for d in docs if d.is_return],
-    }
+async def _cancelled_docs(db: AsyncSession, company: Company, from_date: date, to_date: date) -> list:
+    """Sales invoices / credit notes dated in the window that were issued and then cancelled
+    — the document summary must count them."""
+    return (
+        await db.execute(
+            select(SalesInvoice.name, SalesInvoice.is_return).where(
+                SalesInvoice.company_id == company.id,
+                SalesInvoice.docstatus == 2,
+                SalesInvoice.is_opening.is_(False),
+                SalesInvoice.posting_date >= from_date,
+                SalesInvoice.posting_date <= to_date,
+            )
+        )
+    ).all()
+
+
+_SERIES = re.compile(r"^(.*?)(\d+)$")
+
+
+def _series_of(name: str) -> tuple[str, int]:
+    """(series prefix, running number) of a document name like ``SINV/26-27/00042``."""
+    m = _SERIES.match(name or "")
+    return (m.group(1), int(m.group(2))) if m else (name or "", 0)
+
+
+def _doc_summary(docs: list[_Doc], cancelled: list) -> list[Gstr1DocSummary]:
+    """Table 13 — documents issued, by document type (1 = outward invoices, 5 = credit notes)
+    and numbering series, counting cancelled documents."""
+    groups: dict[tuple[int, str], dict] = {}
+
+    def _add(name: str, is_return: bool, was_cancelled: bool) -> None:
+        prefix, num = _series_of(name)
+        kind = DOC_CREDIT_NOTE if is_return else DOC_OUTWARD_INVOICE
+        g = groups.setdefault((kind, prefix), {"names": [], "cancelled": 0})
+        g["names"].append((num, name))
+        if was_cancelled:
+            g["cancelled"] += 1
+
+    for d in docs:
+        _add(d.inv.name, d.is_return, False)
+    for name, is_return in cancelled:
+        _add(name, bool(is_return), True)
+
     out = []
-    for nature, ds in groups.items():
-        if not ds:
-            continue
-        names = sorted(d.inv.name for d in ds)
+    for (kind, _prefix), g in sorted(groups.items()):
+        names = sorted(g["names"])
+        total = len(names)
         out.append(
             Gstr1DocSummary(
-                nature=nature,
-                from_no=names[0],
-                to_no=names[-1],
-                total_count=len(names),
-                cancelled=0,
-                net_issued=len(names),
+                doc_num=kind,
+                nature=_DOC_NATURE[kind],
+                from_no=names[0][1],
+                to_no=names[-1][1],
+                total_count=total,
+                cancelled=g["cancelled"],
+                net_issued=total - g["cancelled"],
             )
         )
     return out
+
+
+_NIL_LABELS = {
+    "INTRB2B": "Inter-state supplies to registered persons",
+    "INTRAB2B": "Intra-state supplies to registered persons",
+    "INTRB2C": "Inter-state supplies to unregistered persons",
+    "INTRAB2C": "Intra-state supplies to unregistered persons",
+}
+
+
+def _nil_table(docs: list[_Doc]) -> list[Gstr1Nil]:
+    """Table 8 — nil-rated, exempt and non-GST outward supplies, net of credit notes, by
+    inter/intra-state × registered/unregistered recipient. Zero-rated (SEZ/export) documents
+    are reported in their own sections, not here."""
+    agg: dict[str, dict] = {}
+    for d in docs:
+        if d.zero_rated:
+            continue
+        for li, treatment, _rate, _s in d.line_tax:
+            if treatment == "Taxable":
+                continue
+            typ = ("INTR" if d.inter else "INTRA") + ("B2B" if d.gstin else "B2C")
+            e = agg.setdefault(typ, {"Nil-Rated": ZERO, "Exempt": ZERO, "Non-GST": ZERO})
+            e[treatment if treatment in e else "Exempt"] += Decimal(li.base_net_amount or 0)
+    return [
+        Gstr1Nil(
+            supply_type=typ,
+            label=_NIL_LABELS[typ],
+            nil_rated=_q(agg[typ]["Nil-Rated"]),
+            exempt=_q(agg[typ]["Exempt"]),
+            non_gst=_q(agg[typ]["Non-GST"]),
+        )
+        for typ in _NIL_LABELS
+        if typ in agg
+    ]
 
 
 def _sum_advances(rows: list[Gstr1Advance]) -> tuple[_Split, Decimal]:
@@ -627,6 +892,56 @@ def _sum_advances(rows: list[Gstr1Advance]) -> tuple[_Split, Decimal]:
         s.cess += r.cess
         taxable += r.gross_advance
     return s, taxable
+
+
+HEADS = ("igst", "cgst", "sgst", "cess")
+
+
+def set_off(liability: dict, rcm: dict, credit: dict) -> tuple[list[Gstr3bPaymentRow], dict]:
+    """GSTR-3B Table 6.1: pay each head's liability from credit, then cash (s.49(5), rule 88A).
+
+    * IGST credit goes first, all of it, before any CGST/SGST credit: against IGST, then
+      against CGST/SGST — first where their own credit falls short, then anywhere.
+    * CGST credit: against CGST, then IGST. Never SGST (and SGST likewise never CGST).
+    * SGST credit: against SGST, then IGST, only once the CGST credit is used up for IGST.
+    * Cess credit only against cess. Reverse-charge tax is always paid in cash.
+
+    ``liability``/``rcm``/``credit`` map head → amount (negative amounts count as nil).
+    Returns the rows and the credit left to carry forward."""
+    due = {h: max(Decimal(liability.get(h) or 0), ZERO) for h in HEADS}
+    left = {h: max(Decimal(credit.get(h) or 0), ZERO) for h in HEADS}
+    paid = {h: {c: ZERO for c in HEADS} for h in HEADS}  # paid[liability head][credit head]
+
+    def use(credit_head: str, liab_head: str, cap: Decimal | None = None) -> None:
+        amt = min(left[credit_head], due[liab_head], cap if cap is not None else due[liab_head])
+        if amt > 0:
+            left[credit_head] -= amt
+            due[liab_head] -= amt
+            paid[liab_head][credit_head] += amt
+
+    use("igst", "igst")
+    for head in ("cgst", "sgst"):  # where the head's own credit won't cover it
+        use("igst", head, cap=max(due[head] - left[head], ZERO))
+    for head in ("cgst", "sgst"):
+        use("igst", head)
+    use("cgst", "cgst")
+    use("sgst", "sgst")
+    use("cgst", "igst")
+    use("sgst", "igst")
+    use("cess", "cess")
+
+    rows = [
+        Gstr3bPaymentRow(
+            head=h.upper() if h != "cess" else "Cess",
+            liability=_q(Decimal(liability.get(h) or 0)),
+            rcm_liability=_q(Decimal(rcm.get(h) or 0)),
+            paid_igst_itc=_q(paid[h]["igst"]), paid_cgst_itc=_q(paid[h]["cgst"]),
+            paid_sgst_itc=_q(paid[h]["sgst"]), paid_cess_itc=_q(paid[h]["cess"]),
+            paid_cash=_q(due[h] + max(Decimal(rcm.get(h) or 0), ZERO)),
+        )
+        for h in HEADS
+    ]
+    return rows, left
 
 
 async def gstr3b(db: AsyncSession, company: Company, *, from_date: date, to_date: date) -> Gstr3bReport:
@@ -733,6 +1048,12 @@ async def gstr3b(db: AsyncSession, company: Company, *, from_date: date, to_date
         sgst=_q(taxable.sgst + rcm["s"].sgst - itc_rcm.sgst - itc_other.sgst),
         cess=_q(taxable.cess + zero_rated.cess + rcm["s"].cess - itc_rcm.cess - itc_other.cess),
     )
+    payment, carried = set_off(
+        {"igst": taxable.igst + zero_rated.igst, "cgst": taxable.cgst, "sgst": taxable.sgst,
+         "cess": taxable.cess + zero_rated.cess},
+        {h: getattr(rcm["s"], h) for h in HEADS},
+        {h: getattr(itc_rcm, h) + getattr(itc_other, h) for h in HEADS},
+    )
 
     return Gstr3bReport(
         gstin=company.tax_id or None,
@@ -746,6 +1067,9 @@ async def gstr3b(db: AsyncSession, company: Company, *, from_date: date, to_date
         ],
         itc=itc,
         net_tax_payable=net,
+        payment=payment,
+        itc_carried_forward=Gstr3bItcRow(label="Credit carried forward", **{h: _q(carried[h]) for h in HEADS}),
+        cash_payable=_q(sum((r.paid_cash for r in payment), ZERO)),
     )
 
 
@@ -1044,21 +1368,48 @@ def _cdnur_typ(inv: Gstr1Invoice) -> str:
     return "B2CL"
 
 
-def gstr1_json(report: Gstr1Report) -> dict:
-    """Serialise a GSTR-1 report to the GST portal's JSON schema (subset: b2b, b2cl,
-    b2cs, cdnr, cdnur, hsn, doc_issue) — the offline-tool upload format."""
+def _f(x: Decimal) -> float:
+    return float(_q(x))
 
-    def _itms(inv: Gstr1Invoice) -> list[dict]:
-        det = {"txval": float(inv.taxable_value), "rt": float(inv.rate)}
-        if inv.igst:
-            det["iamt"] = float(inv.igst)
-        if inv.cgst:
-            det["camt"] = float(inv.cgst)
-        if inv.sgst:
-            det["samt"] = float(inv.sgst)
-        if inv.cess:
-            det["csamt"] = float(inv.cess)
-        return [{"num": 1, "itm_det": det}]
+
+def _itm_det(rl: Gstr1RateLine, *, inter: bool, absolute: bool = False) -> dict:
+    """One rate slice as portal ``itm_det``: IGST for an inter-state supply, else CGST+SGST."""
+    v = abs if absolute else (lambda x: x)
+    det = {"txval": _f(v(rl.taxable_value)), "rt": float(rl.rate)}
+    if inter:
+        det["iamt"] = _f(v(rl.igst))
+    else:
+        det["camt"] = _f(v(rl.cgst))
+        det["samt"] = _f(v(rl.sgst))
+    det["csamt"] = _f(v(rl.cess))
+    return det
+
+
+def _is_inter(inv: Gstr1Invoice, company_code: str | None) -> bool:
+    """IGST vs CGST+SGST for the JSON: the tax actually booked decides; a document with no
+    tax falls back to place of supply vs the company's state (SEZ/export: always inter)."""
+    if inv.igst:
+        return True
+    if inv.cgst or inv.sgst:
+        return False
+    if inv.gst_category in ("SEZ", "Export"):
+        return True
+    return bool(company_code and inv.place_of_supply[:2] != company_code)
+
+
+def _itms(inv: Gstr1Invoice, company_code: str | None, *, absolute: bool = False) -> list[dict]:
+    """One portal item per tax rate (``num`` 1..n)."""
+    inter = _is_inter(inv, company_code)
+    return [
+        {"num": i + 1, "itm_det": _itm_det(rl, inter=inter, absolute=absolute)}
+        for i, rl in enumerate(inv.items)
+    ]
+
+
+def gstr1_json(report: Gstr1Report) -> dict:
+    """Serialise a GSTR-1 report to the GST portal's offline-tool JSON: b2b, b2cl, b2cs, exp,
+    cdnr, cdnur, nil, hsn (B2B/B2C tabs), doc_issue, at/txpd and supeco."""
+    company_code = state_code_of(report.gstin)
 
     b2b = [
         {
@@ -1067,11 +1418,11 @@ def gstr1_json(report: Gstr1Report) -> dict:
                 {
                     "inum": inv.name,
                     "idt": _idt(inv.posting_date),
-                    "val": float(inv.invoice_value),
+                    "val": _f(inv.invoice_value),
                     "pos": inv.place_of_supply[:2],
                     "rchrg": "Y" if inv.reverse_charge else "N",
                     "inv_typ": _b2b_inv_typ(inv),
-                    "itms": _itms(inv),
+                    "itms": _itms(inv, company_code),
                 }
                 for inv in blk.invoices
             ],
@@ -1086,13 +1437,7 @@ def gstr1_json(report: Gstr1Report) -> dict:
         {
             "pos": pos,
             "inv": [
-                {
-                    "inum": inv.name,
-                    "idt": _idt(inv.posting_date),
-                    "val": float(inv.invoice_value),
-                    "itms": [{"num": 1, "itm_det": {"txval": float(inv.taxable_value), "rt": float(inv.rate),
-                                                    "iamt": float(inv.igst), "csamt": float(inv.cess)}}],
-                }
+                {"inum": inv.name, "idt": _idt(inv.posting_date), "val": _f(inv.invoice_value), "itms": _itms(inv, company_code)}
                 for inv in invs
             ],
         }
@@ -1109,12 +1454,14 @@ def gstr1_json(report: Gstr1Report) -> dict:
                 {
                     "inum": e.name,
                     "idt": _idt(e.posting_date),
-                    "val": float(e.invoice_value),
+                    "val": _f(e.invoice_value),
                     "sbpcode": e.port_code or "",
                     "sbnum": e.shipping_bill_no or "",
                     "sbdt": _idt(e.shipping_bill_date) if e.shipping_bill_date else "",
-                    "itms": [{"txval": float(e.taxable_value), "rt": float(e.rate),
-                              "iamt": float(e.igst), "csamt": float(e.cess)}],
+                    "itms": [
+                        {"txval": _f(rl.taxable_value), "rt": float(rl.rate), "iamt": _f(rl.igst), "csamt": _f(rl.cess)}
+                        for rl in e.items
+                    ],
                 }
                 for e in invs
             ],
@@ -1127,85 +1474,58 @@ def gstr1_json(report: Gstr1Report) -> dict:
             "sply_ty": row.supply_type,
             "pos": row.place_of_supply[:2],
             "typ": "OE",
-            "txval": float(row.taxable_value),
+            "txval": _f(row.taxable_value),
             "rt": float(row.rate),
-            "iamt": float(row.igst),
-            "camt": float(row.cgst),
-            "samt": float(row.sgst),
-            "csamt": float(row.cess),
+            "iamt": _f(row.igst),
+            "camt": _f(row.cgst),
+            "samt": _f(row.sgst),
+            "csamt": _f(row.cess),
         }
         for row in report.b2cs
     ]
 
-    def _cdn(rows: list[Gstr1Invoice], *, unreg: bool = False) -> list[dict]:
-        return [
-            {
-                "nt_num": inv.name,
-                "nt_dt": _idt(inv.posting_date),
-                "ntty": "C",
-                "val": float(abs(inv.invoice_value)),
-                "pos": inv.place_of_supply[:2],
-                # CDNUR notes carry a note type (export EXPWP/EXPWOP, else B2CL); CDNR (registered) do not.
-                **({"typ": _cdnur_typ(inv)} if unreg else {}),
-                "itms": [
-                    {
-                        "num": 1,
-                        "itm_det": {
-                            "txval": float(abs(inv.taxable_value)),
-                            "rt": float(inv.rate),
-                            "iamt": float(abs(inv.igst)),
-                            "camt": float(abs(inv.cgst)),
-                            "samt": float(abs(inv.sgst)),
-                            "csamt": float(abs(inv.cess)),
-                        },
-                    }
-                ],
-            }
-            for inv in rows
-        ]
+    def _note(inv: Gstr1Invoice, *, unreg: bool) -> dict:
+        n = {
+            "ntty": "C",
+            "nt_num": inv.name,
+            "nt_dt": _idt(inv.posting_date),
+            "val": _f(abs(inv.invoice_value)),
+        }
+        if unreg:
+            typ = _cdnur_typ(inv)
+            n["typ"] = typ
+            if typ == "B2CL":
+                n["pos"] = inv.place_of_supply[:2]
+        else:
+            n["pos"] = inv.place_of_supply[:2]
+            n["rchrg"] = "Y" if inv.reverse_charge else "N"
+            n["inv_typ"] = _b2b_inv_typ(inv)
+        n["itms"] = _itms(inv, company_code, absolute=True)
+        return n
 
-    hsn = {
-        "data": [
+    def _hsn_rows(section: str) -> list[dict]:
+        rows = [r for r in report.hsn if r.section == section]
+        return [
             {
                 "num": i + 1,
                 "hsn_sc": row.hsn_code,
                 "desc": row.description,
-                "uqc": (row.uqc or "OTH")[:3].upper(),
+                "uqc": row.uqc or "OTH",
                 "qty": float(row.qty),
                 "rt": float(row.rate),
-                "txval": float(row.taxable_value),
-                "iamt": float(row.igst),
-                "camt": float(row.cgst),
-                "samt": float(row.sgst),
-                "csamt": float(row.cess),
+                "txval": _f(row.taxable_value),
+                "iamt": _f(row.igst),
+                "camt": _f(row.cgst),
+                "samt": _f(row.sgst),
+                "csamt": _f(row.cess),
             }
-            for i, row in enumerate(report.hsn)
+            for i, row in enumerate(rows)
         ]
-    }
-
-    doc_issue = {
-        "doc_det": [
-            {
-                "doc_num": i + 1,
-                "docs": [
-                    {
-                        "num": 1,
-                        "from": doc.from_no,
-                        "to": doc.to_no,
-                        "totnum": doc.total_count,
-                        "cancel": doc.cancelled,
-                        "net_issue": doc.net_issued,
-                    }
-                ],
-            }
-            for i, doc in enumerate(report.docs)
-        ]
-    }
 
     out: dict = {
         "gstin": report.gstin,
         "fp": report.filing_period,
-        "version": "GST3.0.4",
+        "version": GSTR1_JSON_VERSION,
         "hash": "hash",
     }
     if b2b:
@@ -1220,13 +1540,47 @@ def gstr1_json(report: Gstr1Report) -> dict:
         cdnr_map: dict[str, list[Gstr1Invoice]] = defaultdict(list)
         for inv in report.cdnr:
             cdnr_map[inv.counterparty_gstin or ""].append(inv)
-        out["cdnr"] = [{"ctin": ctin, "nt": _cdn(invs)} for ctin, invs in sorted(cdnr_map.items())]
+        out["cdnr"] = [
+            {"ctin": ctin, "nt": [_note(inv, unreg=False) for inv in invs]} for ctin, invs in sorted(cdnr_map.items())
+        ]
     if report.cdnur:
-        out["cdnur"] = _cdn(report.cdnur, unreg=True)
-    if hsn["data"]:
-        out["hsn"] = hsn
-    if doc_issue["doc_det"]:
-        out["doc_issue"] = doc_issue
+        out["cdnur"] = [_note(inv, unreg=True) for inv in report.cdnur]
+    if report.nil:
+        out["nil"] = {
+            "inv": [
+                {
+                    "sply_ty": r.supply_type,
+                    "nil_amt": _f(r.nil_rated),
+                    "expt_amt": _f(r.exempt),
+                    "ngsup_amt": _f(r.non_gst),
+                }
+                for r in report.nil
+            ]
+        }
+    if report.hsn:
+        # Table 12 since the May 2025 tax period: a B2B tab and a B2C tab.
+        out["hsn"] = {"hsn_b2b": _hsn_rows("B2B"), "hsn_b2c": _hsn_rows("B2C")}
+    if report.docs:
+        out["doc_issue"] = {
+            "doc_det": [
+                {
+                    "doc_num": kind,
+                    "docs": [
+                        {
+                            "num": i + 1,
+                            "from": doc.from_no,
+                            "to": doc.to_no,
+                            "totnum": doc.total_count,
+                            "cancel": doc.cancelled,
+                            "net_issue": doc.net_issued,
+                        }
+                        for i, doc in enumerate(d for d in report.docs if d.doc_num == kind)
+                    ],
+                }
+                for kind in sorted({d.doc_num for d in report.docs})
+            ]
+        }
+
     def _adv(rows: list[Gstr1Advance]) -> list[dict]:
         by_pos: dict[str, list[Gstr1Advance]] = defaultdict(list)
         for r in rows:

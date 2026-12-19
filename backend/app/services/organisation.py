@@ -759,7 +759,7 @@ async def member_access(db: AsyncSession, member_id: uuid.UUID, user: CurrentUse
     modules = []
     for key, label in MODULES.items():
         rows = [
-            DoctypeAccessOut(doctype=d, actions=sorted(permissions[d] - _FIELD_GATES))
+            DoctypeAccessOut(doctype=d, actions=sorted(permissions[d] - _FIELD_GATES), document=CATALOGUE[d].submittable)
             for d in sorted(doctypes_in(key))
             if permissions.get(d, set()) - _FIELD_GATES
         ]

@@ -1,6 +1,7 @@
 """India compliance schemas — GST Settings (per-company config the GST layer reads),
 the HSN → GST-rate lookup result, and the GST returns (GSTR-1 / GSTR-3B)."""
 
+import re
 import uuid
 from datetime import date
 from decimal import Decimal
@@ -46,6 +47,37 @@ class HsnCodeMatch(BaseModel):
     schedule: str | None = None
 
 
+# Sales invoice (and credit note) numbering. GST Rule 46: at most 16 characters, only letters,
+# digits, '-' and '/', unique within the financial year. ``.FY.`` restarts the count each April.
+DEFAULT_SALES_INVOICE_SERIES = "SINV/.FY./"
+GST_DOC_NUMBER_MAX = 16
+_SERIES_TOKENS = {"YYYY", "YY", "MM", "DD", "FY"}
+_SERIES_LITERAL = re.compile(r"^[A-Za-z0-9/\-]*$")
+
+
+def gst_series_problem(pattern: str) -> str | None:
+    """Why a sales-invoice series can't be used for GST invoices — or ``None`` when it can."""
+    from app.core.naming import _HASH_RUN, expand_series, format_name
+
+    p = (pattern or "").strip()
+    if not p:
+        return "the numbering series is empty"
+    for part in p.split("."):
+        if part in _SERIES_TOKENS or _HASH_RUN.fullmatch(part):
+            continue
+        if not _SERIES_LITERAL.match(part):
+            return "only letters, digits, '-' and '/' are allowed (plus .FY. .YYYY. .YY. .MM. .DD. and .###.)"
+    # the longest a number gets in a normal year: a 4-digit year, a 5-character FY
+    prefix, digits = expand_series(p, date(2026, 12, 31))
+    longest = format_name(prefix, 1, digits)
+    if len(longest) > GST_DOC_NUMBER_MAX:
+        return (
+            f"numbers would be {len(longest)} characters (e.g. {longest}); "
+            f"GST allows at most {GST_DOC_NUMBER_MAX}"
+        )
+    return None
+
+
 class GstSettings(BaseModel):
     """Per-company GST configuration. Policy fields are stored; ``gstin`` and ``gst_state``
     are **derived from the Company** on read (single source of truth = ``Company.tax_id``)
@@ -70,9 +102,13 @@ class GstSettings(BaseModel):
     # its per-tenant CREDENTIALS live in a secure store (env / secret manager), never in
     # this settings blob. Empty / "none" ⇒ JSON-only (the offline-tool export).
     gsp_provider: str | None = None
+    # How sales invoices and credit notes are numbered (a naming-series pattern). The default
+    # gives SINV/26-27/00001 — 16 characters, restarting each financial year.
+    sales_invoice_series: str = DEFAULT_SALES_INVOICE_SERIES
 
     # --- derived (read-only; from the Company's GSTIN) ---
     gstin: str | None = None
+    next_sales_invoice: str | None = None  # the number the next sales invoice will get, today
     gst_state: str | None = None  # the company's REGISTERED state, "27-Maharashtra"
     # (NOT the transaction place-of-supply, which is the recipient's state — a per-invoice field)
 
@@ -88,6 +124,15 @@ class GstSettings(BaseModel):
     def _valid_cadence(cls, v: str) -> str:
         if v not in FILING_CADENCES:
             raise ValueError(f"filing_cadence must be one of {FILING_CADENCES}")
+        return v
+
+    @field_validator("sales_invoice_series")
+    @classmethod
+    def _valid_series(cls, v: str) -> str:
+        v = (v or "").strip()
+        problem = gst_series_problem(v)
+        if problem:
+            raise ValueError(f"sales_invoice_series: {problem}")
         return v
 
     @field_validator("composition_category")
@@ -107,6 +152,18 @@ class GstSettings(BaseModel):
 # ---------------------------------------------------------------------------
 
 
+class Gstr1RateLine(BaseModel):
+    """One tax-rate slice of a document. The portal wants one item per rate, so an invoice
+    with an 18% line and a 5% line is reported as two items, never at a blended rate."""
+
+    rate: Decimal
+    taxable_value: Decimal
+    cgst: Decimal
+    sgst: Decimal
+    igst: Decimal
+    cess: Decimal
+
+
 class Gstr1Invoice(BaseModel):
     """One outward document in the B2B / B2C-Large / credit-note sections."""
 
@@ -117,12 +174,13 @@ class Gstr1Invoice(BaseModel):
     invoice_value: Decimal  # grand total (INR)
     place_of_supply: str  # portal "NN-State" label
     reverse_charge: bool
-    rate: Decimal  # overall GST rate on the document
-    taxable_value: Decimal
+    rate: Decimal  # the document's GST rate; its main (largest) rate when it has several
+    taxable_value: Decimal  # taxable lines only (nil/exempt/non-GST lines go to Table 8)
     cgst: Decimal
     sgst: Decimal
     igst: Decimal
     cess: Decimal
+    items: list[Gstr1RateLine] = []  # one per tax rate — what the portal JSON carries
     is_return: bool = False  # credit/debit note
     # SEZ / Deemed Export tagging (drives the portal inv_typ SEZWP/SEZWOP/DE on B2B rows).
     gst_category: str = "Regular"
@@ -145,6 +203,7 @@ class Gstr1Export(BaseModel):
     taxable_value: Decimal
     igst: Decimal
     cess: Decimal
+    items: list[Gstr1RateLine] = []  # one per tax rate
 
 
 class Gstr1B2B(BaseModel):
@@ -172,8 +231,10 @@ class Gstr1B2CS(BaseModel):
 
 
 class Gstr1Hsn(BaseModel):
-    """HSN-wise summary row (legally required in GSTR-1)."""
+    """HSN-wise summary row (Table 12). Since the May 2025 tax period the table is split
+    into a B2B tab (supplies to registered persons) and a B2C tab (everyone else)."""
 
+    section: str = "B2B"  # B2B | B2C
     hsn_code: str | None = None
     description: str | None = None
     uqc: str | None = None  # unit quantity code (from line UOM)
@@ -189,6 +250,7 @@ class Gstr1Hsn(BaseModel):
 class Gstr1DocSummary(BaseModel):
     """Document issued summary (nature of document = tax invoice / credit note)."""
 
+    doc_num: int = 1  # portal document-type code: 1 = outward invoices, 5 = credit notes
     nature: str  # "Invoices for outward supply" | "Credit Note"
     from_no: str
     to_no: str
@@ -226,6 +288,16 @@ class Gstr1Advance(BaseModel):
     cess: Decimal
 
 
+class Gstr1Nil(BaseModel):
+    """GSTR-1 Table 8 — nil-rated, exempt and non-GST outward supplies, by supply type."""
+
+    supply_type: str  # INTRB2B | INTRAB2B | INTRB2C | INTRAB2C
+    label: str
+    nil_rated: Decimal
+    exempt: Decimal
+    non_gst: Decimal
+
+
 class Gstr1Totals(BaseModel):
     taxable_value: Decimal
     cgst: Decimal
@@ -250,6 +322,7 @@ class Gstr1Report(BaseModel):
     exp: list[Gstr1Export] = []  # Table 6A: exports (EXPWP/EXPWOP)
     hsn: list[Gstr1Hsn]
     docs: list[Gstr1DocSummary]
+    nil: list[Gstr1Nil] = []  # Table 8: nil-rated / exempt / non-GST supplies
     eco: list[Gstr1Eco] = []  # Table 14(a): supplies through e-commerce operators (u/s 52)
     advances: list[Gstr1Advance] = []  # Table 11A: advances received (tax on service advances)
     advances_adjusted: list[Gstr1Advance] = []  # Table 11B: advances adjusted to invoices
@@ -301,6 +374,20 @@ class Gstr3bItcRow(BaseModel):
     cess: Decimal
 
 
+class Gstr3bPaymentRow(BaseModel):
+    """Table 6.1 — one tax head: its liability and how it is paid. Credit is set off under
+    s.49(5) / rule 88A; reverse-charge tax can't be paid from credit, only in cash."""
+
+    head: str  # "IGST" | "CGST" | "SGST" | "Cess"
+    liability: Decimal  # other than reverse charge
+    rcm_liability: Decimal
+    paid_igst_itc: Decimal
+    paid_cgst_itc: Decimal
+    paid_sgst_itc: Decimal
+    paid_cess_itc: Decimal
+    paid_cash: Decimal  # liability left after credit + all reverse-charge tax
+
+
 class Gstr3bReport(BaseModel):
     """GSTR-3B summary return for a filing period."""
 
@@ -312,6 +399,9 @@ class Gstr3bReport(BaseModel):
     inter_state_unreg: list[Gstr3bInterStateRow]  # section 3.2
     itc: list[Gstr3bItcRow]  # section 4 (eligible ITC)
     net_tax_payable: Gstr3bTaxRow  # 3.1 output tax − eligible ITC (informational)
+    payment: list[Gstr3bPaymentRow] = []  # Table 6.1 — how each head is paid (set-off)
+    itc_carried_forward: Gstr3bItcRow | None = None  # credit left after the set-off
+    cash_payable: Decimal = Decimal("0")  # total to pay by challan (PMT-06)
 
 
 # ---------------------------------------------------------------------------
@@ -491,3 +581,38 @@ class Form16A(BaseModel):
     sections: list[Tds26qRow]  # section-wise TDS for this deductee
     total_base: Decimal
     total_tds: Decimal
+
+
+# --------------------------------------------------------------------------------------
+# Pre-filing checks — problems the GST portal would reject, or that make a return wrong,
+# found in the period's documents before the user files.
+# --------------------------------------------------------------------------------------
+
+
+class GstCheckDoc(BaseModel):
+    """A document (or master) a check points at, so the user can open and fix it."""
+
+    doc_type: str  # Sales Invoice | Purchase Invoice | Customer | Supplier | Item | Company
+    id: uuid.UUID | None = None
+    name: str
+    detail: str | None = None
+
+
+class GstCheck(BaseModel):
+    code: str
+    severity: str  # error (the portal rejects it / the return is wrong) | warning (review it)
+    title: str
+    why: str  # what goes wrong if it is left as it is
+    fix: str  # what to do
+    count: int  # how many documents are affected (documents may be capped)
+    documents: list[GstCheckDoc] = []
+
+
+class GstCheckReport(BaseModel):
+    from_date: date
+    to_date: date
+    ready: bool  # no errors (warnings may remain)
+    error_count: int
+    warning_count: int
+    checks: list[GstCheck]  # failing checks, errors first
+    passed: list[str]  # titles of the checks that found nothing

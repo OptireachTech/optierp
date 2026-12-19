@@ -49,6 +49,8 @@ interface Adjustment {
   gst_rate: number | null;
   description: string;
   guessed?: boolean;
+  // what the system proposed, to tell a row the user has changed from one it has not
+  original?: Pick<Adjustment, "kind" | "amount" | "invoice_id" | "section_code" | "rate" | "base_amount" | "description" | "guessed">;
 }
 interface Proposal {
   line_amount: string;
@@ -119,12 +121,54 @@ function apply(p: Proposal): void {
   proposal.value = p;
   chosen.value = Object.fromEntries(p.invoices.map((i) => [i.invoice_id, i.selected]));
   alloc.value = Object.fromEntries(p.invoices.map((i) => [i.invoice_id, i.selected ? r2(n(i.allocate)) : null]));
-  adjustments.value = p.adjustments.map((a) => ({
-    kind: a.kind, amount: r2(n(a.amount)), invoice_id: a.invoice_id, account_id: "", section_code: a.section_code,
-    rate: a.rate, base_amount: a.base_amount, gst_mode: a.gst_mode, gst_rate: a.gst_rate ? n(a.gst_rate) : null,
-    description: a.description, guessed: a.guessed,
-  }));
+  adjustments.value = p.adjustments.map((a) => {
+    const row = {
+      kind: a.kind, amount: r2(n(a.amount)), invoice_id: a.invoice_id, account_id: "", section_code: a.section_code,
+      rate: a.rate, base_amount: a.base_amount, gst_mode: a.gst_mode, gst_rate: a.gst_rate ? n(a.gst_rate) : null,
+      description: a.description, guessed: a.guessed,
+    };
+    return { ...row, original: { ...row } };
+  });
 }
+
+// A row the user changes no longer says what the system worked out: its rate, base and
+// description are saved with the deduction (the TDS receivable, the 26AS loop), so they are
+// worked out again from what was typed. Put back as proposed, the proposal's own text returns.
+const ON_TAXABLE = new Set(["TDS", "GST TDS", "GST TCS"]);
+function sameAsProposed(a: Adjustment): boolean {
+  const o = a.original;
+  return !!o && a.kind === o.kind && r2(n(a.amount)) === r2(n(o.amount)) && a.invoice_id === o.invoice_id &&
+    (a.section_code || "") === (o.section_code || "");
+}
+function refreshRow(a: Adjustment): void {
+  if (sameAsProposed(a)) {
+    const o = a.original!;
+    Object.assign(a, { rate: o.rate, base_amount: o.base_amount, description: o.description, guessed: o.guessed });
+    return;
+  }
+  a.guessed = false;
+  const inv = invoices.value.find((i) => i.invoice_id === a.invoice_id);
+  const parts: string[] = [a.kind];
+  if (a.kind === "TDS" && a.section_code) parts.push(a.section_code);
+  if (ON_TAXABLE.has(a.kind) && inv && n(inv.taxable_open) > 0) {
+    a.base_amount = n(inv.taxable_open);
+    a.rate = a.amount ? Math.round((Math.abs(n(a.amount)) / a.base_amount) * 1000000) / 10000 : null;
+    if (a.rate !== null) parts.push(`${a.rate}% of taxable ${money(a.base_amount)}`);
+  } else {
+    a.rate = null;
+    a.base_amount = null;
+  }
+  if (inv) parts.push(`on ${inv.name}`);
+  const expected = !inv ? 0 : a.kind === "TDS" ? n(inv.expected_tds) : a.kind === "GST TDS" ? n(inv.expected_gst_tds)
+    : a.kind === "GST TCS" ? n(inv.expected_gst_tcs) : 0;
+  let text = `${parts.join(" ")} (entered)`;
+  if (expected > 0 && Math.abs(expected - Math.abs(n(a.amount))) > 0.005) text += `; ${money(expected)} expected`;
+  a.description = text;
+}
+watch(
+  () => adjustments.value.map((a) => [a.kind, a.amount, a.invoice_id, a.section_code].join("|")).join(";"),
+  () => adjustments.value.forEach(refreshRow),
+);
 
 function reexplain(): void {
   void load(invoices.value.filter((i) => chosen.value[i.invoice_id]).map((i) => i.invoice_id));

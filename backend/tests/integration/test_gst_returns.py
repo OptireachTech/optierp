@@ -138,14 +138,17 @@ async def test_gstr1_buckets_and_totals(ctx):
     assert float(g1["b2cl"][0]["taxable_value"]) == 200000
     assert float(g1["b2cl"][0]["igst"]) == 36000
 
-    # HSN summary: one code, qty 4, and the tax ties to the sum of all invoices
-    assert len(g1["hsn"]) == 1
-    hsn = g1["hsn"][0]
-    assert hsn["hsn_code"] == HSN
-    assert float(hsn["qty"]) == 4
-    assert float(hsn["taxable_value"]) == 235000
-    assert float(hsn["cgst"]) == 1350 and float(hsn["sgst"]) == 1350
-    assert float(hsn["igst"]) == 39600
+    # HSN summary (Table 12): one code, split into the B2B and B2C tabs; together they
+    # carry qty 4 and tie to the sum of all invoices
+    by_section = {r["section"]: r for r in g1["hsn"]}
+    assert set(by_section) == {"B2B", "B2C"} and len(g1["hsn"]) == 2
+    b2b_hsn, b2c_hsn = by_section["B2B"], by_section["B2C"]
+    assert b2b_hsn["hsn_code"] == HSN and b2c_hsn["hsn_code"] == HSN
+    assert float(b2b_hsn["qty"]) == 2 and float(b2c_hsn["qty"]) == 2
+    assert float(b2b_hsn["taxable_value"]) == 30000  # 10,000 intra + 20,000 inter
+    assert float(b2b_hsn["cgst"]) == 900 and float(b2b_hsn["igst"]) == 3600
+    assert float(b2c_hsn["taxable_value"]) == 205000  # 5,000 intra + 2,00,000 inter
+    assert float(b2c_hsn["cgst"]) == 450 and float(b2c_hsn["igst"]) == 36000
 
     # Totals tie
     t = g1["totals"]
@@ -157,6 +160,7 @@ async def test_gstr1_buckets_and_totals(ctx):
     # Document summary
     assert len(g1["docs"]) == 1
     assert g1["docs"][0]["total_count"] == 4
+    assert g1["docs"][0]["doc_num"] == 1
 
 
 async def test_gstr1_json_export(ctx):
@@ -168,8 +172,9 @@ async def test_gstr1_json_export(ctx):
     assert j["fp"] == "072026"
     assert {blk["ctin"] for blk in j["b2b"]} == {"27ABCDE1234F1Z5", "29ABCDE1234F1Z5"}
     assert "b2cs" in j and "b2cl" in j and "hsn" in j and "doc_issue" in j
-    # HSN JSON rows carry the portal keys
-    assert j["hsn"]["data"][0]["hsn_sc"] == HSN
+    # HSN JSON: the B2B and B2C tabs, rows carrying the portal keys
+    assert j["hsn"]["hsn_b2b"][0]["hsn_sc"] == HSN
+    assert j["hsn"]["hsn_b2c"][0]["hsn_sc"] == HSN
 
 
 async def test_gstr3b_summary_and_itc(ctx):

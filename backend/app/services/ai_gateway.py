@@ -60,6 +60,27 @@ class ChatComplete(Protocol):
 APPROVED_AI_VENDORS = frozenset({"openai"})
 
 
+async def check_call(
+    *,
+    vendor: str,
+    sensitivity: Sensitivity,
+    doctype: str | None = None,
+    document_id: uuid.UUID | None = None,
+    user_id: uuid.UUID | None = None,
+    company_id: uuid.UUID | None = None,
+    db: AsyncSession | None = None,
+) -> None:
+    """The gateway's checks for a call that is not chat-shaped (e.g. Clairic's typed fields):
+    raises :class:`AIGatewayRefusedError` for an unapproved vendor or a Tier-3 document."""
+    if vendor not in APPROVED_AI_VENDORS:
+        raise AIGatewayRefusedError(f"vendor '{vendor}' is not on the approved register")
+    if sensitivity == "restricted":
+        if db is not None:
+            await log_read(db, doctype=doctype or "AI Gateway", document_id=document_id,
+                           user_id=user_id, company_id=company_id)
+        raise AIGatewayRefusedError("Tier-3 (restricted) document — cannot be sent to an external AI vendor")
+
+
 def gated(
     complete: ChatComplete,
     *,

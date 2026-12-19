@@ -8,7 +8,7 @@ suppliers — and **the GST takes care of itself**: the right tax on every docum
 computed for you, and the e-invoice / e-way-bill files ready to upload.
 
 > Every number and document code in this guide is **real, from the running demo company** *Mango
-> Appliances Demo* (GSTIN `27AAEPM1234C1Z5`, Maharashtra). You can open the app and see them.
+> Appliances Demo* (GSTIN `27AABCM1234C1Z3`, Maharashtra). You can open the app and see them.
 
 ---
 
@@ -41,7 +41,7 @@ Two everyday journeys — **selling** and **buying** — both feed **one GST eng
   ══════════════════  SELL SIDE  (you ▸ customer)  ═══════════════════
                                                                               ┌─────────────┐
    Quotation ───▶ Sales Order ───▶ Delivery Note ───▶ Sales Invoice ─────────▶│             │
-   SAL-QTN        SAL-ORD          MAT-DN             ACC-SINV                 │  GST ENGINE │
+   SAL-QTN        SAL-ORD          MAT-DN             SINV/26-27              │  GST ENGINE │
    price offer    confirm +        ship goods,        bill customer,          │             │
                   reserve stock    stock out, COGS    GST auto-applied        │  auto picks │
                                                                               │  CGST+SGST  │
@@ -87,7 +87,7 @@ flowchart LR
   Q["Quotation<br/>SAL-QTN<br/>price offer"] --> SO["Sales Order<br/>SAL-ORD<br/>confirm + reserve stock"]
   SO --> DN["Delivery Note<br/>MAT-DN<br/>ship • stock out • COGS"]
   SO -.->|bill directly too| SI
-  DN --> SI["Sales Invoice<br/>ACC-SINV<br/>bill + GST auto-applied"]
+  DN --> SI["Sales Invoice<br/>SINV/26-27<br/>bill + GST auto-applied"]
   SI --> AR["Receivable + GST ledger"]
   SI --> G1["GSTR-1 (outward)"]
   classDef gst fill:#e8f5e9,stroke:#43a047,color:#1b5e20;
@@ -101,10 +101,10 @@ flowchart LR
 | **Quotation** `SAL-QTN` | Offer a price to a customer | Prices from your price list / pricing rules; shows a **live GST preview** | ✅ preview |
 | **Sales Order** `SAL-ORD` | Customer confirms | **Reserves stock**, soft credit-limit check, marks the quote *Ordered* | ✅ preview |
 | **Delivery Note** `MAT-DN` | Ship the goods | **Stock out** at moving-average cost; posts **COGS** (Dr COGS / Cr Inventory) | — (logistics) |
-| **Sales Invoice** `ACC-SINV` | Bill the customer | **GST auto-applied**, HSN snapshotted per line, posts AR + Output GST | ✅ **final** |
+| **Sales Invoice** `SINV/26-27/…` | Bill the customer | **GST auto-applied**, HSN snapshotted per line, posts AR + Output GST | ✅ **final** |
 
 **Real full chain in the demo (open these and follow the links):**
-`SAL-QTN-2026-00002` → `SAL-ORD-2026-00001` → `MAT-DN-2026-00001` → `ACC-SINV-2026-00030`
+`SAL-QTN-2026-00002` → `SAL-ORD-2026-00001` → `MAT-DN-2026-00001` → `SINV/26-27/00038`
 (Globex Retail, Maharashtra). The invoice: *Mixer Grinder X200* (HSN `85094000`) 10 × ₹2,565 = ₹25,650
 and *Electric Kettle 1.8L* (HSN `85167100`) 12 × ₹1,150 = ₹13,800 → **net ₹39,450**, CGST ₹3,550.50 +
 SGST ₹3,550.50 → **grand total ₹46,551**.
@@ -202,7 +202,7 @@ flowchart TD
 All amounts below are **real demo invoices** you can open in the app.
 
 ### 5.1 Intra-state B2B (same state) → CGST + SGST
-**`ACC-SINV-2026-00021` → Wayne Distributors (GSTIN `27…`, Maharashtra)**
+**`SINV/26-27/00034` → Wayne Distributors (GSTIN `27…`, Maharashtra)**
 
 | Line | HSN | Qty × Rate | Net |
 |---|---|---|---|
@@ -214,7 +214,7 @@ All amounts below are **real demo invoices** you can open in the app.
 | | | **Grand total** | **₹39,648** |
 
 ### 5.2 Inter-state B2B (other state) → IGST
-**`ACC-SINV-2026-00029` → Stark Electricals (GSTIN `29…`, Karnataka)**
+**`SINV/26-27/00036` → Stark Electricals (GSTIN `29…`, Karnataka)**
 
 | Line | HSN | Qty × Rate | Net |
 |---|---|---|---|
@@ -305,7 +305,7 @@ flowchart LR
 ```
 
 - **e-Invoice** (`GET …/e-invoice`) — a valid **NIC schema 1.1** B2B payload: seller & buyer GSTINs, per-line
-  HSN + CGST/SGST/IGST, and totals that match the invoice to the paisa. *(Real: for `ACC-SINV-2026-00003`
+  HSN + CGST/SGST/IGST, and totals that match the invoice to the paisa. *(Real: for `SINV/26-27/00041`
   the file's `TotInvVal` = ₹64,270.48, the invoice's grand total.)*
 - **e-Way Bill** (`GET …/e-way-bill`) — from/to states, HSN, values; transporter & vehicle (Part-B) are
   optional inputs added at dispatch.
@@ -423,4 +423,4 @@ business.*
 
 ---
 *Generated for OptiReach ERP · figures from the live demo company (Mango Appliances Demo, GSTIN
-27AAEPM1234C1Z5) · document codes and flows verified against the codebase.*
+27AABCM1234C1Z3) · document codes and flows verified against the codebase.*

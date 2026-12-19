@@ -12,6 +12,7 @@ import AdditionalDiscount, { type DiscountModel } from "@/components/shared/Addi
 import CurrencySection, { type CurrencyModel } from "@/components/shared/CurrencySection.vue";
 import DocumentTotals from "@/components/shared/DocumentTotals.vue";
 import PaymentSchedulePreview from "@/components/shared/PaymentSchedulePreview.vue";
+import InvoiceLinkedDocuments from "@/components/accounts/InvoiceLinkedDocuments.vue";
 import { computeTotals } from "@/utils/totals";
 import DataEntry, { type ImportedRow } from "@/components/shared/DataEntry.vue";
 import AddressContactTab, { type AddressContactModel } from "@/components/shared/AddressContactTab.vue";
@@ -107,6 +108,11 @@ const dueDate = ref("");
 // GSTIN when left blank; reverse charge = recipient pays the GST.
 const placeOfSupply = ref("");
 const isReverseCharge = ref(false);
+// Purchase only: the bill carries no GST (exempt / non-GST purchase). Bills from a supplier
+// with no GSTIN get no GST automatically; the server explains why in the preview note.
+const noGst = ref(false);
+watch(isReverseCharge, (on) => { if (on) noGst.value = false; });
+watch(noGst, (on) => { if (on) isReverseCharge.value = false; });
 // SEZ / Export (zero-rated u/s 16 IGST Act) — sales only. Declared here (before the tax
 // preview + its watch) since toggling them re-computes the live GST.
 const gstCategory = ref<"Regular" | "SEZ" | "Export" | "Deemed Export">("Regular");
@@ -158,18 +164,21 @@ const discount = ref<DiscountModel>({
 // while drafting, before anything is saved. Display-only; NOT sent on save (the
 // backend recomputes). Skipped once the user manually fills the tax rows.
 const previewTaxes = ref<TaxRowIn[]>([]);
+const previewNote = ref<string | null>(null);
 let previewTimer: ReturnType<typeof setTimeout> | undefined;
 
 async function refreshTaxPreview(): Promise<void> {
   const lines = items.value.filter((i) => i.item_name);
   if (!partyId.value || !lines.length || taxes.value.length) {
     previewTaxes.value = [];
+    previewNote.value = null;
     return;
   }
   const partyKey = props.kind === "sales" ? "customer_id" : "supplier_id";
   try {
     const { data } = await api.post<{
       taxes: Array<{ description: string; rate: string; tax_amount: string }>;
+      note?: string | null;
     }>(`${endpoint.value}/preview`, {
       [partyKey]: partyId.value,
       posting_date: postingDate.value,
@@ -179,7 +188,7 @@ async function refreshTaxPreview(): Promise<void> {
       // SEZ/Export (sales): drives zero-rated (LUT) vs IGST so preview mirrors create
       ...(props.kind === "sales"
         ? { gst_category: gstCategory.value, export_with_payment: exportWithPayment.value }
-        : {}),
+        : { no_gst: noGst.value }),
       apply_discount_on: discount.value.apply_discount_on,
       additional_discount_percentage: discount.value.additional_discount_percentage || 0,
       discount_amount: discount.value.discount_amount || 0,
@@ -192,13 +201,15 @@ async function refreshTaxPreview(): Promise<void> {
       rate: Number(t.rate),
       tax_amount: Number(t.tax_amount),
     })) as unknown as TaxRowIn[];
+    previewNote.value = data.note ?? null;
   } catch {
     previewTaxes.value = [];
+    previewNote.value = null;
   }
 }
 
 watch(
-  [items, partyId, placeOfSupply, isReverseCharge, discount, gstCategory, exportWithPayment, () => taxes.value.length],
+  [items, partyId, placeOfSupply, isReverseCharge, noGst, discount, gstCategory, exportWithPayment, () => taxes.value.length],
   () => {
     clearTimeout(previewTimer);
     previewTimer = setTimeout(() => void refreshTaxPreview(), 400);
@@ -234,6 +245,22 @@ async function fetchPaymentTermsTemplates(): Promise<void> {
     paymentTermsTemplates.value = [];
   }
 }
+// A new invoice takes the party's default payment terms, so the early-payment discount or late
+// interest that settlement later books is written on the invoice the party receives. Terms
+// picked by hand (or taken from the order) are kept when the party changes; a credit/debit
+// note carries none.
+let termsFromParty = "";
+function applyPartyTerms(): void {
+  if (props.id) return;
+  if (paymentTermsTemplateId.value && paymentTermsTemplateId.value !== termsFromParty) return;
+  const party = (parties.value as Array<{ id: string; payment_terms_template_id?: string | null }>)
+    .find((p) => p.id === partyId.value);
+  const next = isReturn.value ? "" : party?.payment_terms_template_id ?? "";
+  paymentTermsTemplateId.value = next;
+  termsFromParty = next;
+}
+watch([partyId, parties, isReturn], applyPartyTerms);
+
 const liveGrandTotal = computed(() => {
   const t = computeTotals(
     items.value as unknown as Parameters<typeof computeTotals>[0],
@@ -285,6 +312,22 @@ const companyName = computed(
 );
 
 const activeTab = ref("Details");
+
+// Saved invoice: "Overview" (the summary below) or "Preview" — the invoice as printed with every
+// linked document (order, challan, payments, GST/TDS, deposits) previewed beneath it. Kept in the
+// URL (?tab=preview) so the view can be linked to and survives a reload; mounted on first open,
+// then kept so switching back and forth does not re-fetch every preview.
+const detailTab = ref<"overview" | "preview">(route.query.tab === "preview" ? "preview" : "overview");
+const previewOpened = ref(detailTab.value === "preview");
+const detailTabs = [
+  { key: "overview", label: "Overview" },
+  { key: "preview", label: "Preview & Linked Documents" },
+] as const;
+function showDetailTab(tab: "overview" | "preview"): void {
+  detailTab.value = tab;
+  if (tab === "preview") previewOpened.value = true;
+  void router.replace({ query: { ...route.query, tab } });
+}
 const tabs = ["Details", "Payments", "Address & Contact", "Terms", "More Info"];
 
 // Show the Disc % column on the detail table only when a line carries one.
@@ -499,6 +542,10 @@ async function save(): Promise<void> {
       place_of_supply: placeOfSupply.value || null,
       is_reverse_charge: isReverseCharge.value,
     };
+    if (props.kind === "purchase" && noGst.value) {
+      payload.no_gst = true;
+      payload.taxes = [];
+    }
     if (props.kind === "sales") {
       payload.customer_id = partyId.value;
       payload.debit_to_id = controlAccountId.value || null;
@@ -557,7 +604,7 @@ async function downloadEdoc(kind: "e-invoice" | "e-way-bill"): Promise<void> {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `${kind}_${doc.value.name}.json`;
+    a.download = `${kind}_${doc.value.name.replace(/\//g, "-")}.json`; // SINV/26-27/00001 → SINV-26-27-00001
     a.click();
     URL.revokeObjectURL(url);
   } catch (e) {
@@ -703,6 +750,12 @@ async function prefillFromSource(): Promise<void> {
       await api.get<Record<string, unknown> & { items: SourceItem[] }>(`${source.endpoint}/${docId}`)
     ).data;
     partyId.value = String(sourceDoc[source.partyKey] ?? "");
+    // the order's own payment terms win over the party's default
+    const sourceTerms = sourceDoc.payment_terms_template_id;
+    if (typeof sourceTerms === "string" && sourceTerms) {
+      paymentTermsTemplateId.value = sourceTerms;
+      termsFromParty = "";
+    }
     items.value = sourceDoc.items
       .map((row) => ({ row, pending: source.unbilled(row) }))
       .filter(({ pending }) => pending > 0.000001)
@@ -782,6 +835,11 @@ onMounted(async () => {
       missing.value = true;
       return;
     }
+    // a submitted invoice opens on its Preview: where it stands and everything linked to it
+    if (!route.query.tab && doc.value.docstatus === 1) {
+      detailTab.value = "preview";
+      previewOpened.value = true;
+    }
     await loadAdvances();
   } else {
     await prefillFromSource();
@@ -838,6 +896,33 @@ onMounted(async () => {
       </div>
       <p v-if="error" class="mb-3 text-sm text-red-600">{{ error.detail }}</p>
 
+      <div class="mb-4 border-b border-gray-200">
+        <nav class="flex gap-6">
+          <button
+            v-for="t in detailTabs"
+            :key="t.key"
+            type="button"
+            class="-mb-px border-b-2 px-1 pb-2 text-sm font-medium"
+            :class="detailTab === t.key ? 'border-primary text-primary' : 'border-transparent text-gray-500 hover:text-gray-700'"
+            :data-testid="`invoice-tab-${t.key}`"
+            @click="showDetailTab(t.key)"
+          >{{ t.label }}</button>
+        </nav>
+      </div>
+
+      <InvoiceLinkedDocuments
+        v-if="previewOpened"
+        v-show="detailTab === 'preview'"
+        :kind="kind"
+        :invoice-id="doc.id"
+        :invoice-name="doc.name"
+        :invoice-status="doc.status"
+        :invoice-date="doc.posting_date"
+        :invoice-amount="doc.rounded_total"
+        :currency="doc.currency"
+      />
+
+      <div v-show="detailTab === 'overview'">
       <div class="mb-4 grid grid-cols-2 gap-x-8 gap-y-3 rounded-lg border border-gray-200 bg-white p-5 shadow-sm md:grid-cols-4">
         <div>
           <div class="text-xs font-semibold uppercase tracking-wide text-gray-400">{{ partyLabel }}</div>
@@ -987,6 +1072,7 @@ onMounted(async () => {
           </button>
         </div>
       </div>
+      </div>
     </div>
 
     <!-- an address for a document that is not there, or not one this person may see (another
@@ -1081,6 +1167,12 @@ onMounted(async () => {
             <label class="flex items-center gap-2 text-sm text-gray-700">
               <input v-model="isReverseCharge" type="checkbox" class="rounded border-gray-300" />
               Reverse charge
+            </label>
+          </div>
+          <div v-if="kind === 'purchase'" class="flex items-end pb-2">
+            <label class="flex items-center gap-2 text-sm text-gray-700" title="An exempt or non-GST purchase: no tax template and no GST from the items">
+              <input v-model="noGst" type="checkbox" class="rounded border-gray-300" data-testid="no-gst" />
+              No GST on this bill
             </label>
           </div>
           <div class="flex items-end pb-2">
@@ -1189,6 +1281,14 @@ onMounted(async () => {
             <span class="tabular-nums">{{ formatCurrency(String(t.tax_amount ?? 0), currencyModel.currency || companyCurrency) }}</span>
           </div>
         </div>
+
+        <p
+          v-if="!taxes.length && previewNote"
+          class="mt-2 max-w-sm rounded-md border border-amber-100 bg-amber-50 px-3 py-2 text-xs text-amber-800"
+          data-testid="no-gst-note"
+        >
+          {{ previewNote }}
+        </p>
 
         <!-- India TDS (purchase) / TCS (sales) -->
         <div v-if="tdsCategories.length" class="mt-3 max-w-sm">

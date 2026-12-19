@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from decimal import Decimal
 
 from app.core.gst_states import gst_state_label_of
+from app.core.naming import peek_next_name
 from app.core.security import CurrentUser
 from app.models.core import Company, SystemSetting
 from app.schemas.compliance import GstSettings, composition_rate_for
@@ -22,7 +23,7 @@ from app.services import settings as settings_service
 
 GST_SETTINGS_KEY = "gst_settings"
 # fields derived from the Company on read — never persisted in the blob
-_DERIVED = {"gstin", "gst_state"}
+_DERIVED = {"gstin", "gst_state", "next_sales_invoice"}
 
 
 async def _company_gstin(db: AsyncSession, company_id: uuid.UUID | None) -> str | None:
@@ -54,6 +55,8 @@ async def get_gst_settings(db: AsyncSession, company_id: uuid.UUID | None) -> Gs
     gstin = await _company_gstin(db, company_id)
     stored.gstin = gstin
     stored.gst_state = gst_state_label_of(gstin)
+    if company_id is not None:
+        stored.next_sales_invoice = await peek_next_name(db, stored.sales_invoice_series, company_id)
     return stored
 
 

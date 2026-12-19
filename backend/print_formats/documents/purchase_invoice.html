@@ -56,5 +56,6 @@
 </table>
 
 {% if amount_in_words %}<div class="ph-words"><strong>Amount in words:</strong> {{ amount_in_words }}</div>{% endif %}
+{{ m.payment_terms(payment_terms, doc.currency) }}
 {% if doc.remarks %}<div class="ph-remarks ph-muted"><strong>Remarks:</strong> {{ doc.remarks }}</div>{% endif %}
 {% endblock %}

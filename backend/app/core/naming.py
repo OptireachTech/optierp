@@ -5,6 +5,9 @@ Patterns follow ERPNext conventions, e.g. ``SINV-.YYYY.-`` or
 
   * literal text is kept as-is
   * ``.YYYY.`` / ``.YY.`` / ``.MM.`` / ``.DD.`` expand to the posting date
+  * ``.FY.`` expands to the Indian financial year (April–March) of that date, e.g. ``26-27``
+    — GST invoice numbers must be unique within a financial year, so a series keyed on
+    ``.FY.`` restarts at 1 every April (``SINV/.FY./`` → ``SINV/26-27/00001``)
   * a trailing run of ``#`` sets the counter width (default 5)
 
 Counters are stored per (expanded prefix, company) in the ``naming_series``
@@ -29,6 +32,12 @@ _DATE_TOKENS = {
 _HASH_RUN = re.compile(r"#+")
 
 
+def financial_year_label(on_date: date) -> str:
+    """Indian financial year (April–March) of a date as ``YY-YY``, e.g. ``26-27``."""
+    start = on_date.year if on_date.month >= 4 else on_date.year - 1
+    return f"{start % 100:02d}-{(start + 1) % 100:02d}"
+
+
 def expand_series(pattern: str, on_date: date | None = None) -> tuple[str, int]:
     """Resolve date tokens and counter width from a series pattern.
 
@@ -41,6 +50,8 @@ def expand_series(pattern: str, on_date: date | None = None) -> tuple[str, int]:
     for part in pattern.split("."):
         if part in _DATE_TOKENS:
             parts.append(on_date.strftime(_DATE_TOKENS[part]))
+        elif part == "FY":
+            parts.append(financial_year_label(on_date))
         elif _HASH_RUN.fullmatch(part):
             digits = len(part)
         else:
