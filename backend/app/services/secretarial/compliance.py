@@ -22,6 +22,7 @@ from app.models.secretarial import (
     SecretarialComplianceItem,
     SecretarialComplianceReminder,
     SecretarialEntity,
+    SecretarialMeeting,
     SecretarialSettings,
 )
 from app.models.secretarial.compliance import CLOSED_STATUSES, DEFAULT_REMINDER_OFFSETS
@@ -35,8 +36,11 @@ from app.services.secretarial import applicability as applicability_engine
 from app.services.secretarial import content as content_service
 from app.services.secretarial import financial_facts as facts_service
 from app.services.secretarial import approvals
+from app.services.secretarial import events as events_service
 from app.services.secretarial.common import (
+    add_months,
     compute_due_date,
+    current_fy,
     fy_period,
     get_entity,
     parse_fy,
@@ -51,6 +55,117 @@ _DOCTYPE = "Secretarial Compliance Item"
 # The note the engine writes on a row whose applicability it could not settle. It is the engine's
 # own, so the engine may retire it once the figures arrive; anything a person typed is left alone.
 UNDECIDED_NOTE = "Applicability could not be decided automatically"
+
+# s.2(85) read with the Companies (Specification of Definitions Details) Rules: a small company is a
+# private company whose paid-up capital is at most Rs 4 crore and turnover at most Rs 40 crore (and
+# which is neither a holding nor a subsidiary company, nor a section 8 company - the module cannot see
+# group structure from here, so that part is left to the reviewing CS and said in the row's note).
+SMALL_PAID_UP = 40_000_000
+SMALL_TURNOVER = 400_000_000
+# The XBRL rules reach listed companies, and unlisted ones with paid-up capital of Rs 5 crore or more
+# or turnover of Rs 100 crore or more. Flagged for the reviewing CS: these are the module's reading of
+# the rules, not a copy of a notification.
+XBRL_PAID_UP = 50_000_000
+XBRL_TURNOVER = 1_000_000_000
+
+_AGM_HELD_STATUSES = ("held", "minutes_draft", "minutes_signed", "closed")
+
+
+def _num(value) -> float | None:
+    try:
+        return None if value is None else float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def size_verdict(rule_code: str, entity: SecretarialEntity, facts: dict) -> tuple[str, list[str]] | None:
+    """Overrides for the two rules whose applicability turns on the size of the company.
+
+    Returns ``None`` when the rule is decided by its own predicate. The three-way answer is kept:
+    a figure that has not been entered gives *cannot tell*, never a silent exemption.
+    """
+    V = applicability_engine.Verdict
+    paid_up, turnover = _num(facts.get("paid_up_capital")), _num(facts.get("turnover"))
+
+    if rule_code in ("MGT-7", "MGT-7A") and entity.kind == "company" and entity.entity_class == "private":
+        if paid_up is not None and turnover is not None:
+            small = paid_up <= SMALL_PAID_UP and turnover <= SMALL_TURNOVER
+            note = (
+                f"paid-up capital {paid_up:,.0f} and turnover {turnover:,.0f} against the small-company "
+                f"limits of {SMALL_PAID_UP:,} and {SMALL_TURNOVER:,} (assumes it is not a holding, "
+                "subsidiary or section 8 company)"
+            )
+            if (rule_code == "MGT-7A") == small:
+                return V.APPLIES, [note]
+            return V.NOT_APPLICABLE, [note]
+        if rule_code == "MGT-7A":
+            return V.NOT_APPLICABLE, ["paid-up capital or turnover not entered, so MGT-7 is shown"]
+        return V.UNKNOWN, [
+            "paid-up capital or turnover is not entered; if the company is a small company "
+            f"(paid-up up to {SMALL_PAID_UP:,}, turnover up to {SMALL_TURNOVER:,}) file MGT-7A instead"
+        ]
+
+    if rule_code == "AOC-4-XBRL" and entity.kind == "company":
+        if entity.is_listed:
+            return V.APPLIES, ["a listed company"]
+        if paid_up is None and turnover is None:
+            return V.UNKNOWN, [
+                f"paid-up capital and turnover are not entered (XBRL applies from {XBRL_PAID_UP:,} "
+                f"paid-up or {XBRL_TURNOVER:,} turnover)"
+            ]
+        if (paid_up or 0) >= XBRL_PAID_UP or (turnover or 0) >= XBRL_TURNOVER:
+            return V.APPLIES, ["paid-up capital or turnover is at or above the XBRL threshold"]
+        if paid_up is None or turnover is None:
+            return V.UNKNOWN, ["one of paid-up capital and turnover is not entered"]
+        return V.NOT_APPLICABLE, ["paid-up capital and turnover are both below the XBRL thresholds"]
+
+    return None
+
+
+async def held_agm_date(
+    db: AsyncSession, entity: SecretarialEntity, period_end: date
+) -> date | None:
+    """The date the AGM for the year ending ``period_end`` was actually held, if it has been.
+
+    The first AGM held after the year closed, within fifteen months of it - late is still *that*
+    year's AGM, and a meeting inside the year belongs to the year before."""
+    rows = (
+        await db.execute(
+            select(SecretarialMeeting.held_at)
+            .where(
+                SecretarialMeeting.entity_id == entity.id,
+                SecretarialMeeting.meeting_type == "agm",
+                SecretarialMeeting.status.in_(_AGM_HELD_STATUSES),
+                SecretarialMeeting.held_at.is_not(None),
+            )
+            .order_by(SecretarialMeeting.held_at)
+        )
+    ).scalars().all()
+    limit = add_months(period_end, 15)
+    for held_at in rows:
+        d = held_at.date()
+        if period_end < d <= limit:
+            return d
+    return None
+
+
+async def refresh_for_agm(db: AsyncSession, user: CurrentUser, meeting: SecretarialMeeting) -> int:
+    """An AGM has just been held: move the AGM-linked deadlines of its year onto the real date.
+
+    Reuses the sweep, which only touches rows nobody has started, so work in progress keeps its date.
+    Returns the number of rows refreshed."""
+    if meeting.meeting_type != "agm" or meeting.held_at is None:
+        return 0
+    entity = await db.get(SecretarialEntity, meeting.entity_id)
+    if entity is None:
+        return 0
+    held = meeting.held_at.date()
+    # The financial year that closed most recently before the meeting.
+    start, _ = fy_period(current_fy(held, entity.fy_end_mmdd), entity.fy_end_mmdd)
+    fy = current_fy(start - timedelta(days=1), entity.fy_end_mmdd)
+    result = await generate_calendar(db, GenerateCalendarIn(fy=fy, entity_id=entity.id), user)
+    return result.items_refreshed
+
 
 # Statuses the sweep is allowed to move automatically. Anything a human has picked
 # up (in_progress, pending_review, filed…) is left alone.
@@ -115,10 +230,18 @@ async def generate_calendar(
             )
         }
 
+        agm_held_on = await held_agm_date(db, entity, period_end)
+
         for rule in rules:
+            if rule.code in events_service.EVENT_ONLY_CODES:
+                # Raised when the event happens (events.py), not by the year turning.
+                continue
             verdict, reasons = applicability_engine.evaluate(
                 rule.applicability, predicate_context
             )
+            override = size_verdict(rule.code, entity, facts or {})
+            if override is not None:
+                verdict, reasons = override
             if verdict == applicability_engine.Verdict.NOT_APPLICABLE:
                 stale = existing.get(rule.code)
                 if stale is not None and (stale.notes or "").startswith(UNDECIDED_NOTE):
@@ -148,6 +271,7 @@ async def generate_calendar(
                 period_start=period_start,
                 period_end=period_end,
                 is_first_fy=is_first_fy,
+                agm_held_on=agm_held_on,
             )
             if due_on is None:
                 # Event-based rules are created when the event is captured, not here.

@@ -99,6 +99,9 @@ async def ensure_bootstrap(
     )
     db.add(entity)
     await db.flush()
+    from app.services.secretarial import events
+
+    await events.on_entity_created(db, user, entity)
     await log_audit(
         db,
         doctype=_DOCTYPE,
@@ -170,10 +173,17 @@ async def update_entity(
     _validate_identifiers(payload, entity.kind)
     before = serialize_document(entity)
 
+    office_before = dict(entity.registered_office or {})
     for field, value in payload.model_dump(exclude_unset=True).items():
         setattr(entity, field, value)
     entity.modified_by = user.id
     await db.flush()
+    if office_before and dict(entity.registered_office or {}) != office_before:
+        # An address typed for the first time is not a change of office; moving one is, and INC-22
+        # falls due thirty days after the move.
+        from app.services.secretarial import events
+
+        await events.on_registered_office_change(db, user, entity)
     await log_audit(
         db,
         doctype=_DOCTYPE,

@@ -225,7 +225,10 @@ async def test_an_esop_grant_raises_no_return_of_allotment(ctx):
 
     assert "esop_grant" not in _ALLOTMENT_FILINGS
     assert "dividend" not in _ALLOTMENT_FILINGS
-    assert "buyback" not in _ALLOTMENT_FILINGS
+    # A buy-back is not an allotment either - it never raises PAS-3 - but completing one starts
+    # its own returns: SH-11 within thirty days and SH-15 within seven.
+    assert _ALLOTMENT_FILINGS["buyback"] == ("SH-11", "SH-15")
+    assert "PAS-3" not in _ALLOTMENT_FILINGS["buyback"]
     assert _ALLOTMENT_FILINGS["right_issue"] == ("PAS-3",)
     # A preferential allotment rests on a special resolution, so s.117(3)(a) applies
     # on top of the return of allotment.

@@ -91,6 +91,10 @@ async def record(
 
     # Cross-references must belong to the same entity, or the chain is a fiction.
     await _assert_same_entity(db, entity_id, meeting_id, circular_id, document_id)
+    await _refuse_duplicate(
+        db, entity_id, form_code=form_code, fy=fy, srn=srn, status=status,
+        compliance_item_id=compliance_item_id, capital_event_id=capital_event_id,
+    )
 
     # Recording a *submitted* filing is what closes a statutory obligation on the
     # record, so it is gated where a firm has asked for a second signature. A
@@ -151,6 +155,54 @@ async def record(
     return filing
 
 
+async def _refuse_duplicate(
+    db: AsyncSession,
+    entity_id: uuid.UUID,
+    *,
+    form_code: str,
+    fy: str | None,
+    srn: str | None,
+    status: str,
+    compliance_item_id: uuid.UUID | None,
+    capital_event_id: uuid.UUID | None,
+    exclude_id: uuid.UUID | None = None,
+) -> None:
+    """Refuse recording the same submission twice.
+
+    Two checks, both about a *submitted* filing: the same SRN recorded again for the entity, or a
+    second submitted record against a calendar row that a filed/approved one already closed (a
+    rejected or resubmission record in between lets it be filed again). A ``prepared`` row is only a
+    reminder and is never refused here, so the capital path's drafts are unaffected."""
+    if status == "prepared":
+        return
+    if srn:
+        stmt = select(SecretarialFiling.id).where(
+            SecretarialFiling.entity_id == entity_id, SecretarialFiling.srn == srn
+        )
+        if exclude_id:
+            stmt = stmt.where(SecretarialFiling.id != exclude_id)
+        if await db.scalar(stmt):
+            raise ValidationError(
+                f"A filing with SRN {srn} is already recorded for this company. "
+                "Edit that record rather than adding a second.",
+                field="srn",
+            )
+    if compliance_item_id and status in ("filed", "approved"):
+        stmt = select(SecretarialFiling.srn).where(
+            SecretarialFiling.compliance_item_id == compliance_item_id,
+            SecretarialFiling.status.in_(("filed", "approved")),
+        )
+        if exclude_id:
+            stmt = stmt.where(SecretarialFiling.id != exclude_id)
+        other = await db.scalar(stmt)
+        if other is not None:
+            raise ValidationError(
+                f"{form_code} is already recorded as filed for this obligation (SRN {other}). "
+                "If the Registrar rejected it, mark that record rejected or resubmission first.",
+                field="compliance_item_id",
+            )
+
+
 async def _assert_same_entity(
     db: AsyncSession,
     entity_id: uuid.UUID,
@@ -199,6 +251,39 @@ async def _close_item(
     await db.flush()
 
 
+async def _reopen_item(
+    db: AsyncSession, item_id: uuid.UUID, filing: SecretarialFiling, user: CurrentUser
+) -> None:
+    """The Registrar did not take the filing: put the calendar row back to work.
+
+    Only a row this filing closed is reopened (its SRN matches), so a rejected *second* attempt can
+    never undo a first one that was approved. The row goes to ``in_progress`` — somebody is clearly on
+    it — or ``overdue`` when its date has passed, and the SRN it carried is cleared so the row does
+    not claim evidence it no longer has. The history keeps the reason."""
+    item = await db.get(SecretarialComplianceItem, item_id)
+    if item is None or item.company_id != filing.company_id:
+        return
+    if item.status not in ("filed", "completed") or (item.srn and item.srn != filing.srn):
+        return
+    previous = item.status
+    item.status = "overdue" if item.due_on < date.today() else "in_progress"
+    item.srn = None
+    item.filed_on = None
+    item.completed_on = None
+    item.modified_by = user.id
+    db.add(
+        SecretarialStatusHistory(
+            company_id=filing.company_id,
+            item_id=item.id,
+            from_status=previous,
+            to_status=item.status,
+            reason=f"{filing.form_code} SRN {filing.srn} was {filing.status} by the Registrar - reopened",
+            changed_by=user.id,
+        )
+    )
+    await db.flush()
+
+
 async def update_filing(
     db: AsyncSession, filing_id: uuid.UUID, values: dict[str, Any], user: CurrentUser
 ) -> SecretarialFiling:
@@ -213,6 +298,12 @@ async def update_filing(
             "A submitted filing needs its SRN and filing date", field="srn"
         )
 
+    await _refuse_duplicate(
+        db, filing.entity_id, form_code=filing.form_code, fy=filing.fy, srn=srn, status=target_status,
+        compliance_item_id=filing.compliance_item_id, capital_event_id=filing.capital_event_id,
+        exclude_id=filing.id,
+    )
+    previous_status = filing.status
     for field, value in values.items():
         if hasattr(filing, field):
             setattr(filing, field, value)
@@ -221,6 +312,12 @@ async def update_filing(
 
     if filing.compliance_item_id and filing.status in ("filed", "approved"):
         await _close_item(db, filing.compliance_item_id, filing, user)
+    elif (
+        filing.compliance_item_id
+        and filing.status in ("rejected", "resubmission")
+        and previous_status != filing.status
+    ):
+        await _reopen_item(db, filing.compliance_item_id, filing, user)
 
     await log_audit(
         db,

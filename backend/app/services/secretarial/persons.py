@@ -33,6 +33,7 @@ from app.schemas.secretarial import (
 )
 from app.services.audit import log_audit, serialize_document
 from app.services.pagination import paginate
+from app.services.secretarial import events
 from app.services.secretarial.common import accessible_entity_ids, enforce_entity_access, get_entity
 
 _PERSON_DOCTYPE = "Secretarial Person"
@@ -286,6 +287,9 @@ async def create_appointment(
     )
     db.add(appointment)
     await db.flush()
+    await events.on_appointment(db, user, entity, appointment, person.full_name, ceased=False)
+    if appointment.ceased_on is not None:
+        await events.on_appointment(db, user, entity, appointment, person.full_name, ceased=True)
     await log_audit(
         db,
         doctype=_APPOINTMENT_DOCTYPE,
@@ -312,10 +316,15 @@ async def update_appointment(
     if ceased and appointed and ceased < appointed:
         raise ValidationError("Cessation cannot precede appointment", field="ceased_on")
 
+    was_ceased = appointment.ceased_on is not None
     for field, value in data.items():
         setattr(appointment, field, value)
     appointment.modified_by = user.id
     await db.flush()
+    if appointment.ceased_on is not None and not was_ceased:
+        entity = await get_entity(db, appointment.entity_id, user.company_id)
+        person = await get_person(db, appointment.person_id, user.company_id)
+        await events.on_appointment(db, user, entity, appointment, person.full_name, ceased=True)
     await log_audit(
         db,
         doctype=_APPOINTMENT_DOCTYPE,
@@ -346,6 +355,9 @@ async def cease_appointment(
     appointment.cessation_reason = payload.cessation_reason
     appointment.modified_by = user.id
     await db.flush()
+    entity = await get_entity(db, appointment.entity_id, user.company_id)
+    person = await get_person(db, appointment.person_id, user.company_id)
+    await events.on_appointment(db, user, entity, appointment, person.full_name, ceased=True)
     await log_audit(
         db,
         doctype=_APPOINTMENT_DOCTYPE,

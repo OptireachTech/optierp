@@ -5,6 +5,7 @@ from datetime import date
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.permissions import require_permission
@@ -20,6 +21,9 @@ from app.schemas.secretarial import (
 )
 from app.services.secretarial import compliance as service
 from app.services.secretarial import content as content_service
+from app.services.secretarial import events as events_service
+from app.services.secretarial import filing_pack
+from app.services.secretarial.common import get_entity
 
 router = APIRouter(prefix="/secretarial/compliance", tags=["secretarial: compliance"])
 
@@ -184,3 +188,73 @@ async def refresh_statuses(
     assert current_user.company_id is not None
     changed = await service.refresh_statuses(db, current_user.company_id)
     return {"updated": changed}
+
+
+class EventItemIn(BaseModel):
+    entity_id: uuid.UUID
+    rule_code: str = Field(max_length=40)
+    event_on: date
+    detail: str | None = Field(default=None, max_length=140)
+
+
+@router.get(
+    "/event-rules",
+    summary="The obligations that fall due because something happened",
+    description="DIR-12, INC-22, MGT-14, CHG-1/4, SH-7, BEN-2, ADT-1, INC-28 and the first board "
+    "meeting: each with the statutory window and the section that sets it.",
+)
+async def event_rules(
+    current_user: Annotated[CurrentUser, Depends(require_permission(ITEM_DOCTYPE, "read"))],
+) -> list[dict[str, object]]:
+    return [
+        {"code": code, "event": spec.label, "days": spec.days, "section": spec.section}
+        for code, spec in events_service.EVENT_RULES.items()
+    ]
+
+
+@router.post(
+    "/event-items",
+    response_model=ComplianceItemListItem,
+    status_code=201,
+    summary="Put an event-driven filing on the calendar",
+    description=(
+        "For an event the system cannot see for itself - a special resolution that must be filed "
+        "(MGT-14), an order of the Tribunal (INC-28). Appointments, office changes, charges, "
+        "beneficial-owner declarations and auditor appointments raise theirs automatically. "
+        "Refused with the reason if the rule is unpublished or does not apply to this company."
+    ),
+)
+async def create_event_item(
+    payload: EventItemIn,
+    current_user: Annotated[CurrentUser, Depends(require_permission(ITEM_DOCTYPE, "create"))],
+    db: Annotated[AsyncSession, Depends(get_tenant_db)],
+) -> ComplianceItemListItem:
+    assert current_user.company_id is not None
+    entity = await get_entity(db, payload.entity_id, current_user.company_id)
+    item = await events_service.raise_event_item(
+        db, current_user, entity, payload.rule_code, event_on=payload.event_on,
+        source_id=None, detail=payload.detail, strict=True,
+    )
+    assert item is not None
+    await db.commit()
+    out = ComplianceItemListItem.model_validate(item)
+    out.days_to_due = (item.due_on - date.today()).days
+    return out
+
+
+@router.get(
+    "/items/{item_id}/filing-pack",
+    summary="Everything to hand when filing this on the MCA portal",
+    description=(
+        "The company's details, the people who sign, the authority behind the filing, the "
+        "attachments the form asks for, and what is still missing - in the order the portal "
+        "asks. Nothing is submitted; the filer signs and pays on the portal."
+    ),
+)
+async def item_filing_pack(
+    item_id: uuid.UUID,
+    current_user: Annotated[CurrentUser, Depends(require_permission(ITEM_DOCTYPE, "read"))],
+    db: Annotated[AsyncSession, Depends(get_tenant_db)],
+) -> dict[str, object]:
+    assert current_user.company_id is not None
+    return await filing_pack.build_for_item(db, item_id, current_user.company_id)

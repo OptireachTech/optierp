@@ -188,7 +188,7 @@ and a **practice** (a CS firm keeping many clients' records). Same screens; a pr
 - **Audit trail:** Reviewer name, credential and date are kept on every published rule.
 - **Example:** A new client is onboarded; before the first calendar is generated the CS reads the 33 rules and publishes them under their own name.
 - **Demo it:** As Rahul open Setup → Statutory content review. Say plainly that the demo data is published under a placeholder ("Demo Reviewer — NOT a real sign-off", `ACS 00000`) and that a real deployment needs a real signatory.
-- **Status:** Partial. The screen handles the **rules**. Templates go through the same gate via the system's interface, but no screen for approving them was found in this review; the demo seed publishes them.
+- **Status:** Built (updated 2026-12-23). A second tab, **Document templates**, applies the same four-step gate to the 21 templates.
 - **Rules needing a second look before real use:** see [SECRETARIAL_EXPLAINED.md §6.4](SECRETARIAL_EXPLAINED.md#64-points-for-the-reviewing-company-secretary) — including that DIR-3 KYC may have changed.
 
 ---
@@ -251,10 +251,7 @@ and a **practice** (a CS firm keeping many clients' records). Same screens; a pr
 - **Audit trail:** Every status change is appended to the row's history with who, when and why; nothing is overwritten.
 - **Example:** For a March year-end: AGM 30 Sep; AOC-4 30 Oct; MGT-7 29 Nov; DIR-3 KYC 30 Sep; DPT-3 30 Jun.
 - **Demo it:** As Rahul, Working on → Riverdale → Compliance calendar, type `2025-26`, Apply.
-- **Status:** Partial — read carefully:
-  - **Only yearly obligations are scheduled.** Event-triggered ones — DIR-12 (director change), INC-22 (office change), MGT-14, CHG-1/4, SH-7, BEN-2, INC-28 and the first-board-meeting duty — exist as rules but do **not** create a row when the event happens. The one exception is capital: allotments prepare PAS-3 automatically ([D3](#d3-capital-events-and-pas-3-preparation)).
-  - **AGM-linked dates assume the AGM is held on the last permitted day.** AOC-4, MGT-7 and ADT-1 are counted from the date the AGM was *due*. If the AGM is held earlier, the real deadline is earlier, and the calendar does not move when you record the meeting.
-  - **ADT-1** is added every year; in practice it is needed only in a year when an auditor is appointed. The CS would waive it with a reason.
+- **Status:** Built (updated 2026-12-23). Event-driven filings are raised by the records that cause them: DIR-12 (director/KMP/secretary appointed or ceased), INC-22 (registered office changed), CHG-1/CHG-4 (charge created/satisfied), BEN-2 (significant-owner declaration), ADT-1 (auditor appointed), the first board meeting (company incorporated in the last 90 days) and SH-11/SH-15 (buy-back completed), plus PAS-3 from capital events. MGT-14, SH-7 and INC-28 are added from **Add event-driven filing**. When an AGM is marked held, AOC-4, MGT-7, the Board's report etc. move onto the real date. MGT-7 versus MGT-7A follows the small-company limits and AOC-4 XBRL follows listing and size; a missing figure gives *cannot tell*. **Still manual:** SH-7 and MGT-14 are not raised from a resolution automatically.
 
 ---
 
@@ -443,7 +440,7 @@ and a **practice** (a CS firm keeping many clients' records). Same screens; a pr
 - **Audit trail:** Creation and every change is logged; the calendar row's history says "MGT-7 filed under SRN …".
 - **Example:** MGT-7 is filed on the portal on 20 Nov; the CS records SRN and date; the calendar row closes itself.
 - **Demo it:** As Priya open Filings. DIR-12 shows a complete chain; MGT-14 shows a *visible gap* because no challan is attached.
-- **Status:** Partial. **Gaps:** (1) nothing stops the same form being recorded twice; (2) marking a filing *rejected* or *resubmission* does not reopen the calendar row that an earlier *filed* record closed; (3) the SRN is typed by a person — nothing reads it from the MCA.
+- **Status:** Built (updated 2026-12-23). The same SRN cannot be recorded twice, nor a second *filed* record on a row already closed; marking a filing *rejected* or *resubmission* reopens the row it had closed. A **Filing pack** on each calendar row lists the data, signatories and attachments for the portal. **Still true:** the SRN is typed by a person — nothing reads it from the MCA.
 
 ---
 

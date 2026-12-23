@@ -1181,8 +1181,13 @@ _ALLOTMENT_FILINGS: dict[str, tuple[str, ...]] = {
     # The exercise, not the grant: s.62(1)(b) confers a right to subscribe, and no
     # shares exist until somebody takes it up.
     "esop_exercise": ("PAS-3",),
-    # Deliberately absent: "esop_grant" (a grant is not an allotment), "buyback"
-    # (SH-11, a different flow entirely) and "dividend" (no allotment at all).
+    # A buy-back is completed rather than allotted, but the same "mark it done" step starts its
+    # returns: SH-11 (return of buy-back, s.68(10), thirty days from completion) and SH-15
+    # (certificate of extinguishment, s.68(7)-(9), seven days from the extinguishment).
+    "buyback": ("SH-11", "SH-15"),
+    # Deliberately absent: "esop_grant" (a grant is not an allotment) and "dividend" (no
+    # allotment at all). SH-7 follows an increase of authorised capital, which is its own
+    # resolution: raise it from the calendar's "event-driven filing" action.
 }
 
 # s.39(4): the return of allotment is due within thirty days of the allotment.
@@ -1190,6 +1195,8 @@ _PAS3_DAYS = 30
 # s.64(1): notice of alteration of share capital, within thirty days of the
 # resolution.
 _SH7_DAYS = 30
+# Per-form windows from the event; anything not listed is thirty days.
+_FILING_DAYS = {"SH-7": _SH7_DAYS, "SH-11": 30, "SH-15": 7}
 
 
 async def _prepare_triggered_filings(
@@ -1232,7 +1239,7 @@ async def _prepare_triggered_filings(
         )
         if existing is not None:
             continue
-        days = _SH7_DAYS if form_code == "SH-7" else _PAS3_DAYS
+        days = _FILING_DAYS.get(form_code, _PAS3_DAYS)
         await filings_service.record(
             db,
             user,
@@ -1249,7 +1256,8 @@ async def _prepare_triggered_filings(
             circular_id=event.circular_id,
             notes=(
                 f"Prepared automatically from {event.title}. "
-                f"Due within {days} days of allotment on {on.isoformat()}."
+                f"Due within {days} days of "
+                f"{'completion' if event.event_type == 'buyback' else 'allotment'} on {on.isoformat()}."
             ),
             commit=False,
         )

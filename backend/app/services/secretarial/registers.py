@@ -88,6 +88,18 @@ async def _get_row(db: AsyncSession, model: type, row_id: uuid.UUID, company_id:
     return row
 
 
+async def _raise_register_events(db: AsyncSession, user: CurrentUser, row: Any) -> None:
+    """A charge, a significant-owner declaration or an auditor's appointment puts a filing on the
+    calendar (events.py). Idempotent, so an edit that touches the same row again raises nothing new."""
+    entity_id = getattr(row, "entity_id", None)
+    if entity_id is None:
+        return
+    from app.services.secretarial import events
+
+    entity = await get_entity(db, entity_id, user.company_id)
+    await events.on_register_row(db, user, entity, row)
+
+
 async def create_row(
     db: AsyncSession, model: type, payload: Any, user: CurrentUser, *, commit: bool = True
 ) -> Any:
@@ -101,6 +113,7 @@ async def create_row(
     row = model(**data, company_id=user.company_id, owner=user.id, modified_by=user.id)
     db.add(row)
     await db.flush()
+    await _raise_register_events(db, user, row)
     await log_audit(
         db,
         doctype=REGISTER_DOCTYPES.get(model, model.__name__),
@@ -115,6 +128,44 @@ async def create_row(
     return row
 
 
+def _coerce(model: type, data: dict[str, Any]) -> dict[str, Any]:
+    """Turn JSON strings into the column's Python type.
+
+    The PATCH route takes a bare dict (one route serves nine registers), so a date arrives as
+    ``"2026-11-10"`` and the driver refuses it. Without this, editing any register row to set a date -
+    a charge satisfied, an auditor ceased - was a server error. Unknown keys and values that are
+    already the right type pass through untouched; a malformed value is a validation error, not a 500."""
+    import datetime as _dt
+    import decimal as _dec
+
+    columns = model.__table__.columns
+    out: dict[str, Any] = {}
+    for key, value in data.items():
+        col = columns.get(key)
+        if col is None or value is None or not isinstance(value, str):
+            out[key] = value
+            continue
+        try:
+            py = col.type.python_type
+        except NotImplementedError:
+            out[key] = value
+            continue
+        try:
+            if py is _dt.datetime:
+                out[key] = _dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
+            elif py is _dt.date:
+                out[key] = _dt.date.fromisoformat(value[:10])
+            elif py is _dec.Decimal:
+                out[key] = _dec.Decimal(value)
+            elif py is uuid.UUID:
+                out[key] = uuid.UUID(value)
+            else:
+                out[key] = value
+        except (ValueError, ArithmeticError) as exc:
+            raise ValidationError(f"'{value}' is not a valid value for {key.replace('_', ' ')}", field=key) from exc
+    return out
+
+
 async def update_row(
     db: AsyncSession, model: type, row_id: uuid.UUID, payload: Any, user: CurrentUser
 ) -> Any:
@@ -124,10 +175,12 @@ async def update_row(
     data = payload.model_dump(exclude_unset=True) if hasattr(payload, "model_dump") else dict(payload)
     data.pop("members", None)
     data.pop("entity_id", None)  # a register row never migrates between entities
+    data = _coerce(model, data)
     for field, value in data.items():
         setattr(row, field, value)
     row.modified_by = user.id
     await db.flush()
+    await _raise_register_events(db, user, row)
     await log_audit(
         db,
         doctype=REGISTER_DOCTYPES.get(model, model.__name__),

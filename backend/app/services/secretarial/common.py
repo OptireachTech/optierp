@@ -192,8 +192,13 @@ def compute_due_date(
     period_start: date,
     period_end: date,
     is_first_fy: bool = False,
+    agm_held_on: date | None = None,
 ) -> date | None:
     """Resolve a rule's ``due_formula`` into a concrete date.
+
+    ``agm_held_on`` is the date the AGM was actually held. Where it is known, AGM-linked
+    deadlines (AOC-4, MGT-7, ADT-1, the Board's report) count from it; otherwise from the
+    last date the Act allowed, which is the most the calendar can know in advance.
 
     Supported shapes (all optional keys combine, applied in this order):
 
@@ -211,7 +216,7 @@ def compute_due_date(
     if anchor_name == "fy_start":
         anchor = period_start
     elif anchor_name == "agm_due":
-        anchor = agm_due_date(period_end, is_first_fy=is_first_fy)
+        anchor = agm_held_on or agm_due_date(period_end, is_first_fy=is_first_fy)
     elif anchor_name == "fy_end":
         anchor = period_end
     else:

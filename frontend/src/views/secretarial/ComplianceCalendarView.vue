@@ -137,6 +137,86 @@ async function startWork(item: ComplianceItem): Promise<void> {
   }
 }
 
+// --- Event-driven filings --------------------------------------------------------
+// DIR-12, INC-22, CHG-1/4, BEN-2 and ADT-1 are raised by the records that cause them. The ones the
+// system cannot see for itself (a special resolution to be filed as MGT-14, an SH-7 after authorised
+// capital is raised, an order of the Tribunal) are added here.
+interface EventRule { code: string; event: string; days: number; section: string }
+const eventRules = ref<EventRule[]>([]);
+const eventOpen = ref(false);
+const eventForm = ref({ rule_code: "MGT-14", event_on: new Date().toISOString().slice(0, 10), detail: "" });
+
+async function openEvent(): Promise<void> {
+  eventOpen.value = !eventOpen.value;
+  if (eventOpen.value && !eventRules.value.length) {
+    eventRules.value = (await api.get<EventRule[]>("/secretarial/compliance/event-rules")).data;
+  }
+}
+
+async function addEvent(): Promise<void> {
+  error.value = null;
+  try {
+    await api.post("/secretarial/compliance/event-items", {
+      entity_id: store.entityId,
+      rule_code: eventForm.value.rule_code,
+      event_on: eventForm.value.event_on,
+      detail: eventForm.value.detail || null,
+    });
+    eventOpen.value = false;
+    eventForm.value.detail = "";
+    // The row lands in the year the event falls in, so show that year.
+    fy.value = fyOf(eventForm.value.event_on);
+    await load();
+  } catch (e) {
+    fail(e);
+  }
+}
+
+function fyOf(iso: string): string {
+  const d = new Date(iso);
+  const start = d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1;
+  return `${start}-${String(start + 1).slice(-2)}`;
+}
+
+// --- Filing pack -----------------------------------------------------------------
+// What to have beside you on the MCA portal. Nothing is submitted from here.
+interface Pack {
+  form: string; title: string; financial_year: string; due_on: string; reminder: string;
+  company: Record<string, string | null>;
+  signatories: { name: string; din: string | null; designation: string; email: string | null }[];
+  attachments: string[]; evidence_gaps: string[]; missing: string[]; ready: boolean;
+  after_filing: string[]; note: string | null;
+}
+const pack = ref<Pack | null>(null);
+
+async function openPack(item: ComplianceItem): Promise<void> {
+  error.value = null;
+  try {
+    pack.value = (await api.get<Pack>(`/secretarial/compliance/items/${item.id}/filing-pack`)).data;
+  } catch (e) {
+    fail(e);
+  }
+}
+
+function packText(p: Pack): string {
+  const c = p.company;
+  return [
+    `${p.form} — ${p.title} (FY ${p.financial_year}, due ${p.due_on})`,
+    "",
+    `Company: ${c.name}`, `CIN: ${c.cin ?? "—"}`, `Registered office: ${c.registered_office ?? "—"}`, `E-mail: ${c.email ?? "—"}`,
+    "",
+    "Signatories:", ...p.signatories.map((s) => `  ${s.name} — ${s.designation}${s.din ? ` (DIN ${s.din})` : ""}`),
+    "",
+    "Attach:", ...p.attachments.map((a) => `  [ ] ${a}`),
+    ...(p.missing.length ? ["", "Still missing:", ...p.missing.map((m) => `  - ${m}`)] : []),
+    "", "After filing:", ...p.after_filing.map((a) => `  - ${a}`),
+  ].join("\n");
+}
+
+async function copyPack(): Promise<void> {
+  if (pack.value) await navigator.clipboard.writeText(packText(pack.value));
+}
+
 (async () => {
   await store.load();
   await load();
@@ -180,12 +260,89 @@ async function startWork(item: ComplianceItem): Promise<void> {
         Apply
       </button>
       <button
+        class="rounded border border-gray-300 px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50"
+        title="Put on the calendar a filing that falls due because something happened"
+        @click="openEvent"
+      >
+        Add event-driven filing
+      </button>
+      <button
         class="rounded border border-blue-300 px-3 py-1.5 text-sm text-blue-700 hover:bg-blue-50"
         title="Safe to re-run: adds what's missing, corrects untouched due dates, never overwrites work in progress."
         @click="generate"
       >
         Generate for {{ fy }}
       </button>
+    </div>
+
+    <div v-if="eventOpen" class="mb-3 rounded border border-gray-200 bg-white p-3 text-sm">
+      <p class="mb-2 text-xs text-gray-500">
+        Appointments, office changes, charges, beneficial-owner declarations and auditor appointments
+        add their own filings. Use this for the rest.
+      </p>
+      <div class="flex flex-wrap items-end gap-2">
+        <div>
+          <label class="block text-xs text-gray-500">Filing</label>
+          <select v-model="eventForm.rule_code" class="rounded border border-gray-300 px-2 py-1.5 text-sm">
+            <option v-for="r in eventRules" :key="r.code" :value="r.code">
+              {{ r.code }} — within {{ r.days }} days of {{ r.event }}
+            </option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs text-gray-500">Date of the event</label>
+          <input v-model="eventForm.event_on" type="date" class="rounded border border-gray-300 px-2 py-1.5 text-sm" />
+        </div>
+        <div>
+          <label class="block text-xs text-gray-500">What happened (optional)</label>
+          <input v-model="eventForm.detail" class="w-64 rounded border border-gray-300 px-2 py-1.5 text-sm" />
+        </div>
+        <button class="rounded bg-gray-800 px-3 py-1.5 text-sm text-white hover:bg-gray-700" @click="addEvent">
+          Add to calendar
+        </button>
+      </div>
+    </div>
+
+    <div v-if="pack" class="mb-4 rounded-lg border border-blue-200 bg-white p-4 shadow-sm">
+      <div class="flex items-start justify-between gap-3">
+        <div>
+          <h2 class="text-base font-semibold text-gray-900">Filing pack — {{ pack.form }}</h2>
+          <p class="text-xs text-gray-500">{{ pack.title }} · FY {{ pack.financial_year }} · due {{ pack.due_on }}</p>
+        </div>
+        <div class="flex gap-2">
+          <button class="rounded border border-gray-300 px-2 py-1 text-xs" @click="copyPack">Copy as text</button>
+          <button class="rounded border border-gray-300 px-2 py-1 text-xs" @click="pack = null">Close</button>
+        </div>
+      </div>
+      <p
+        class="mt-2 rounded px-2 py-1 text-xs"
+        :class="pack.ready ? 'bg-green-50 text-green-800' : 'bg-amber-50 text-amber-800'"
+      >
+        {{ pack.ready ? "Everything the company record holds is in place." : "Still missing: " + pack.missing.join("; ") + "." }}
+      </p>
+      <div class="mt-3 grid gap-4 text-sm md:grid-cols-3">
+        <div>
+          <p class="text-xs font-semibold uppercase text-gray-400">Company</p>
+          <p>{{ pack.company.name }}</p>
+          <p class="text-xs text-gray-500">CIN {{ pack.company.cin || "—" }}</p>
+          <p class="text-xs text-gray-500">{{ pack.company.registered_office || "No registered office on record" }}</p>
+          <p class="text-xs text-gray-500">{{ pack.company.email || "No e-mail on record" }}</p>
+        </div>
+        <div>
+          <p class="text-xs font-semibold uppercase text-gray-400">Who signs</p>
+          <p v-for="s in pack.signatories" :key="s.name + s.designation" class="text-xs text-gray-700">
+            {{ s.name }} — {{ s.designation }}<span v-if="s.din"> · DIN {{ s.din }}</span>
+          </p>
+        </div>
+        <div>
+          <p class="text-xs font-semibold uppercase text-gray-400">Attach</p>
+          <p v-for="a in pack.attachments" :key="a" class="text-xs text-gray-700">☐ {{ a }}</p>
+        </div>
+      </div>
+      <p v-if="pack.evidence_gaps.length" class="mt-2 text-xs text-gray-500">
+        Evidence: {{ pack.evidence_gaps.join(" ") }}
+      </p>
+      <p class="mt-2 text-xs text-gray-500">{{ pack.reminder }}</p>
     </div>
 
     <div
@@ -255,6 +412,14 @@ async function startWork(item: ComplianceItem): Promise<void> {
                   @click="startWork(item)"
                 >
                   Start work
+                </button>
+                <button
+                  v-if="item.form_code && !['waived', 'not_applicable'].includes(item.status)"
+                  class="mr-2 rounded border border-gray-300 px-2 py-1 text-xs text-gray-700 hover:bg-gray-50"
+                  title="The data and attachments to have beside you on the MCA portal"
+                  @click="openPack(item)"
+                >
+                  Filing pack
                 </button>
                 <select
                   class="rounded border border-gray-300 px-1.5 py-1 text-xs"

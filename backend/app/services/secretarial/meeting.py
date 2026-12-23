@@ -572,6 +572,12 @@ async def transition(
         data_after=serialize_document(meeting),
     )
     await db.commit()
+    if target == "held" and meeting.meeting_type == "agm":
+        # The AGM-linked filings (AOC-4, MGT-7, the Board's report) count from the day it was
+        # actually held, not from the last day the Act allowed.
+        from app.services.secretarial import compliance as compliance_service
+
+        await compliance_service.refresh_for_agm(db, user, meeting)
     return meeting
 
 
