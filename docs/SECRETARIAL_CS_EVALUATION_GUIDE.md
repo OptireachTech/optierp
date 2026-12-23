@@ -10,8 +10,8 @@ This page is the short route through them.
 
 > **Verification status (2026-12-23).** The app was run on the local stack and 17 secretarial screens
 > loaded cleanly as Rahul and Priya; the demo data passes its 32 health checks; the new features have
-> automated tests (see §3). The full click-through of §2 was **not** re-done by hand; do the dry run in
-> §1 the day before.
+> automated tests (see §3). The §2 route was then clicked through by hand in a real browser on a scratch copy of the data and passed; do the dry run in
+> §1 the day before anyway. The fuller script is [SECRETARIAL_FULL_DEMO_GUIDE.md](SECRETARIAL_FULL_DEMO_GUIDE.md).
 
 ---
 
