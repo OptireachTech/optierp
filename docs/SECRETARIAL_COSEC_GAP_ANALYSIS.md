@@ -20,6 +20,26 @@ charges; borrowing register; director KYC; listing compliance (SEBI LODR); Sachi
 
 ---
 
+## Update 2026-12-23: the "Do next" items are built
+
+All eight were built and clicked through in a browser; automated tests cover the backend. What each turned out to be:
+
+| # | Item | Result |
+|---|---|---|
+| 1 | Annual review sheet | **Built.** *Annual review sheet* in the sidebar; Word and PDF; lists what looks wrong first |
+| 2 | Appointment wizard | **Built as a one-click bundle.** *Generate papers* on a director or KMP row: resolution, note to agenda, letter, **DIR-2 consent (new template)**, DIR-8, MBP-1. Not a six-step wizard: the record already holds the answers |
+| 3 | Meeting extras | **Built:** the usual agenda items, shorter-notice consent, one-page summary, all papers as one zip. *Correction to this analysis:* the attendance sheet and the shorter-notice template already existed. **Not built:** circulating the *draft agenda* to directors for comments |
+| 4 | Letterhead choice | **Built:** company / firm / blank, on PDF, Word, the review sheet and the meeting files. *Correction:* a company header already printed; the choice is what was missing |
+| 5 | Director KYC tracker | **Built:** one list across the practice; due date taken from the calendar row, not invented |
+| 6 | Rotation and KMP tenure lines | **Built:** *KMP vacancy* (six calendar months, s.203(4)) raised when a KMP leaves; *Retire by rotation* on the AGM calendar for public companies. Both ship as drafts until a named reviewer publishes them |
+| 7 | Year-end capital position | **Built:** shares at the close of a financial year with the year's movements and warnings where it can only be approximate |
+| 8 | Excel export | **Built:** the calendar and every register. *Correction:* registers already exported CSV |
+
+Found on the way and fixed: the **meeting page never listed the directors for attendance** (it read a paged
+response as a plain list), so attendance could not be recorded from the screen.
+
+---
+
 ## 1. Where we are already ahead (say this in the meeting)
 
 | Ours | Theirs |

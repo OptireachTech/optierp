@@ -7,7 +7,7 @@
 // each return trip a navigation problem.
 import { computed, ref, watch } from "vue";
 import { RouterLink } from "vue-router";
-import { api, openPdf } from "@/api/client";
+import { api, downloadFile, openPdf } from "@/api/client";
 import type { ErrorEnvelope, ListResponse } from "@/types/core";
 import type {
   AgendaItem,
@@ -84,9 +84,14 @@ async function loadAll(): Promise<void> {
     agenda.value = (await api.get<AgendaItem[]>(`/secretarial/meetings/${props.id}/agenda`)).data;
     attendance.value = (await api.get<Attendance[]>(`/secretarial/meetings/${props.id}/attendance`)).data;
 
+    // The endpoint returns a page ({ items }), not a bare array; reading it as an array left
+    // the attendance panel permanently empty.
     appointments.value = (
-      await api.get<Appointment[]>(`/secretarial/entities/${meeting.value.entity_id}/appointments`)
-    ).data;
+      await api.get<ListResponse<Appointment>>(
+        `/secretarial/entities/${meeting.value.entity_id}/appointments`,
+        { params: { page_size: 200 } },
+      )
+    ).data.items;
 
     documents.value = (
       await api.get<ListResponse<SecretarialDocument>>("/secretarial/documents", {
@@ -181,6 +186,55 @@ async function saveAttendance(): Promise<void> {
     ).data;
     panel.value = (await api.get(`/secretarial/meetings/${props.id}/compliance`)).data;
     meeting.value = (await api.get<Meeting>(`/secretarial/meetings/${props.id}`)).data;
+  } catch (e) {
+    fail(e);
+  } finally {
+    busy.value = "";
+  }
+}
+
+const letterhead = ref("company");
+const suggestedNote = ref("");
+
+async function suggestItems(): Promise<void> {
+  busy.value = "suggest";
+  error.value = null;
+  suggestedNote.value = "";
+  try {
+    const added = (await api.post<AgendaItem[]>(`/secretarial/meetings/${props.id}/suggest-agenda`, {})).data;
+    suggestedNote.value = added.length
+      ? `Added ${added.length} usual item(s). Delete any that do not apply.`
+      : "Nothing to add: the usual items are already there.";
+    await loadAll();
+  } catch (e) {
+    fail(e);
+  } finally {
+    busy.value = "";
+  }
+}
+
+async function shorterNoticeConsent(): Promise<void> {
+  busy.value = "consent";
+  error.value = null;
+  try {
+    await api.post(`/secretarial/meetings/${props.id}/shorter-notice-consent`, {});
+    await loadAll();
+  } catch (e) {
+    fail(e);
+  } finally {
+    busy.value = "";
+  }
+}
+
+async function getFile(kind: "summary" | "zip"): Promise<void> {
+  busy.value = kind;
+  error.value = null;
+  try {
+    if (kind === "summary") {
+      await downloadFile(`/secretarial/meetings/${props.id}/summary?fmt=docx&letterhead=${letterhead.value}`, "meeting-summary.docx");
+    } else {
+      await downloadFile(`/secretarial/meetings/${props.id}/papers.zip?letterhead=${letterhead.value}`, "meeting-papers.zip");
+    }
   } catch (e) {
     fail(e);
   } finally {
@@ -330,6 +384,14 @@ watch(() => props.id, loadAll, { immediate: true });
         <div class="mb-3 flex items-center justify-between">
           <h2 class="text-sm font-semibold text-gray-900">Agenda</h2>
           <div class="flex gap-2">
+            <button
+              class="text-xs text-blue-600 hover:underline disabled:opacity-50"
+              :disabled="busy !== ''"
+              title="Adds what normally belongs on this kind of meeting (saves the agenda first; unsaved edits are not kept)"
+              @click="suggestItems"
+            >
+              {{ busy === "suggest" ? "Adding…" : "Add the usual items" }}
+            </button>
             <button class="text-xs text-blue-600 hover:underline" @click="addAgendaRow">+ Add item</button>
             <button
               class="rounded bg-gray-900 px-2 py-1 text-xs text-white disabled:opacity-50"
@@ -341,6 +403,7 @@ watch(() => props.id, loadAll, { immediate: true });
           </div>
         </div>
 
+        <p v-if="suggestedNote" class="mb-2 rounded bg-blue-50 px-2 py-1 text-xs text-blue-800">{{ suggestedNote }}</p>
         <p v-if="!draftAgenda.length" class="py-6 text-center text-sm text-gray-400">
           No items yet. The notice, minutes and attendance sheet all render from this list.
         </p>
@@ -433,7 +496,35 @@ watch(() => props.id, loadAll, { immediate: true });
             what keeps their wording and numbering identical.
           </p>
         </div>
-        <div class="flex gap-2">
+        <div class="flex flex-wrap items-center gap-2">
+          <select v-model="letterhead" class="rounded border border-gray-300 px-2 py-1.5 text-xs" title="Letterhead on the Word files">
+            <option value="company">Company letterhead</option>
+            <option value="firm">Firm letterhead</option>
+            <option value="none">Blank letterhead</option>
+          </select>
+          <button
+            class="rounded border border-gray-300 px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+            :disabled="busy !== ''"
+            title="Consent of the directors to a meeting called at less than seven clear days' notice"
+            @click="shorterNoticeConsent"
+          >
+            Shorter-notice consent
+          </button>
+          <button
+            class="rounded border border-gray-300 px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+            :disabled="busy !== ''"
+            @click="getFile('summary')"
+          >
+            One-page summary
+          </button>
+          <button
+            class="rounded border border-gray-300 px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+            :disabled="busy !== '' || !documents.length"
+            title="Every paper as Word, plus the summary, in one zip"
+            @click="getFile('zip')"
+          >
+            All papers (zip)
+          </button>
           <button
             class="rounded border border-gray-300 px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-50"
             :disabled="busy !== ''"

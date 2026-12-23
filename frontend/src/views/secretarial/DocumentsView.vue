@@ -116,6 +116,9 @@ async function preview(doc: SecretarialDocument): Promise<void> {
   }
 }
 
+// Which header the page carries: the company's own, the firm's, or blank for pre-printed paper.
+const letterhead = ref("company");
+
 async function word(doc: SecretarialDocument): Promise<void> {
   // A PDF is a picture of a document; minutes get marked up by the chairman and a
   // resolution gets a clause added in the room. Same block tree, same numbering,
@@ -126,7 +129,7 @@ async function word(doc: SecretarialDocument): Promise<void> {
   busy.value = doc.id;
   try {
     await downloadFile(
-      `/secretarial/documents/${doc.id}/download?fmt=docx`,
+      `/secretarial/documents/${doc.id}/download?fmt=docx&letterhead=${letterhead.value}`,
       `${slug}${stamp ? `-${stamp}` : ""}.docx`,
     );
   } catch (e) {
@@ -197,6 +200,14 @@ store.load().then(load);
           Resolutions, notices, minutes and letters, generated from reviewed templates. Each one
           keeps the inputs it was made from, so it re-renders identically years later.
         </p>
+      </div>
+      <div class="ml-auto">
+        <label class="block text-xs text-gray-500">Letterhead on PDF and Word</label>
+        <select v-model="letterhead" class="rounded border border-gray-300 px-2 py-1.5 text-sm">
+          <option value="company">The company's</option>
+          <option value="firm">Our firm's</option>
+          <option value="none">Blank (pre-printed paper)</option>
+        </select>
       </div>
       <button
         class="rounded bg-gray-900 px-3 py-2 text-sm font-medium text-white hover:bg-gray-800"
@@ -310,7 +321,7 @@ store.load().then(load);
                 <button class="text-blue-600 hover:underline" @click="preview(d)">Preview</button>
                 <button
                   class="ml-3 text-blue-600 hover:underline"
-                  @click="openPdf(`/secretarial/documents/${d.id}/download?fmt=pdf`)"
+                  @click="openPdf(`/secretarial/documents/${d.id}/download?fmt=pdf&letterhead=${letterhead}`)"
                 >
                   PDF
                 </button>

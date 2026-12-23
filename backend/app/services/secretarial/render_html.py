@@ -123,6 +123,8 @@ def render_html(
     pack_code: str | None = None,
     pack_version: int | None = None,
     watermark: str | None = None,
+    letterhead: str = "company",
+    firm_name: str | None = None,
 ) -> str:
     """Assemble the full page. ``watermark`` marks anything not yet issued."""
     return render_print_format(
@@ -138,6 +140,8 @@ def render_html(
             "blocks": blocks,
             "render_block": render_block,
             "watermark": watermark,
+            "letterhead": letterhead,
+            "firm_name": firm_name,
             # `generated_on` is injected by render_print_format itself — passing it
             # here too is a duplicate-keyword TypeError, not an override.
         },

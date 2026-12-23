@@ -1694,3 +1694,75 @@ async def cap_table(
         ),
         "notes": notes,
     }
+
+
+async def position_as_on(db: AsyncSession, entity: SecretarialEntity, fy: str) -> dict[str, Any]:
+    """Shares in issue at the close of a financial year, and what moved during it.
+
+    This is what MGT-7 reports. The register shows *today's* position, so the year-end figure
+    is worked back from it by taking off allotments made after the year closed. Events that
+    cannot be reversed that way (a buy-back or a share split after the year end) are listed as
+    warnings instead of being quietly ignored: a closing figure that looks exact and is not is
+    worse than one that says it is approximate.
+    """
+    from app.services.secretarial.common import fy_period
+
+    start, end = fy_period(fy, entity.fy_end_mmdd)
+    today = await cap_table(db, entity)
+    total_now = Decimal(today["total_shares"] or 0)
+
+    events = list(
+        (
+            await db.execute(
+                select(SecretarialCapitalEvent).where(
+                    SecretarialCapitalEvent.entity_id == entity.id,
+                    SecretarialCapitalEvent.status == "allotted",
+                )
+            )
+        ).scalars()
+    )
+
+    def allotted_on(e: SecretarialCapitalEvent) -> date | None:
+        return e.allotted_on
+
+    after = [e for e in events if allotted_on(e) and allotted_on(e) > end and e.event_type != "buyback"]
+    during = [e for e in events if allotted_on(e) and start <= allotted_on(e) <= end]
+    allotted_after = sum((Decimal(e.shares_allotted or 0) for e in after), Decimal(0))
+    allotted_during = sum(
+        (Decimal(e.shares_allotted or 0) for e in during if e.event_type != "buyback"), Decimal(0)
+    )
+    bought_back_during = sum(
+        (Decimal(e.shares_allotted or 0) for e in during if e.event_type == "buyback"), Decimal(0)
+    )
+
+    warnings: list[str] = []
+    if any(e.event_type == "buyback" and allotted_on(e) and allotted_on(e) > end for e in events):
+        warnings.append("A buy-back was completed after the year end; its shares are not added back, so the closing figure may be low.")
+    if today["source"] == "opening":
+        warnings.append("No share certificates are issued, so this rests on the declared opening holdings.")
+    today_date = date.today()
+    if end >= today_date:
+        warnings.append("The year has not closed; the closing figure is today's position.")
+
+    closing = max(total_now - allotted_after, Decimal(0))
+    return {
+        "entity_id": entity.id,
+        "fy": fy,
+        "period_start": start,
+        "period_end": end,
+        "opening_shares": closing - allotted_during + bought_back_during,
+        "allotted_in_year": allotted_during,
+        "bought_back_in_year": bought_back_during,
+        "closing_shares": closing,
+        "events": [
+            {
+                "type": e.event_type,
+                "title": e.title,
+                "date": allotted_on(e),
+                "shares": e.shares_allotted,
+            }
+            for e in sorted(during, key=lambda e: allotted_on(e) or start)
+        ],
+        "source": today["source"],
+        "warnings": warnings,
+    }

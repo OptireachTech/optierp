@@ -7,11 +7,13 @@ Setup, logins, evaluator accounts and the honest "not built" list are in
 [SECRETARIAL_CS_EVALUATION_GUIDE.md](SECRETARIAL_CS_EVALUATION_GUIDE.md); per-feature cards are in
 [SECRETARIAL_FEATURE_INVENTORY.md](SECRETARIAL_FEATURE_INVENTORY.md). This page is the script.
 
-> **Verification (2026-12-23).** Parts 1–6 and 8 below were clicked through by hand in a real browser on a
-> scratch copy of the demo data (roster, calendar, figures, approvals, hand-over, My CS, Word export, DIR-12
-> + filing pack, add-event filing). The newest event filings (SH-7, SH-8/SH-9, MGT-14 from minutes, INC-22
-> correction tick) are covered by automated tests (88 secretarial integration tests pass) but were **not**
-> clicked through in the browser: do them once yourself before showing them (marked ⚠ below).
+> **Verification (2026-12-23).** Parts 1–6 and 8 were clicked through by hand in a real browser on a scratch
+> copy of the demo data (roster, calendar, figures, approvals, hand-over, My CS, Word export, DIR-12 + filing
+> pack, add-event filing). The second round of additions, marked **NEW**, were also clicked through in the
+> browser (annual review sheet, calendar and register Excel, appointment papers, Director KYC, the usual agenda
+> items, shorter-notice consent, meeting summary and zip, letterhead choice, year-end share position). The
+> event filings SH-7, SH-8/SH-9, MGT-14 from minutes, KMP-vacancy and the INC-22 correction tick are covered by
+> automated tests only (marked ⚠): do them once yourself before showing them.
 
 ---
 
@@ -20,6 +22,11 @@ Setup, logins, evaluator accounts and the honest "not built" list are in
 1. Stop Docker's backend if running (it shadows port 8000 with an older database). Start the stack:
    `.\dev.cmd start`. Open **http://127.0.0.1:5173** — never `localhost`.
 2. `cd backend && python -m scripts.check_secretarial_demo` → expect **32 of 32**.
+   **NEW content needs publishing once.** Three items were added after the demo data was first built (the DIR-2
+   consent template and the *KMP vacancy* and *Retire by rotation* rules). Run
+   `python -m scripts.seed` (adds them as drafts), then
+   `python -m scripts.publish_secretarial_content --reviewer-name "Demo Reviewer - NOT a real sign-off" --reviewer-credential "ACS 00000"`.
+   Without that, **Generate papers** says the DIR-2 template is not published and skips it.
 3. Mailbox at http://127.0.0.1:8025 must be up (director link and reminder emails).
 4. Three browser profiles: **Rahul** (CS firm), **Priya** (business owner, Mango), **Meera** (second CS).
    Open every screen once; the first load is slow. After sign-in you land on the module launcher: click **Secretarial**.
@@ -71,8 +78,17 @@ The story throughout: *a CS firm runs many companies, and nothing slips.*
 5. **What applies to this company**: the rule outcome, including MGT-7 vs MGT-7A (small-company limits) and
    AOC-4 XBRL. (⚠ A company that appears in **Group structure** as holding/subsidiary is never treated as small.)
 6. **Reminders**: who is told, and when, before a due date.
+7. **NEW — Annual review sheet** (sidebar), year `2025-26` → **Show**: one page of the year's facts — company,
+   figures, directors, auditors, members, capital, charges, meetings held, the year's filings and *everything
+   that happened in date order* — with **Check before you draft** at the top (fewer than four board meetings,
+   a gap over 120 days, no AGM, no auditor, no figures, an overdue filing). **Word** or **PDF**, on the
+   company's letterhead, yours, or blank for pre-printed paper.
+8. **NEW — Excel** on the calendar (and **Export Excel** on any register): the rows you see, as a sheet for a
+   partner, a CFO or an auditor.
 
 **Say:** "A missing number gives *cannot tell*, never *exempt*. Dates move with the company, not a template."
+For the review sheet: "The same facts feed the Board's report, the AGM notice, MGT-7 and AOC-4. It reads the
+registers and stores nothing, so it cannot disagree with them."
 
 ## Part 3 — Event-driven filings (5 min) · Rahul → Riverdale (✎ adds data)
 
@@ -83,10 +99,14 @@ Most CS software lists only yearly filings. Here the records that cause a filing
 3. Press **Filing pack** on that row: company details, who signs (with DIN), attachments the form asks for,
    what is still missing, what to do after filing. **Copy as text**. Nothing is submitted.
 4. **Add event-driven filing** panel: pick MGT-14, **Add to calendar**.
+5. **NEW — Directors & KMP → Generate papers** on that director: Board resolution, note to agenda, letter of
+   appointment, **DIR-2 consent**, **DIR-8** and **MBP-1**, all from the one record so name, DIN and date cannot
+   differ. They land in the Document library. A template not yet published is listed as *not made*; the rest are made.
 
 What else raises a row by itself: INC-22 (office moved), CHG-1/CHG-4 (charge created/satisfied), BEN-2
 (significant owner), ADT-1 (auditor appointed, 15 days), first board meeting (new company), SH-11/SH-15 (buy-back done).
-⚠ Also automatic: SH-7 (approving an *Increase of authorised capital*), SH-9/SH-8 (approving a buy-back, due
+⚠ **NEW** — a KMP (CFO, CS…) leaving starts a **six-month** clock to fill the post (s.203(4)); public companies
+get a *Directors retiring by rotation* line on the AGM calendar (s.152(6)). Also automatic: SH-7 (approving an *Increase of authorised capital*), SH-9/SH-8 (approving a buy-back, due
 before the offer letter), MGT-14 (for each *special* resolution in signed minutes).
 
 **Say:** "It never files for you. It tells you the filing exists, when it is due and what to attach. Ordinary
@@ -109,13 +129,19 @@ checker is never the maker — even with every permission."
 
 1. **Meetings**: a signed board meeting shows its **minute-book entry number and page** (board and general
    books are separate; numbers are taken only on signing, so drafts never burn one).
-2. A board meeting with only 3 days' notice → **Mark scheduled** is refused.
+2. A board meeting with only 3 days' notice → **Mark scheduled** is refused. **NEW — Shorter-notice consent**
+   drafts the directors' consent for a meeting called at short notice.
+   **NEW — Add the usual items** (agenda): confirmation of the previous minutes; at the first board meeting of the
+   year the MBP-1 and DIR-8 items; for an AGM the financial statements and auditor items. Press it twice: it adds
+   nothing the second time. They are suggestions; delete any that do not apply.
 3. **Who has opened the papers**: viewed / acknowledged per director, with a CSV for evidence. The mailbox shows
    the director link email.
 4. **Circular resolutions**: *Approval of financial statements* is blocked (meeting-only); *Interior consultant*
    passes and is ratified.
 5. **Document library**: open a document → **Word** (PDF needs native libraries not present on bare Windows).
-   Same numbered agenda in notice and minutes.
+   Same numbered agenda in notice and minutes. **NEW** — the **Letterhead** choice (company / firm / blank).
+   On a meeting: **Generate pack**, then **One-page summary** (who attended, each item's outcome, the minute-book
+   entry, papers on file) and **All papers (zip)** (every paper as Word plus the summary).
 6. **Certified true copies**: issued with supersession.
 7. **Filings**: the **evidence chain** (resolution → document → SRN → challan) with one visible gap.
    (⚠ Mark a filing *rejected*: the calendar row reopens. The same SRN twice is refused.)
@@ -128,8 +154,10 @@ checker is never the maker — even with every permission."
 2. A transfer: the register realigns; reversing needs approval if switched on.
 3. **Capital events**: ESOP exercise → **PAS-3** prepared. (⚠ A new event type, *Increase of authorised
    capital*, raises SH-7 on approval; a *Buy-back* raises SH-9/SH-8 on approval and SH-11/SH-15 when completed.)
-4. **Dividend check** before declaring.
-5. **Loans & investments**: s.186 headroom refuses an over-limit loan.
+4. **NEW — Position at the close of financial year** (top of the page): shares in issue on 31 March, what was
+   allotted in the year, with warnings where the figure can only be approximate. It is the number MGT-7 reports.
+5. **Dividend check** before declaring.
+6. **Loans & investments**: s.186 headroom refuses an over-limit loan.
 
 **Say:** "The system prepares the paperwork and checks limits. It does not decide for you."
 
@@ -138,6 +166,9 @@ checker is never the maker — even with every permission."
 **Directors & KMP, Members, Committees, Group structure, Related parties, Beneficial owners, Auditors, Charges,
 DSC register.** Show one row edited with a date (a charge satisfied) → CHG-4 appears in the calendar.
 Show **DSC register** expiry reminders.
+**NEW — Director KYC** (Registers): every serving director once across the whole practice, the companies they sit
+on, KYC status, last verified, and the due date from the calendar. Filter by status; search by name, DIN, email or
+company; **Mark verified**.
 
 ## Part 8 — Handing a client over, and the owner's view (6 min) · ✎ do last
 

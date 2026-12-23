@@ -4,7 +4,7 @@ import uuid
 from datetime import date
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -23,6 +23,7 @@ from app.services.secretarial import compliance as service
 from app.services.secretarial import content as content_service
 from app.services.secretarial import events as events_service
 from app.services.secretarial import filing_pack
+from app.services.secretarial import review_sheet as review_sheet_service
 from app.services.secretarial.common import get_entity
 
 router = APIRouter(prefix="/secretarial/compliance", tags=["secretarial: compliance"])
@@ -207,7 +208,7 @@ async def event_rules(
     current_user: Annotated[CurrentUser, Depends(require_permission(ITEM_DOCTYPE, "read"))],
 ) -> list[dict[str, object]]:
     return [
-        {"code": code, "event": spec.label, "days": spec.days, "section": spec.section}
+        {"code": code, "event": spec.label, "days": spec.days, "months": spec.months, "section": spec.section}
         for code, spec in events_service.EVENT_RULES.items()
     ]
 
@@ -258,3 +259,105 @@ async def item_filing_pack(
 ) -> dict[str, object]:
     assert current_user.company_id is not None
     return await filing_pack.build_for_item(db, item_id, current_user.company_id)
+
+
+# --- Annual filing review sheet ------------------------------------------------------
+
+
+@router.get(
+    "/review-sheet",
+    summary="The annual filing review sheet",
+    description=(
+        "One financial year of one entity's facts - company, directors, auditors, members, "
+        "capital movements, charges, meetings held, deadlines and the year's events - in one "
+        "place, with a list of what looks wrong. Read from the registers, never stored, so it "
+        "cannot disagree with them."
+    ),
+)
+async def review_sheet(
+    entity_id: uuid.UUID,
+    fy: Annotated[str, Query(pattern=r"^\d{4}-\d{2}$")],
+    current_user: Annotated[CurrentUser, Depends(require_permission(ITEM_DOCTYPE, "read"))],
+    db: Annotated[AsyncSession, Depends(get_tenant_db)],
+) -> dict[str, object]:
+    assert current_user.company_id is not None
+    return await review_sheet_service.build(db, entity_id, current_user.company_id, fy)
+
+
+@router.get(
+    "/review-sheet/download",
+    summary="Download the review sheet as Word or PDF",
+)
+async def review_sheet_download(
+    entity_id: uuid.UUID,
+    fy: Annotated[str, Query(pattern=r"^\d{4}-\d{2}$")],
+    current_user: Annotated[CurrentUser, Depends(require_permission(ITEM_DOCTYPE, "read"))],
+    db: Annotated[AsyncSession, Depends(get_tenant_db)],
+    fmt: Annotated[str, Query(pattern="^(pdf|docx)$")] = "docx",
+    letterhead: Annotated[str, Query(pattern="^(company|firm|none)$")] = "company",
+) -> Response:
+    from app.services.secretarial import documents as documents_service
+    from app.services.secretarial import render_docx, render_html
+
+    assert current_user.company_id is not None
+    entity = await get_entity(db, entity_id, current_user.company_id)
+    sheet = await review_sheet_service.build(db, entity_id, current_user.company_id, fy)
+    blocks = review_sheet_service.to_blocks(sheet)
+    title = f"Annual filing review sheet {fy}"
+    firm_name = await documents_service.firm_name_for(db, current_user.company_id)
+    kwargs = dict(
+        entity=entity, title=title, blocks=blocks, watermark=None,
+        letterhead=letterhead, firm_name=firm_name,
+    )
+    stem = "".join(c if c.isalnum() else "-" for c in f"review-sheet-{entity.entity_name}-{fy}")[:70].strip("-")
+    if fmt == "docx":
+        body = render_docx.render_docx(**kwargs)
+        media = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    else:
+        body = render_html.render_pdf(**kwargs)
+        media = "application/pdf"
+    return Response(
+        content=body,
+        media_type=media,
+        headers={
+            "Content-Disposition": f'attachment; filename="{stem}.{fmt}"',
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@router.get(
+    "/export",
+    summary="Download the calendar as an Excel sheet",
+    description="The rows you filter to on screen, as a sheet to hand to a partner, a CFO or an auditor.",
+)
+async def export_items(
+    current_user: Annotated[CurrentUser, Depends(require_permission(ITEM_DOCTYPE, "read"))],
+    db: Annotated[AsyncSession, Depends(get_tenant_db)],
+    entity_id: uuid.UUID | None = None,
+    fy: str | None = None,
+    status: str | None = None,
+    open_only: bool = False,
+) -> Response:
+    from app.services.secretarial import xlsx_export
+
+    assert current_user.company_id is not None
+    rows, _ = await service.list_items(
+        db, current_user.company_id, entity_id=entity_id, fy=fy, status=status,
+        open_only=open_only, due_before=None, page=1, page_size=10_000,
+    )
+    headers = ["Company", "FY", "Obligation", "Form", "Section", "Due on", "Status", "Filed on", "SRN", "Notes"]
+    body = xlsx_export.to_xlsx(
+        "Compliance calendar",
+        headers,
+        [
+            [name, i.fy, i.title, i.form_code, i.act_section, i.due_on, i.status, i.filed_on, i.srn, i.notes]
+            for i, name in rows
+        ],
+    )
+    stem = f"compliance-calendar-{fy or date.today().isoformat()}"
+    return Response(
+        content=body,
+        media_type=xlsx_export.XLSX_MEDIA,
+        headers={"Content-Disposition": f'attachment; filename="{stem}.xlsx"', "X-Content-Type-Options": "nosniff"},
+    )

@@ -26,6 +26,7 @@ from app.schemas.secretarial_governance import (
 )
 from app.services.secretarial import circulation as circulation_service
 from app.services.secretarial import meeting as service
+from app.services.secretarial import meeting_extras as extras
 
 router = APIRouter(prefix="/secretarial/meetings", tags=["secretarial: meetings"])
 
@@ -314,4 +315,86 @@ async def audit_export(
         content=csv_text,
         media_type="text/csv",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+# --- Around the meeting: usual items, shorter-notice consent, summary, one download --------
+
+
+@router.post(
+    "/{meeting_id}/suggest-agenda",
+    response_model=list[AgendaItemOut],
+    summary="Add the usual items for this kind of meeting",
+    description=(
+        "Appends the routine items that are not already on the agenda - confirmation of the "
+        "previous minutes, the first board meeting of the year's MBP-1 and DIR-8 items, the "
+        "AGM's financial statements and auditor items. Returns only what was added. "
+        "Suggestions, marked `predefined`; delete any that do not apply."
+    ),
+)
+async def suggest_agenda(
+    meeting_id: uuid.UUID,
+    current_user: Annotated[CurrentUser, Depends(require_permission(DOCTYPE, "write"))],
+    db: Annotated[AsyncSession, Depends(get_tenant_db)],
+) -> list[AgendaItemOut]:
+    assert current_user.company_id is not None
+    added = await extras.add_suggested_items(db, meeting_id, current_user)
+    items = await service.get_agenda(db, meeting_id, current_user.company_id)
+    titles = {a["title"] for a in added}
+    return [AgendaItemOut.model_validate(i) for i in items if i.title in titles]
+
+
+@router.post(
+    "/{meeting_id}/shorter-notice-consent",
+    response_model=DocumentListItem,
+    status_code=201,
+    summary="Draft the consent to shorter notice",
+)
+async def shorter_notice_consent(
+    meeting_id: uuid.UUID,
+    current_user: Annotated[CurrentUser, Depends(require_permission(DOCTYPE, "create"))],
+    db: Annotated[AsyncSession, Depends(get_tenant_db)],
+) -> DocumentListItem:
+    doc = await extras.generate_shorter_notice_consent(db, meeting_id, current_user)
+    return DocumentListItem.model_validate(doc)
+
+
+@router.get(
+    "/{meeting_id}/summary",
+    summary="One-page summary of the meeting for the file",
+)
+async def meeting_summary(
+    meeting_id: uuid.UUID,
+    current_user: Annotated[CurrentUser, Depends(require_permission(DOCTYPE, "print"))],
+    db: Annotated[AsyncSession, Depends(get_tenant_db)],
+    fmt: Annotated[str, Query(pattern="^(pdf|docx)$")] = "docx",
+    letterhead: Annotated[str, Query(pattern="^(company|firm|none)$")] = "company",
+) -> Response:
+    assert current_user.company_id is not None
+    body, filename, media = await extras.render_summary(
+        db, meeting_id, current_user.company_id, fmt=fmt, letterhead=letterhead
+    )
+    return Response(
+        content=body,
+        media_type=media,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"', "X-Content-Type-Options": "nosniff"},
+    )
+
+
+@router.get(
+    "/{meeting_id}/papers.zip",
+    summary="Every paper for the meeting, as Word, in one zip",
+)
+async def meeting_papers_zip(
+    meeting_id: uuid.UUID,
+    current_user: Annotated[CurrentUser, Depends(require_permission(DOCTYPE, "print"))],
+    db: Annotated[AsyncSession, Depends(get_tenant_db)],
+    letterhead: Annotated[str, Query(pattern="^(company|firm|none)$")] = "company",
+) -> Response:
+    assert current_user.company_id is not None
+    body, filename = await extras.papers_zip(db, meeting_id, current_user.company_id, letterhead=letterhead)
+    return Response(
+        content=body,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"', "X-Content-Type-Options": "nosniff"},
     )

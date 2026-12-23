@@ -658,3 +658,16 @@ These are deliberate, not gaps to be filled by accident:
 - **It does not let AI write statutory text.** Document wording comes only from approved, version-pinned templates.
 - **It does not give directors logins.** They get secure, expiring links.
 - **It does not sign for anyone.** E-signature on minutes and certificates is not built.
+
+---
+
+## Added 2026-12-23 (second round)
+
+* **Annual review sheet** (Compliance → *Annual review sheet*). **Status:** Built. One financial year of one company: company details, figures, directors and KMP at year end, appointments and cessations, auditors, members, capital events, transfers, charges, board and general meetings held, the filings due, and a date-ordered list of everything that happened, with the form each may need. A *Check before you draft* list comes first (under four board meetings, a gap over 120 days, no AGM, no auditor, no figures, an overdue filing). Read from the registers and never stored. Word or PDF. **Not covered:** it does not draft the Board's report.
+* **Appointment papers** (Directors & KMP → *Generate papers*). **Status:** Built. A director gets the Board resolution, note to agenda, letter of appointment, DIR-2 consent, DIR-8 and MBP-1; a KMP gets the resolution and note. All come from the appointment record. Unpublished templates are skipped with the reason.
+* **Meeting extras.** **Status:** Built. *Add the usual items* (previous minutes; MBP-1 and DIR-8 at the first board meeting of the year; AGM financial statements and auditors), *Shorter-notice consent*, *One-page summary*, *All papers (zip)*. **Not built:** circulating the draft agenda to directors for comment.
+* **Letterhead choice.** **Status:** Built. Company, firm or blank on documents, the review sheet and meeting files.
+* **Director KYC tracker.** **Status:** Built. Practice-wide list; status, last verified, calendar due date; mark verified.
+* **KMP vacancy and retirement by rotation.** **Status:** Built, shipped as drafts. A KMP leaving starts a six-month clock (s.203(4)); public companies get a rotation line on the AGM calendar (s.152(6)).
+* **Year-end share position** (Share capital). **Status:** Built. Closing shares at a year end and the year's movements; warns when a later buy-back makes it approximate.
+* **Excel export.** **Status:** Built for the calendar and every register.

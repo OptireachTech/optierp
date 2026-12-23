@@ -103,6 +103,10 @@ tests (`tests/integration/test_secretarial_event_filings.py`, `tests/unit/test_s
 | 4 | No filing pack | **Filing pack** button on each calendar row: company details, who signs (with DIN), attachments the form asks for, what is still missing, what to do after filing. Copy as text. Nothing is submitted |
 | 6 | MGT-7A / XBRL / ADT-1 | A private company is **small** (paid-up up to ₹4 cr and turnover up to ₹40 cr) and files MGT-7A, otherwise MGT-7; figures missing gives *cannot tell*. **AOC-4 XBRL**: listed, or paid-up ≥ ₹5 cr or turnover ≥ ₹100 cr. **ADT-1** is no longer added every year |
 | 7 | No screen to approve templates | **Statutory content review → Document templates** tab: same four-step gate and named reviewer |
+| 10 | Year-end working | **Annual review sheet**: one year's facts for the Board's report, AGM notice, MGT-7 and AOC-4, with what looks wrong listed first; Word / PDF |
+| 11 | Appointment papers | **Generate papers** on a director: resolution, letter, DIR-2, DIR-8, MBP-1 from one record |
+| 12 | Meeting extras | The usual agenda items, shorter-notice consent, one-page summary, all papers in one zip; letterhead choice (company / firm / blank) |
+| 13 | Practice views and exports | **Director KYC** across all clients; KMP-vacancy and rotation lines; share position at a year end; Excel for the calendar and every register |
 | 9 | Group and typo fixes | A company in the group register as holding / subsidiary / fellow subsidiary is not treated as small. Registered-office edits ignore case and spacing, and a **"this corrects a mistake"** tick stops INC-22 being raised |
 | 8 | Buy-back returns | SH-11 (30 days) and SH-15 (7 days) are prepared when a buy-back is marked complete |
 

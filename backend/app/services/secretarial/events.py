@@ -34,7 +34,7 @@ from app.core.security import CurrentUser
 from app.models.secretarial import SecretarialComplianceItem, SecretarialEntity
 from app.services.secretarial import applicability as applicability_engine
 from app.services.secretarial import content as content_service
-from app.services.secretarial.common import current_fy, fy_period
+from app.services.secretarial.common import add_months, current_fy, fy_period
 
 
 @dataclass(frozen=True)
@@ -42,6 +42,8 @@ class EventRule:
     days: int
     label: str  # the event, in words, for the row's note
     section: str
+    # Where the Act says "six months" rather than a number of days, calendar months are exact.
+    months: int = 0
 
 
 # Windows from the event, with the section that sets them. Where the Act's window is "30 days" the
@@ -56,6 +58,7 @@ EVENT_RULES: dict[str, EventRule] = {
     "MGT-14": EventRule(30, "passing of a resolution that has to be filed", "s.117(1)"),
     "SH-7": EventRule(30, "increase of authorised share capital", "s.64(1)"),
     "INC-28": EventRule(30, "an order of the Tribunal or Authority", "s.232; Rule 25 of the Compromises Rules"),
+    "KMP-VACANCY": EventRule(0, "a vacancy in a key managerial post", "s.203(4)", months=6),
     "FIRST-BOARD-MEETING": EventRule(30, "incorporation", "s.173(1)"),
 }
 
@@ -131,8 +134,9 @@ async def raise_event_item(
         return existing
 
     period_start, period_end = fy_period(fy, entity.fy_end_mmdd)
-    due_on = event_on + timedelta(days=spec.days)
-    note = f"Raised by {spec.label} on {event_on.isoformat()}; due within {spec.days} days ({spec.section})."
+    due_on = add_months(event_on, spec.months) if spec.months else event_on + timedelta(days=spec.days)
+    window = f"{spec.months} months" if spec.months else f"{spec.days} days"
+    note = f"Raised by {spec.label} on {event_on.isoformat()}; due within {window} ({spec.section})."
     if detail:
         note = f"{detail}. {note}"
     item = SecretarialComplianceItem(
@@ -177,6 +181,17 @@ async def on_appointment(
         source_id=f"{appointment.id}{'c' if ceased else 'a'}",
         detail=f"{person_name} {verb} as {appointment.role_type.replace('_', ' ')}",
     )
+    # A KMP post left empty has its own, longer, clock: the Board must fill it.
+    if ceased and appointment.role_type in ("kmp", "secretary"):
+        await raise_event_item(
+            db,
+            user,
+            entity,
+            "KMP-VACANCY",
+            event_on=when,
+            source_id=f"{appointment.id}v",
+            detail=f"{person_name} left the post of {appointment.designation or appointment.role_type}",
+        )
 
 
 async def on_registered_office_change(

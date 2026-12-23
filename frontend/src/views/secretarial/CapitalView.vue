@@ -389,6 +389,29 @@ async function runDividendCheck(): Promise<void> {
   }
 }
 
+const posFy = ref(defaultPosFy());
+const position = ref<{
+  period_end: string; closing_shares: string; opening_shares: string; allotted_in_year: string;
+  bought_back_in_year: string; events: { title: string; date: string; shares: string }[]; warnings: string[];
+} | null>(null);
+
+function defaultPosFy(): string {
+  const now = new Date();
+  const start = now.getMonth() >= 3 ? now.getFullYear() - 1 : now.getFullYear() - 2; // the year just closed
+  return `${start}-${String(start + 1).slice(-2)}`;
+}
+
+async function loadPosition(): Promise<void> {
+  if (!store.entityId) return;
+  try {
+    position.value = (
+      await api.get("/secretarial/capital/position", { params: { entity_id: store.entityId, fy: posFy.value } })
+    ).data;
+  } catch (e) {
+    fail(e);
+  }
+}
+
 watch(() => store.entityId, load);
 watch(certFilter, reloadCertificates);
 store.load().then(load);
@@ -410,6 +433,30 @@ store.load().then(load);
     <p v-if="notice" class="mb-3 rounded border border-green-200 bg-green-50 p-3 text-sm text-green-800">
       {{ notice }}
     </p>
+
+    <section class="mb-4 rounded-lg border border-gray-200 bg-white p-3 text-sm shadow-sm">
+      <div class="flex flex-wrap items-end gap-2">
+        <div>
+          <label class="block text-xs text-gray-500">Position at the close of financial year</label>
+          <input v-model="posFy" class="w-28 rounded border border-gray-300 px-2 py-1.5 text-sm" />
+        </div>
+        <button class="rounded bg-gray-800 px-3 py-1.5 text-sm text-white hover:bg-gray-700" @click="loadPosition">Show</button>
+        <p class="pb-1.5 text-xs text-gray-500">The figure MGT-7 reports: shares in issue on the last day of the year.</p>
+      </div>
+      <div v-if="position" class="mt-2">
+        <p>
+          <strong>{{ Number(position.closing_shares).toLocaleString("en-IN") }}</strong> shares at
+          {{ position.period_end }}; {{ Number(position.opening_shares).toLocaleString("en-IN") }} at the start;
+          {{ Number(position.allotted_in_year).toLocaleString("en-IN") }} allotted
+          <span v-if="Number(position.bought_back_in_year)">, {{ Number(position.bought_back_in_year).toLocaleString("en-IN") }} bought back</span>
+          during the year.
+        </p>
+        <ul v-if="position.events.length" class="ml-4 list-disc text-xs text-gray-600">
+          <li v-for="e in position.events" :key="e.title + e.date">{{ e.date }} — {{ e.title }} ({{ Number(e.shares).toLocaleString("en-IN") }})</li>
+        </ul>
+        <p v-for="w in position.warnings" :key="w" class="mt-1 text-xs text-amber-700">{{ w }}</p>
+      </div>
+    </section>
 
     <nav class="mb-4 flex gap-1 border-b border-gray-200 text-sm">
       <button

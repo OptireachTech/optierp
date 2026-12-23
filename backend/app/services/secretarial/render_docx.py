@@ -172,13 +172,32 @@ def render_block(doc: Document, block: dict[str, Any]) -> None:
         renderer(doc, block)
 
 
-def _letterhead(doc: Document, entity: Any, title: str) -> None:
+def _letterhead(
+    doc: Document, entity: Any, title: str, mode: str = "company", firm_name: str | None = None
+) -> None:
     """The entity's name and registered office as a running header, plus the
     document title. A header rather than a first-page block, so it survives the
     page breaks a long set of minutes will have."""
     header = doc.sections[0].header
     para = header.paragraphs[0]
     para.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    if mode == "none":
+        # Printed on the company's own stationery: leave the header empty, keep the title.
+        heading = doc.add_paragraph(title, style="Title")
+        heading.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        return
+    if mode == "firm" and firm_name:
+        run = para.add_run(firm_name)
+        run.bold = True
+        run.font.size = Pt(13)
+        sub = header.add_paragraph("Company Secretaries")
+        sub.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        for r in sub.runs:
+            r.font.size = Pt(8)
+            r.font.color.rgb = _MUTED
+        heading = doc.add_paragraph(title, style="Title")
+        heading.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        return
     run = para.add_run(entity.entity_name or "")
     run.bold = True
     run.font.size = Pt(13)
@@ -214,6 +233,8 @@ def render_docx(
     pack_code: str | None = None,
     pack_version: int | None = None,
     watermark: str | None = None,
+    letterhead: str = "company",
+    firm_name: str | None = None,
 ) -> bytes:
     """The same page the PDF renderer produces, as an editable .docx.
 
@@ -225,7 +246,7 @@ def render_docx(
     style.font.name = "Calibri"
     style.font.size = Pt(10.5)
 
-    _letterhead(doc, entity, title)
+    _letterhead(doc, entity, title, letterhead, firm_name)
 
     if watermark:
         # Word watermarks proper are a VML header drawing — fiddly, easy to get

@@ -473,10 +473,25 @@ async def version_history(
 # --- Rendering --------------------------------------------------------------------
 
 
+async def firm_name_for(db: AsyncSession, company_id: uuid.UUID) -> str | None:
+    """The practice's own name, for a firm letterhead. The tenant is the firm."""
+    from app.models.core import Company
+
+    return await db.scalar(select(Company.company_name).where(Company.id == company_id))
+
+
 async def render(
-    db: AsyncSession, document_id: uuid.UUID, company_id: uuid.UUID, fmt: str = "pdf"
+    db: AsyncSession,
+    document_id: uuid.UUID,
+    company_id: uuid.UUID,
+    fmt: str = "pdf",
+    letterhead: str = "company",
 ) -> tuple[bytes | str, str, str]:
-    """Re-render from stored blocks. Returns (content, filename, media type)."""
+    """Re-render from stored blocks. Returns (content, filename, media type).
+
+    ``letterhead``: ``company`` (the entity's own header, the default), ``firm`` (the
+    practice's name) or ``none`` (blank space, for printing on pre-printed stationery).
+    """
     doc = await get_document(db, document_id, company_id)
     entity = await get_entity(db, doc.entity_id, company_id)
 
@@ -492,6 +507,8 @@ async def render(
         "pack_code": doc.pack_code,
         "pack_version": doc.pack_version,
         "watermark": watermark,
+        "letterhead": letterhead,
+        "firm_name": await firm_name_for(db, company_id) if letterhead == "firm" else None,
     }
     slug = "".join(c if c.isalnum() or c in "-_" else "-" for c in doc.title)[:60].strip("-")
     stamp = (doc.document_date or date.today()).isoformat()

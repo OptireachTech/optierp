@@ -843,6 +843,7 @@ const SECRETARIAL: WorkspaceConfig = {
           profiles: ["business"],
         },
         { label: "Compliance calendar", to: "/secretarial/compliance", icon: "🗓" },
+        { label: "Annual review sheet", to: "/secretarial/review-sheet", icon: "📋" },
         { label: "Work", to: "/secretarial/tasks", icon: "☑" },
         { label: "Financial figures", to: "/secretarial/facts", icon: "₹" },
       ],
@@ -868,6 +869,7 @@ const SECRETARIAL: WorkspaceConfig = {
       title: "Registers",
       items: [
         { label: "Directors & KMP", to: "/secretarial/directors" },
+        { label: "Director KYC", to: "/secretarial/kyc" },
         { label: "Members", to: "/secretarial/registers/members" },
         { label: "Committees", to: "/secretarial/registers/committees" },
         { label: "Group structure", to: "/secretarial/registers/group-links" },

@@ -625,3 +625,22 @@ async def dividend_check(
     )
     await db.commit()
     return DividendCheckOut.model_validate(check)
+
+
+@router.get(
+    "/position",
+    summary="Shares in issue at the close of a financial year",
+    description=(
+        "The figure MGT-7 reports: closing shares, what was allotted or bought back during the "
+        "year, and warnings where the year-end figure can only be approximate."
+    ),
+)
+async def position(
+    entity_id: uuid.UUID,
+    fy: Annotated[str, Query(pattern=r"^\d{4}-\d{2}$")],
+    current_user: Annotated[CurrentUser, Depends(require_permission(CERTIFICATE_DOCTYPE, "read"))],
+    db: Annotated[AsyncSession, Depends(get_tenant_db)],
+) -> dict[str, object]:
+    assert current_user.company_id is not None
+    entity = await get_entity(db, entity_id, current_user.company_id)
+    return await service.position_as_on(db, entity, fy)

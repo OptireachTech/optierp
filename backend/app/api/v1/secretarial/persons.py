@@ -198,3 +198,49 @@ async def cease_appointment(
     return AppointmentResponse.model_validate(
         await service.cease_appointment(db, appointment_id, payload, current_user)
     )
+
+
+@router.post(
+    "/appointments/{appointment_id}/document-bundle",
+    summary="Generate every paper for an appointment",
+    description=(
+        "For a director: the Board resolution, note to agenda, letter of appointment, DIR-2 "
+        "consent, DIR-8 declaration and MBP-1 disclosure, all from the appointment record so "
+        "name, DIN and dates cannot differ between them. For key managerial personnel: the "
+        "resolution and note. A template not yet published is listed under `skipped` with the "
+        "reason; the rest are still made."
+    ),
+    status_code=201,
+)
+async def appointment_bundle(
+    appointment_id: uuid.UUID,
+    current_user: Annotated[CurrentUser, Depends(require_permission("Secretarial Document", "create"))],
+    db: Annotated[AsyncSession, Depends(get_tenant_db)],
+) -> dict[str, object]:
+    from app.schemas.secretarial_governance import DocumentListItem
+    from app.services.secretarial import appointment_bundle as bundle
+
+    result = await bundle.generate(db, current_user, appointment_id)
+    result["documents"] = [DocumentListItem.model_validate(d) for d in result["documents"]]  # type: ignore[union-attr]
+    return result
+
+
+@router.get(
+    "/kyc-tracker",
+    summary="Director KYC across the practice",
+    description=(
+        "Every serving director once, with the companies they sit on, their recorded KYC status, "
+        "when it was last verified, and the due date from the DIR-3 KYC row on the calendar. "
+        "Filter by `status` or search by name, DIN, email or company."
+    ),
+)
+async def kyc_tracker(
+    current_user: Annotated[CurrentUser, Depends(require_permission(PERSON_DOCTYPE, "read"))],
+    db: Annotated[AsyncSession, Depends(get_tenant_db)],
+    status: str | None = None,
+    search: str | None = None,
+) -> list[dict[str, object]]:
+    from app.services.secretarial import kyc_tracker as tracker_service
+
+    assert current_user.company_id is not None
+    return await tracker_service.tracker(db, current_user.company_id, status=status, search=search)

@@ -6,7 +6,7 @@
 // should behave the same way.
 import { computed, ref, watch } from "vue";
 import { useRoute } from "vue-router";
-import { api } from "@/api/client";
+import { api, downloadFile } from "@/api/client";
 import { useSecretarialStore } from "@/stores/secretarial";
 import type { ErrorEnvelope, ListResponse } from "@/types/core";
 import type { RegisterMeta } from "@/types/secretarial";
@@ -190,6 +190,17 @@ async function load(): Promise<void> {
   }
 }
 
+async function exportExcel(): Promise<void> {
+  const params = new URLSearchParams({ entity_id: store.entityId ?? "", fmt: "xlsx" });
+  if (fy.value) params.set("fy", fy.value);
+  if (activeOnly.value) params.set("active_only", "true");
+  try {
+    await downloadFile(`/secretarial/registers/${slug.value}/export?${params}`, `${slug.value}.xlsx`);
+  } catch (e) {
+    error.value = (e as { response?: { data: ErrorEnvelope } }).response?.data ?? (e as ErrorEnvelope);
+  }
+}
+
 function exportUrl(): string {
   const params = new URLSearchParams({ entity_id: store.entityId ?? "" });
   if (fy.value) params.set("fy", fy.value);
@@ -315,6 +326,12 @@ watch(
       >
         Export CSV
       </a>
+      <button
+        class="rounded border border-gray-300 px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50"
+        @click="exportExcel"
+      >
+        Export Excel
+      </button>
       <button
         v-if="slug === 'related-parties'"
         class="rounded border border-blue-300 px-3 py-1.5 text-sm text-blue-700 hover:bg-blue-50"

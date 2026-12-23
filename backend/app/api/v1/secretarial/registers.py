@@ -260,6 +260,7 @@ async def export_rows(
     entity_id: uuid.UUID | None = None,
     fy: str | None = None,
     active_only: bool = False,
+    fmt: Annotated[str, Query(pattern="^(csv|xlsx)$")] = "csv",
 ) -> Response:
     assert current_user.company_id is not None
     register = _resolve(slug)
@@ -275,6 +276,23 @@ async def export_rows(
         active_only=active_only,
     )
     rows = [register.response_schema.model_validate(row).model_dump(mode="json") for row in items]
+
+    if fmt == "xlsx":
+        from app.services.secretarial import xlsx_export
+
+        drop = {"company_id", "owner", "modified_by", "docstatus"}
+        fields = [f for f in (rows[0] if rows else {}) if f not in drop]
+        body = xlsx_export.to_xlsx(
+            slug[:31], fields, [[r.get(f) for f in fields] for r in rows]
+        )
+        return Response(
+            content=body,
+            media_type=xlsx_export.XLSX_MEDIA,
+            headers={
+                "Content-Disposition": f'attachment; filename="{slug}-{fy or date.today().isoformat()}.xlsx"',
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
 
     buffer = io.StringIO()
     if rows:

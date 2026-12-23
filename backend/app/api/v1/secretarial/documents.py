@@ -221,10 +221,11 @@ async def download(
     current_user: Annotated[CurrentUser, Depends(require_permission(DOCTYPE, "print"))],
     db: Annotated[AsyncSession, Depends(get_tenant_db)],
     fmt: Annotated[str, Query(pattern="^(pdf|html|docx)$")] = "pdf",
+    letterhead: Annotated[str, Query(pattern="^(company|firm|none)$")] = "company",
 ) -> Response:
     assert current_user.company_id is not None
     content, filename, media_type = await service.render(
-        db, document_id, current_user.company_id, fmt
+        db, document_id, current_user.company_id, fmt, letterhead
     )
     body = content if isinstance(content, bytes) else content.encode("utf-8")
     disposition = "inline" if fmt == "html" else "attachment"

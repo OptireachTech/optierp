@@ -4,7 +4,7 @@
 // work in progress — so the button carries no warning.
 import { computed, ref } from "vue";
 import { RouterLink, useRouter } from "vue-router";
-import { api } from "@/api/client";
+import { api, downloadFile } from "@/api/client";
 import { useSecretarialStore } from "@/stores/secretarial";
 import type { ErrorEnvelope, ListResponse } from "@/types/core";
 import type { ComplianceItem, GenerateCalendarResult } from "@/types/secretarial";
@@ -21,6 +21,19 @@ const fy = ref(defaultFy());
 const statusFilter = ref("");
 const openOnly = ref(true);
 const scopeAll = ref(false);
+
+async function exportExcel(): Promise<void> {
+  const params = new URLSearchParams();
+  if (!scopeAll.value && store.entityId) params.set("entity_id", store.entityId);
+  if (fy.value) params.set("fy", fy.value);
+  if (statusFilter.value) params.set("status", statusFilter.value);
+  if (openOnly.value) params.set("open_only", "true");
+  try {
+    await downloadFile(`/secretarial/compliance/export?${params}`, `compliance-calendar-${fy.value || "all"}.xlsx`);
+  } catch (e) {
+    error.value = (e as { response?: { data: ErrorEnvelope } }).response?.data ?? (e as ErrorEnvelope);
+  }
+}
 
 function defaultFy(): string {
   const now = new Date();
@@ -141,7 +154,7 @@ async function startWork(item: ComplianceItem): Promise<void> {
 // DIR-12, INC-22, CHG-1/4, BEN-2 and ADT-1 are raised by the records that cause them. The ones the
 // system cannot see for itself (a special resolution to be filed as MGT-14, an SH-7 after authorised
 // capital is raised, an order of the Tribunal) are added here.
-interface EventRule { code: string; event: string; days: number; section: string }
+interface EventRule { code: string; event: string; days: number; months?: number; section: string }
 const eventRules = ref<EventRule[]>([]);
 const eventOpen = ref(false);
 const eventForm = ref({ rule_code: "MGT-14", event_on: new Date().toISOString().slice(0, 10), detail: "" });
@@ -261,6 +274,13 @@ async function copyPack(): Promise<void> {
       </button>
       <button
         class="rounded border border-gray-300 px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50"
+        title="The rows you see, as an Excel sheet to hand to a partner, a CFO or an auditor"
+        @click="exportExcel"
+      >
+        Excel
+      </button>
+      <button
+        class="rounded border border-gray-300 px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50"
         title="Put on the calendar a filing that falls due because something happened"
         @click="openEvent"
       >
@@ -285,7 +305,7 @@ async function copyPack(): Promise<void> {
           <label class="block text-xs text-gray-500">Filing</label>
           <select v-model="eventForm.rule_code" class="rounded border border-gray-300 px-2 py-1.5 text-sm">
             <option v-for="r in eventRules" :key="r.code" :value="r.code">
-              {{ r.code }} — within {{ r.days }} days of {{ r.event }}
+              {{ r.code }} — within {{ r.months ? `${r.months} months` : `${r.days} days` }} of {{ r.event }}
             </option>
           </select>
         </div>

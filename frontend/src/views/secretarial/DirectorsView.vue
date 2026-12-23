@@ -4,6 +4,7 @@
 // refer to these rows.
 import { ref } from "vue";
 import { api } from "@/api/client";
+import { RouterLink } from "vue-router";
 import { useSecretarialStore } from "@/stores/secretarial";
 import type { ErrorEnvelope, ListResponse } from "@/types/core";
 import type { Appointment, Person } from "@/types/secretarial";
@@ -54,6 +55,22 @@ async function load(): Promise<void> {
     error.value = (e as { response?: { data: ErrorEnvelope } }).response?.data ?? (e as ErrorEnvelope);
   } finally {
     loading.value = false;
+  }
+}
+
+const bundle = ref<{ person: string; documents: { id: string; title: string }[]; skipped: { pack: string; reason: string }[]; next_steps: string[] } | null>(null);
+const bundleBusy = ref("");
+
+async function makePapers(row: Appointment): Promise<void> {
+  bundleBusy.value = row.id;
+  error.value = null;
+  bundle.value = null;
+  try {
+    bundle.value = (await api.post(`/secretarial/appointments/${row.id}/document-bundle`, {})).data;
+  } catch (e) {
+    error.value = (e as { response?: { data: ErrorEnvelope } }).response?.data ?? (e as ErrorEnvelope);
+  } finally {
+    bundleBusy.value = "";
   }
 }
 
@@ -217,6 +234,20 @@ async function cease(row: Appointment): Promise<void> {
     </label>
 
     <div class="overflow-x-auto rounded-lg border border-gray-200 bg-white shadow-sm">
+      <div v-if="bundle" class="mb-3 rounded border border-green-200 bg-green-50 p-3 text-sm text-green-900">
+        <p class="font-medium">{{ bundle.documents.length }} paper(s) made for {{ bundle.person }}.</p>
+        <ul class="ml-4 list-disc text-xs">
+          <li v-for="d in bundle.documents" :key="d.id">{{ d.title }}</li>
+        </ul>
+        <p v-if="bundle.skipped.length" class="mt-1 text-xs text-amber-800">
+          Not made (template not published yet): {{ bundle.skipped.map((s) => s.pack).join(", ") }}.
+        </p>
+        <p class="mt-1 text-xs">
+          They are in the
+          <RouterLink to="/secretarial/documents" class="underline">Document library</RouterLink>.
+          {{ bundle.next_steps.join(" ") }}
+        </p>
+      </div>
       <table class="min-w-full divide-y divide-gray-200 text-sm">
         <thead class="bg-gray-50 text-left text-xs uppercase tracking-wide text-gray-500">
           <tr>
@@ -248,7 +279,16 @@ async function cease(row: Appointment): Promise<void> {
               {{ row.ceased_on || "—" }}
               <span v-if="row.cessation_reason" class="block text-xs">{{ row.cessation_reason }}</span>
             </td>
-            <td class="px-3 py-2 text-right">
+            <td class="whitespace-nowrap px-3 py-2 text-right">
+              <button
+                v-if="['director', 'kmp', 'secretary'].includes(row.role_type)"
+                class="mr-3 text-xs text-blue-600 hover:underline disabled:opacity-50"
+                :disabled="bundleBusy === row.id"
+                title="Resolution, letter, DIR-2 consent, DIR-8 and MBP-1, all from this record"
+                @click="makePapers(row)"
+              >
+                {{ bundleBusy === row.id ? "Making…" : "Generate papers" }}
+              </button>
               <button
                 v-if="!row.ceased_on"
                 class="text-xs text-red-600 hover:underline"
