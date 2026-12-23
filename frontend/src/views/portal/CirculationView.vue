@@ -18,6 +18,8 @@ const data = ref<PortalCirculation | null>(null);
 const loading = ref(true);
 const error = ref<string | null>(null);
 const acknowledging = ref(false);
+const draftComment = ref("");
+const commenting = ref(false);
 
 function docHref(documentId: string): string {
   // A plain link works because the portal is unauthenticated by design — no bearer
@@ -48,6 +50,23 @@ async function acknowledge(): Promise<void> {
     error.value = (e as ErrorEnvelope).detail ?? "Could not record your acknowledgement.";
   } finally {
     acknowledging.value = false;
+  }
+}
+
+async function sendComment(): Promise<void> {
+  if (!draftComment.value.trim()) return;
+  commenting.value = true;
+  try {
+    const resp = await api.post<{ comment: string; created_at: string }[]>(
+      `/portal/c/${encodeURIComponent(token)}/comments`,
+      { comment: draftComment.value },
+    );
+    if (data.value) data.value.comments = resp.data;
+    draftComment.value = "";
+  } catch (e) {
+    error.value = (e as ErrorEnvelope).detail ?? "Could not record your comment.";
+  } finally {
+    commenting.value = false;
   }
 }
 
@@ -90,7 +109,34 @@ load();
         </ul>
       </div>
 
-      <div class="rounded-lg bg-white p-5 shadow-sm">
+      <div v-if="data.invites_comments" class="rounded-lg bg-white p-5 shadow-sm" data-testid="draft-comments">
+        <h3 class="mb-2 text-xs uppercase tracking-wide text-gray-400">Your comments on this draft</h3>
+        <p class="mb-3 text-sm text-gray-600">
+          This is a draft, not the notice. Tell the company secretary what you would change.
+        </p>
+        <ul v-if="data.comments.length" class="mb-3 space-y-2">
+          <li v-for="(c, i) in data.comments" :key="i" class="rounded bg-gray-50 p-2 text-sm text-gray-800">
+            <p class="whitespace-pre-line">{{ c.comment }}</p>
+            <p class="mt-1 text-xs text-gray-400">{{ new Date(c.created_at).toLocaleString() }}</p>
+          </li>
+        </ul>
+        <textarea
+          v-model="draftComment"
+          rows="3"
+          maxlength="4000"
+          class="w-full rounded border border-gray-300 p-2 text-sm"
+          placeholder="Add a comment"
+        />
+        <button
+          class="mt-2 rounded bg-gray-900 px-4 py-2 text-sm font-medium text-white hover:bg-gray-800 disabled:opacity-50"
+          :disabled="commenting || !draftComment.trim()"
+          @click="sendComment"
+        >
+          {{ commenting ? "Sending…" : "Send comment" }}
+        </button>
+      </div>
+
+      <div v-if="!data.invites_comments" class="rounded-lg bg-white p-5 shadow-sm">
         <div v-if="data.acknowledged_at">
           <p class="text-sm font-medium text-green-700">Receipt acknowledged</p>
           <p class="mt-1 text-xs text-gray-500">

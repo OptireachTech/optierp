@@ -24,6 +24,7 @@ from app.core.portal import default_expiry, generate_token
 from app.core.security import CurrentUser
 from app.models.secretarial import (
     SecretarialCirculation,
+    SecretarialCirculationComment,
     SecretarialCirculationRecipient,
     SecretarialConsentResponse,
     SecretarialDocument,
@@ -89,6 +90,7 @@ async def circulate_meeting_papers(
     subject: str | None = None,
     message: str | None = None,
     send_email: bool = True,
+    invites_comments: bool = False,
 ) -> SecretarialCirculation:
     """Send the papers to each participant with their own tracked link."""
     assert user.company_id is not None
@@ -123,7 +125,13 @@ async def circulate_meeting_papers(
         company_id=user.company_id,
         meeting_id=meeting_id,
         entity_id=meeting.entity_id,
-        subject=subject or f"Papers for the meeting on {meeting.scheduled_at:%d %B %Y}",
+        subject=subject
+        or (
+            f"Draft agenda for comment: meeting on {meeting.scheduled_at:%d %B %Y}"
+            if invites_comments
+            else f"Papers for the meeting on {meeting.scheduled_at:%d %B %Y}"
+        ),
+        invites_comments=invites_comments,
         message=message,
         document_ids=[str(d) for d in document_ids],
         sent_at=datetime.now(UTC),
@@ -171,11 +179,16 @@ async def circulate_meeting_papers(
 
         if send_email and person and person.email:
             link = _portal_url("c", raw)
+            call = (
+                f"This is a draft. Please read it and add any comments here:\n{link}\n\n"
+                if invites_comments
+                else f"You can view the papers and acknowledge receipt here:\n{link}\n\n"
+            )
             body = (
                 f"Dear {person.full_name},\n\n"
                 f"{circulation.subject}\n\n"
                 f"{message or ''}\n\n"
-                f"You can view the papers and acknowledge receipt here:\n{link}\n\n"
+                f"{call}"
                 f"The link is personal to you and does not require a login.\n\n"
                 f"— {entity.entity_name}"
             )
@@ -192,9 +205,13 @@ async def circulate_meeting_papers(
             if log.status == "Sent":
                 sent += 1
 
-    if meeting.status == "scheduled":
-        meeting.status = "circulated"
-    meeting.notice_sent_on = meeting.notice_sent_on or datetime.now(UTC).date()
+    # A draft for comment is not the notice: it must not start the notice clock or move the
+    # meeting on, otherwise the notice-period test would count from a document nobody was
+    # asked to rely on.
+    if not invites_comments:
+        if meeting.status == "scheduled":
+            meeting.status = "circulated"
+        meeting.notice_sent_on = meeting.notice_sent_on or datetime.now(UTC).date()
 
     await log_audit(
         db,
@@ -203,7 +220,11 @@ async def circulate_meeting_papers(
         action="SUBMIT",
         user_id=user.id,
         company_id=user.company_id,
-        data_after={"recipients": len(person_ids), "emails_sent": sent},
+        data_after={
+            "recipients": len(person_ids),
+            "emails_sent": sent,
+            "draft_for_comment": invites_comments,
+        },
     )
     await db.commit()
     return circulation
@@ -376,3 +397,60 @@ async def revoke_tokens_for_person(
         await db.flush()
         await db.commit()
     return len(rows)
+
+
+async def add_comment(
+    db: AsyncSession, recipient_id: uuid.UUID, text: str
+) -> SecretarialCirculationComment:
+    """Record a director's comment on a draft. Only draft circulations take comments."""
+    text = (text or "").strip()
+    if not text:
+        raise ValidationError("Write a comment first")
+    if len(text) > 4000:
+        raise ValidationError("A comment can be at most 4,000 characters")
+    recipient = await db.get(SecretarialCirculationRecipient, recipient_id)
+    if recipient is None:
+        raise NotFoundError("Circulation record not found")
+    circulation = await db.get(SecretarialCirculation, recipient.circulation_id)
+    if circulation is None or not circulation.invites_comments:
+        raise ValidationError("This circulation does not take comments")
+    row = SecretarialCirculationComment(
+        company_id=recipient.company_id,
+        circulation_id=circulation.id,
+        recipient_id=recipient.id,
+        person_id=recipient.person_id,
+        comment=text,
+    )
+    db.add(row)
+    # Having read and commented on it, they have plainly opened it.
+    if recipient.status == "pending":
+        recipient.status = "viewed"
+        recipient.viewed_at = datetime.now(UTC)
+    await db.flush()
+    return row
+
+
+async def comments_for_recipient(
+    db: AsyncSession, recipient_id: uuid.UUID
+) -> list[SecretarialCirculationComment]:
+    rows = await db.execute(
+        select(SecretarialCirculationComment)
+        .where(SecretarialCirculationComment.recipient_id == recipient_id)
+        .order_by(SecretarialCirculationComment.creation)
+    )
+    return list(rows.scalars().all())
+
+
+async def comments(
+    db: AsyncSession, circulation_id: uuid.UUID, company_id: uuid.UUID
+) -> list[tuple[SecretarialCirculationComment, str]]:
+    circulation = await db.get(SecretarialCirculation, circulation_id)
+    if circulation is None or circulation.company_id != company_id:
+        raise NotFoundError("Circulation not found")
+    rows = await db.execute(
+        select(SecretarialCirculationComment, SecretarialPerson.full_name)
+        .join(SecretarialPerson, SecretarialPerson.id == SecretarialCirculationComment.person_id)
+        .where(SecretarialCirculationComment.circulation_id == circulation_id)
+        .order_by(SecretarialCirculationComment.creation)
+    )
+    return [(r[0], r[1]) for r in rows.all()]

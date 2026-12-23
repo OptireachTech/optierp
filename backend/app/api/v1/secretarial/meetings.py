@@ -15,6 +15,7 @@ from app.schemas.secretarial_governance import (
     AttendanceIn,
     AttendanceOut,
     CirculateIn,
+    CirculationCommentOut,
     CirculationOut,
     CirculationRecipientOut,
     DocumentListItem,
@@ -272,6 +273,7 @@ async def circulate(
         subject=payload.subject,
         message=payload.message,
         send_email=payload.send_email,
+        invites_comments=payload.invites_comments,
     )
     return CirculationOut.model_validate(circ)
 
@@ -294,6 +296,30 @@ async def recipients(
         item.person_name = name
         out.append(item)
     return out
+
+
+@router.get(
+    "/circulations/{circulation_id}/comments",
+    response_model=list[CirculationCommentOut],
+    summary="What the directors said about a draft",
+)
+async def circulation_comments(
+    circulation_id: uuid.UUID,
+    current_user: Annotated[CurrentUser, Depends(require_permission(DOCTYPE, "read"))],
+    db: Annotated[AsyncSession, Depends(get_tenant_db)],
+) -> list[CirculationCommentOut]:
+    assert current_user.company_id is not None
+    rows = await circulation_service.comments(db, circulation_id, current_user.company_id)
+    return [
+        CirculationCommentOut(
+            id=c.id,
+            person_id=c.person_id,
+            person_name=name,
+            comment=c.comment,
+            created_at=c.creation,
+        )
+        for c, name in rows
+    ]
 
 
 @router.get(

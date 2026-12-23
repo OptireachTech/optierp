@@ -291,6 +291,33 @@ class SecretarialCirculation(Base, DocumentMixin, CompanyScopedMixin):
     message: Mapped[str | None] = mapped_column(Text)
     document_ids: Mapped[list[str] | None] = mapped_column(JSONB)
     sent_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
+    # A draft sent for the directors' comments rather than as the formal notice.
+    invites_comments: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
+
+
+class SecretarialCirculationComment(Base, DocumentMixin, CompanyScopedMixin):
+    """A director's comment on a circulated draft. Append-only: a comment is evidence of
+    what was said and when, so it is never edited or removed."""
+
+    __tablename__ = "secretarial_circulation_comments"
+    __table_args__ = (Index("ix_secretarial_circ_comments_circ", "circulation_id"),)
+
+    circulation_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("secretarial_circulations.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    recipient_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("secretarial_circulation_recipients.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    person_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("secretarial_persons.id", ondelete="RESTRICT"), nullable=False
+    )
+    comment: Mapped[str] = mapped_column(Text, nullable=False)
 
 
 class SecretarialCirculationRecipient(Base, DocumentMixin, CompanyScopedMixin):

@@ -34,6 +34,8 @@ from app.models.secretarial import (
 )
 from app.schemas.secretarial_governance import (
     PortalCirculationOut,
+    PortalCommentIn,
+    PortalCommentOut,
     PortalClientDocumentOut,
     PortalClientOverviewOut,
     PortalConsentOut,
@@ -92,6 +94,10 @@ async def view_circulation(
         else []
     )
 
+    own_comments = [
+        PortalCommentOut(comment=c.comment, created_at=c.creation)
+        for c in await circulation_service.comments_for_recipient(db, recipient.id)
+    ]
     await db.commit()
     return PortalCirculationOut(
         entity_name=entity.entity_name if entity else "",
@@ -105,6 +111,8 @@ async def view_circulation(
             PortalDocumentOut(id=d.id, title=d.title, document_type=d.document_type)
             for d in documents
         ],
+        invites_comments=bool(circulation and circulation.invites_comments),
+        comments=own_comments,
     )
 
 
@@ -144,6 +152,29 @@ async def download_paper(
             "X-Content-Type-Options": "nosniff",
         },
     )
+
+
+@router.post(
+    "/c/{token}/comments",
+    response_model=list[PortalCommentOut],
+    summary="Comment on a draft agenda",
+    description="Only circulations sent as drafts take comments. Comments are append-only.",
+)
+async def add_comment(
+    payload: PortalCommentIn,
+    session: Annotated[PortalSession, Depends(portal_session("circulation_view"))],
+) -> list[PortalCommentOut]:
+    db, token = session.db, session.token
+    from app.core.portal import record_event
+
+    await circulation_service.add_comment(db, token.target_id, payload.comment)
+    await record_event(db, token, "circulation_commented", session.request)
+    out = [
+        PortalCommentOut(comment=c.comment, created_at=c.creation)
+        for c in await circulation_service.comments_for_recipient(db, token.target_id)
+    ]
+    await db.commit()
+    return out
 
 
 @router.post(

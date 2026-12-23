@@ -13,6 +13,7 @@ import type {
   AgendaItem,
   Appointment,
   Attendance,
+  CirculationComment,
   CirculationRecipient,
   Meeting,
   SecretarialDocument,
@@ -27,6 +28,8 @@ const attendance = ref<Attendance[]>([]);
 const appointments = ref<Appointment[]>([]);
 const documents = ref<SecretarialDocument[]>([]);
 const circulationId = ref<string | null>(null);
+const draftId = ref<string | null>(null);
+const draftComments = ref<CirculationComment[]>([]);
 const recipients = ref<CirculationRecipient[]>([]);
 
 const loading = ref(true);
@@ -271,6 +274,37 @@ async function circulate(): Promise<void> {
     fail(e);
   } finally {
     busy.value = "";
+  }
+}
+
+async function circulateDraft(): Promise<void> {
+  busy.value = "draft";
+  error.value = null;
+  try {
+    const resp = await api.post<{ id: string }>(`/secretarial/meetings/${props.id}/circulate`, {
+      document_ids: documents.value.map((d) => d.id),
+      send_email: true,
+      invites_comments: true,
+    });
+    draftId.value = resp.data.id;
+    await loadDraftComments();
+  } catch (e) {
+    fail(e);
+  } finally {
+    busy.value = "";
+  }
+}
+
+async function loadDraftComments(): Promise<void> {
+  if (!draftId.value) return;
+  try {
+    draftComments.value = (
+      await api.get<CirculationComment[]>(
+        `/secretarial/meetings/circulations/${draftId.value}/comments`,
+      )
+    ).data;
+  } catch (e) {
+    fail(e);
   }
 }
 
@@ -533,6 +567,15 @@ watch(() => props.id, loadAll, { immediate: true });
             {{ busy === "pack" ? "Generating…" : "Generate pack" }}
           </button>
           <button
+            class="rounded border border-gray-300 px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+            :disabled="busy !== '' || !documents.length"
+            title="Send the draft for the directors' comments. It is not the notice and does not start the notice period."
+            data-testid="circulate-draft"
+            @click="circulateDraft"
+          >
+            {{ busy === "draft" ? "Sending…" : "Circulate draft for comments" }}
+          </button>
+          <button
             class="rounded bg-gray-900 px-3 py-1.5 text-sm text-white hover:bg-gray-800 disabled:opacity-50"
             :disabled="busy !== '' || !documents.length"
             @click="circulate"
@@ -559,6 +602,25 @@ watch(() => props.id, loadAll, { immediate: true });
         </li>
       </ul>
       <p v-else class="py-4 text-center text-sm text-gray-400">Nothing generated yet.</p>
+
+      <div v-if="draftId" class="mt-4 rounded border border-indigo-100 bg-indigo-50 p-3" data-testid="draft-panel">
+        <div class="mb-2 flex items-center justify-between">
+          <h3 class="text-xs uppercase tracking-wide text-indigo-700">
+            Directors' comments on the draft ({{ draftComments.length }})
+          </h3>
+          <button class="text-xs text-blue-600 hover:underline" @click="loadDraftComments">Refresh</button>
+        </div>
+        <p v-if="!draftComments.length" class="text-sm text-gray-500">
+          Sent. Nobody has commented yet.
+        </p>
+        <ul v-else class="space-y-2">
+          <li v-for="c in draftComments" :key="c.id" class="rounded bg-white p-2 text-sm">
+            <p class="font-medium text-gray-900">{{ c.person_name }}</p>
+            <p class="whitespace-pre-line text-gray-700">{{ c.comment }}</p>
+            <p class="text-xs text-gray-400">{{ c.created_at }}</p>
+          </li>
+        </ul>
+      </div>
 
       <div v-if="recipients.length" class="mt-4">
         <div class="mb-2 flex items-center justify-between">

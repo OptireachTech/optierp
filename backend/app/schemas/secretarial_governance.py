@@ -273,6 +273,7 @@ class CirculateIn(BaseModel):
     subject: str | None = Field(default=None, max_length=300)
     message: str | None = None
     send_email: bool = standard_field(default=True)  # a toggle, not PII
+    invites_comments: bool = False
 
 
 class CirculationRecipientOut(ORMModel):
@@ -295,6 +296,24 @@ class CirculationOut(ORMModel):
     message: str | None
     document_ids: list[str] | None
     sent_at: datetime | None
+    invites_comments: bool = False
+
+
+class CirculationCommentOut(BaseModel):
+    id: uuid.UUID
+    person_id: uuid.UUID
+    person_name: str | None = None
+    comment: str
+    created_at: datetime
+
+
+class PortalCommentIn(BaseModel):
+    comment: str = Field(min_length=1, max_length=4000)
+
+
+class PortalCommentOut(BaseModel):
+    comment: str
+    created_at: datetime
 
 
 # --- Certified true copies --------------------------------------------------------
@@ -365,6 +384,8 @@ class PortalCirculationOut(BaseModel):
     sent_at: datetime | None
     acknowledged_at: datetime | None
     documents: list[PortalDocumentOut]
+    invites_comments: bool = False
+    comments: list[PortalCommentOut] = []
 
 
 class PortalConsentOut(BaseModel):

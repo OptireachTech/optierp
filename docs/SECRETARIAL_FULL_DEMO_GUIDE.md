@@ -134,6 +134,13 @@ checker is never the maker — even with every permission."
    **NEW — Add the usual items** (agenda): confirmation of the previous minutes; at the first board meeting of the
    year the MBP-1 and DIR-8 items; for an AGM the financial statements and auditor items. Press it twice: it adds
    nothing the second time. They are suggestions; delete any that do not apply.
+   **NEW — Circulate draft for comments** (next to *Circulate to participants*): sends the draft to every director
+   with a personal link, and does **not** start the notice (the meeting stays *scheduled*, the notice date is
+   unchanged). Open the director's link (mailbox, http://127.0.0.1:8025; a director needs an email on record):
+   the page says "This is a draft, not the notice" and has a comment box instead of "Acknowledge receipt". Send a
+   comment, then **Refresh** on the meeting page: the panel *Directors' comments on the draft* lists who said what.
+   Comments cannot be edited or removed. The formal **Circulate to participants** is still the one that moves the
+   meeting on, and its link takes no comments.
 3. **Who has opened the papers**: viewed / acknowledged per director, with a CSV for evidence. The mailbox shows
    the director link email.
 4. **Circular resolutions**: *Approval of financial statements* is blocked (meeting-only); *Interior consultant*
@@ -209,3 +216,32 @@ company; **Mark verified**.
 | Word works, PDF fails | Native PDF libraries missing on Windows; say Word is the editable output |
 | A calendar row you expected is missing | The rule is unpublished, or the figure is missing (amber *cannot tell*) |
 | Data left in a mess after ✎ beats | Restore from the pristine copy (evaluation guide §1, step 2) |
+
+---
+
+## Manual test checklist for the NEW items (about 25 minutes)
+
+Log in as **Rahul** (`cs@optireachsecretarial.com`) and pick **Kestrel Components** under *Clients* unless stated.
+Setup step 2 (seed + publish) must have been run first. Tick each line as you go.
+
+| # | Where | Do this | Expect |
+|---|---|---|---|
+| 1 | Annual review sheet | Year `2025-26` → Show | Company, directors, meetings, filings; a "check before you draft" list at the top |
+| 2 | Annual review sheet | Word and PDF buttons (PDF needs native libraries; Word always works) | A file downloads; letterhead select changes the header |
+| 3 | Compliance calendar | **Excel** | `.xlsx` of the rows on screen |
+| 4 | Any register (e.g. Members) | **Export Excel** | `.xlsx`; opens in Excel with no formula warnings |
+| 5 | Directors & KMP | **Generate papers** on a director | Six papers (resolution, note, letter, DIR-2, DIR-8, MBP-1) and a link to the Document library. A director with no DIN is refused with a reason |
+| 6 | Directors & KMP | Cease a CFO/CS (KMP) | A "KMP vacancy" calendar row due six months later (s.203(4)) |
+| 7 | Meeting → agenda | **Add the usual items**, twice | Items appear once; the second press adds nothing |
+| 8 | Meeting → papers | **Shorter-notice consent**, **One-page summary**, **All papers (zip)** | A consent paper; a one-page Word summary; a zip. The zip button is disabled until papers exist |
+| 9 | Meeting → papers | Letterhead select: company / firm / blank, then PDF or Word on a paper | Header changes accordingly (blank leaves space for pre-printed paper) |
+| 10 | Meeting → papers | **Circulate draft for comments**, open the director link from the mailbox, send a comment, then **Refresh** on the meeting | Draft page says "not the notice" and has a comment box; the comment shows under "Directors' comments on the draft"; the meeting is still *scheduled* |
+| 11 | Meeting → papers | **Circulate to participants** after the draft | Meeting becomes *circulated*; this link has *Acknowledge receipt* and no comment box |
+| 12 | Meeting → attendance | Look at the list | Directors are listed (this was empty before this round: fixed) |
+| 13 | Share capital | Year `2025-26` → Show (top panel) | Shares in issue at the close of that year, what was allotted or bought back, any warning |
+| 14 | Director KYC (Registers) | Filter *unverified*; **Mark verified**; **Reopen** | One row per director across the practice, with next DIR-3 KYC due date |
+
+**Not built, so do not promise it:** e-signature, a live MCA lookup, a listed-company (SEBI) desk, AI drafting
+by choice. Each needs an outside party (a signing vendor, an MCA data service) or reviewed legal content.
+The DIR-2 template and the two new rules are published under a placeholder reviewer; a real reviewer must
+sign them off before client use.

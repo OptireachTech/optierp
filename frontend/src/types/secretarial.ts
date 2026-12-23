@@ -641,6 +641,16 @@ export interface PortalCirculation {
   sent_at: string | null;
   acknowledged_at: string | null;
   documents: PortalDocument[];
+  invites_comments: boolean;
+  comments: { comment: string; created_at: string }[];
+}
+
+export interface CirculationComment {
+  id: string;
+  person_id: string;
+  person_name: string | null;
+  comment: string;
+  created_at: string;
 }
 
 export interface PortalConsent {

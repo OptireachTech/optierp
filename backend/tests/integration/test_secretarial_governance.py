@@ -322,6 +322,84 @@ async def test_a_board_meeting_runs_from_notice_to_signed_minutes(ctx, tokens):
     assert (await _move(client, headers, meeting["id"], "minutes_draft")).status_code == 422
 
 
+async def test_a_draft_agenda_can_be_sent_for_comments_without_starting_the_notice(ctx, tokens):
+    client, _company, headers = ctx
+    await _publish_packs("board-meeting")
+    board = await _board(client, headers)
+    entity_id, people = board["entity_id"], board["people"]
+    meeting = await _meeting(client, headers, entity_id, days=14, chairperson_id=people[0])
+    await _ok(
+        await client.put(
+            f"{API}/secretarial/meetings/{meeting['id']}/agenda",
+            json=[{"title": "Open a current account"}],
+            headers=headers,
+        )
+    )
+    await _ok(
+        await client.post(
+            f"{API}/secretarial/meetings/{meeting['id']}/generate-pack", json={}, headers=headers
+        )
+    )
+    await _ok(await _move(client, headers, meeting["id"], "scheduled"))
+    stamped = (
+        await _ok(await client.get(f"{API}/secretarial/meetings/{meeting['id']}", headers=headers))
+    )["notice_sent_on"]
+
+    draft = await _ok(
+        await client.post(
+            f"{API}/secretarial/meetings/{meeting['id']}/circulate",
+            json={"send_email": False, "invites_comments": True},
+            headers=headers,
+        )
+    )
+    assert draft["invites_comments"] is True
+    assert "Draft agenda" in draft["subject"]
+
+    # A draft is not the notice: the meeting is not moved on and the notice date is untouched.
+    after = await _ok(await client.get(f"{API}/secretarial/meetings/{meeting['id']}", headers=headers))
+    assert after["status"] == "scheduled"
+    assert after["notice_sent_on"] == stamped
+
+    link = next(t for t in tokens if t["person_id"] == people[0])["token"]
+    opened = await _ok(await client.get(f"{API}/portal/c/{link}"))
+    assert opened["invites_comments"] is True
+    assert opened["comments"] == []
+
+    sent = await _ok(
+        await client.post(f"{API}/portal/c/{link}/comments", json={"comment": "Move item 1 to the end."})
+    )
+    assert [c["comment"] for c in sent] == ["Move item 1 to the end."]
+    blank = await client.post(f"{API}/portal/c/{link}/comments", json={"comment": "   "})
+    assert blank.status_code == 422, blank.text
+
+    # The sender sees who said what; another director's link shows only their own.
+    seen = await _ok(
+        await client.get(
+            f"{API}/secretarial/meetings/circulations/{draft['id']}/comments", headers=headers
+        )
+    )
+    assert [(c["person_name"], c["comment"]) for c in seen] == [
+        ("Director A", "Move item 1 to the end.")
+    ]
+    other = next(t for t in tokens if t["person_id"] == people[1])["token"]
+    assert (await _ok(await client.get(f"{API}/portal/c/{other}")))["comments"] == []
+
+    # The formal circulation takes no comments, and it is the one that moves the meeting on.
+    formal = await _ok(
+        await client.post(
+            f"{API}/secretarial/meetings/{meeting['id']}/circulate",
+            json={"send_email": False},
+            headers=headers,
+        )
+    )
+    assert formal["invites_comments"] is False
+    formal_link = [t for t in tokens if t["person_id"] == people[0]][-1]["token"]
+    refused = await client.post(f"{API}/portal/c/{formal_link}/comments", json={"comment": "x"})
+    assert refused.status_code == 422, refused.text
+    after = await _ok(await client.get(f"{API}/secretarial/meetings/{meeting['id']}", headers=headers))
+    assert after["status"] == "circulated"
+
+
 async def test_the_minutes_book_is_gap_free_even_when_a_draft_is_abandoned(ctx):
     """Consecutive numbering exists to make a missing entry visible, so a number must never
     be burned by a meeting that did not happen."""
