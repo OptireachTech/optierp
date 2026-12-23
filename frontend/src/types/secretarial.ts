@@ -748,7 +748,8 @@ export type CapitalEventType =
   | "esop_exercise"
   | "bonus_issue"
   | "buyback"
-  | "dividend";
+  | "dividend"
+  | "capital_increase";
 
 export interface CapitalEvent {
   id: string;

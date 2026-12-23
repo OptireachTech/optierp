@@ -78,7 +78,9 @@ def _num(value) -> float | None:
         return None
 
 
-def size_verdict(rule_code: str, entity: SecretarialEntity, facts: dict) -> tuple[str, list[str]] | None:
+def size_verdict(
+    rule_code: str, entity: SecretarialEntity, facts: dict, in_group: bool = False
+) -> tuple[str, list[str]] | None:
     """Overrides for the two rules whose applicability turns on the size of the company.
 
     Returns ``None`` when the rule is decided by its own predicate. The three-way answer is kept:
@@ -88,12 +90,16 @@ def size_verdict(rule_code: str, entity: SecretarialEntity, facts: dict) -> tupl
     paid_up, turnover = _num(facts.get("paid_up_capital")), _num(facts.get("turnover"))
 
     if rule_code in ("MGT-7", "MGT-7A") and entity.kind == "company" and entity.entity_class == "private":
+        if in_group:
+            # s.2(85): a holding or subsidiary company is never a small company, whatever its size.
+            note = "the group register shows a holding or subsidiary relationship, so it is not a small company"
+            return (V.NOT_APPLICABLE if rule_code == "MGT-7A" else V.APPLIES), [note]
         if paid_up is not None and turnover is not None:
             small = paid_up <= SMALL_PAID_UP and turnover <= SMALL_TURNOVER
             note = (
                 f"paid-up capital {paid_up:,.0f} and turnover {turnover:,.0f} against the small-company "
-                f"limits of {SMALL_PAID_UP:,} and {SMALL_TURNOVER:,} (assumes it is not a holding, "
-                "subsidiary or section 8 company)"
+                f"limits of {SMALL_PAID_UP:,} and {SMALL_TURNOVER:,} (the group register shows no holding "
+                "or subsidiary link)"
             )
             if (rule_code == "MGT-7A") == small:
                 return V.APPLIES, [note]
@@ -120,6 +126,26 @@ def size_verdict(rule_code: str, entity: SecretarialEntity, facts: dict) -> tupl
         return V.NOT_APPLICABLE, ["paid-up capital and turnover are both below the XBRL thresholds"]
 
     return None
+
+
+async def _in_group(
+    db: AsyncSession, entity: SecretarialEntity, period_start: date, period_end: date
+) -> bool:
+    """Is the company a holding, subsidiary or fellow subsidiary at any point in the year?
+
+    Read from the group register. An empty register proves nothing (most groups are not recorded),
+    so this can only ever rule a company *out* of the small-company relief, never into it."""
+    from app.models.secretarial import SecretarialGroupLink
+
+    hit = await db.scalar(
+        select(SecretarialGroupLink.id).where(
+            SecretarialGroupLink.entity_id == entity.id,
+            SecretarialGroupLink.relation.in_(("holding", "subsidiary", "fellow_subsidiary")),
+            SecretarialGroupLink.valid_from <= period_end,
+            (SecretarialGroupLink.valid_to.is_(None)) | (SecretarialGroupLink.valid_to >= period_start),
+        ).limit(1)
+    )
+    return hit is not None
 
 
 async def held_agm_date(
@@ -231,6 +257,7 @@ async def generate_calendar(
         }
 
         agm_held_on = await held_agm_date(db, entity, period_end)
+        in_group = await _in_group(db, entity, period_start, period_end)
 
         for rule in rules:
             if rule.code in events_service.EVENT_ONLY_CODES:
@@ -239,7 +266,7 @@ async def generate_calendar(
             verdict, reasons = applicability_engine.evaluate(
                 rule.applicability, predicate_context
             )
-            override = size_verdict(rule.code, entity, facts or {})
+            override = size_verdict(rule.code, entity, facts or {}, in_group)
             if override is not None:
                 verdict, reasons = override
             if verdict == applicability_engine.Verdict.NOT_APPLICABLE:

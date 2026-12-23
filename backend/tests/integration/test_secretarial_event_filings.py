@@ -275,3 +275,152 @@ async def test_the_filing_pack_lists_what_is_missing_instead_of_looking_complete
     assert body["attachments"], "a form with no specific list still gets the generic one"
     assert body["company"]["cin"] == "U29100MH2016PTC500001"
     assert "nothing here is submitted" in body["reminder"]
+
+
+# --- The remaining automatic triggers ----------------------------------------------
+
+
+async def test_a_special_resolution_in_signed_minutes_raises_mgt14(ctx):
+    client, company, headers = ctx
+    entity_id = await _entity(client, headers)
+    await _publish(client, headers, await _rule(company["id"], "MGT-14", due=None, title="Filing of resolutions"))
+    for i in range(3):
+        await _person_and_seat(client, headers, entity_id, din=f"2000000{i + 1}", on="2020-04-01", name=f"Dir {i}")
+
+    meeting = await client.post(
+        f"{API}/secretarial/meetings",
+        json={
+            "entity_id": entity_id,
+            "meeting_type": "egm",
+            "scheduled_at": (datetime.now(UTC) + timedelta(days=40)).replace(microsecond=0).isoformat(),
+            "venue": "Registered office",
+        },
+        headers=headers,
+    )
+    assert meeting.status_code == 201, meeting.text
+    mid = meeting.json()["id"]
+    agenda = await client.put(
+        f"{API}/secretarial/meetings/{mid}/agenda",
+        json=[
+            {"title": "Alter the articles", "resolution_kind": "special", "resolution_text": "RESOLVED THAT..."},
+            {"title": "Approve the minutes", "resolution_kind": "ordinary"},
+        ],
+        headers=headers,
+    )
+    assert agenda.status_code == 200, agenda.text
+    for target, extra in (("scheduled", {}), ("held", {"on_date": "2026-11-20"}), ("minutes_draft", {}), ("minutes_signed", {})):
+        step = await client.post(f"{API}/secretarial/meetings/{mid}/transition", json={"target": target, **extra}, headers=headers)
+        assert step.status_code == 200, step.text
+
+    rows = _event_rows(await _all_items(client, headers, entity_id), "MGT-14")
+    assert [r["due_on"] for r in rows] == ["2026-12-20"], "one row, for the special resolution only"
+    assert "Alter the articles" in rows[0]["title"]
+
+
+async def _held_meeting_and_event(company, entity_id, **event):
+    from decimal import Decimal
+
+    from app.core.database import async_session_factory, set_company_context
+    from app.models.secretarial import SecretarialCapitalEvent, SecretarialMeeting
+
+    async with async_session_factory() as db:
+        await set_company_context(db, company["id"])
+        meeting = SecretarialMeeting(
+            company_id=uuid.UUID(company["id"]), entity_id=uuid.UUID(entity_id), meeting_type="egm",
+            title="EGM", fy="2025-26", scheduled_at=datetime(2026, 6, 1, 10, 0, tzinfo=UTC),
+            held_at=datetime(2026, 6, 1, 10, 0, tzinfo=UTC), status="held",
+        )
+        db.add(meeting)
+        await db.flush()
+        row = SecretarialCapitalEvent(
+            company_id=uuid.UUID(company["id"]), entity_id=uuid.UUID(entity_id),
+            general_meeting_id=meeting.id, status="draft", face_value=Decimal("10"), **event,
+        )
+        db.add(row)
+        await db.commit()
+        return str(row.id)
+
+
+import uuid  # noqa: E402
+
+
+async def test_increasing_authorised_capital_prepares_sh7_and_cannot_be_allotted(ctx):
+    client, company, headers = ctx
+    entity_id = await _entity(client, headers)
+    event_id = await _held_meeting_and_event(
+        company, entity_id, event_type="capital_increase", title="Raise authorised capital to 5 crore"
+    )
+    approved = await client.post(f"{API}/secretarial/capital/events/{event_id}/approve", headers=headers)
+    assert approved.status_code == 200, approved.text
+
+    filings = (await client.get(f"{API}/secretarial/filings", params={"entity_id": entity_id}, headers=headers)).json()["items"]
+    [sh7] = [f for f in filings if f["form_code"] == "SH-7"]
+    assert sh7["status"] == "prepared" and sh7["due_on"] == "2026-07-01", "thirty days from the 1 June resolution"
+
+    again = await client.post(f"{API}/secretarial/capital/events/{event_id}/approve", headers=headers)
+    assert again.status_code == 422, "an approved event cannot be approved twice, so no duplicate SH-7"
+    allot = await client.post(
+        f"{API}/secretarial/capital/events/{event_id}/allot", json={"allotted_on": "2026-06-10"}, headers=headers
+    )
+    assert allot.status_code == 422 and "nothing to allot" in allot.text
+
+
+async def test_approving_a_buyback_prepares_sh9_and_sh8_before_the_offer(ctx):
+    client, company, headers = ctx
+    entity_id = await _entity(client, headers)
+    event_id = await _held_meeting_and_event(
+        company, entity_id, event_type="buyback", title="Buy-back of 10,000 shares", offer_on=date(2026, 7, 15)
+    )
+    approved = await client.post(f"{API}/secretarial/capital/events/{event_id}/approve", headers=headers)
+    assert approved.status_code == 200, approved.text
+    filings = (await client.get(f"{API}/secretarial/filings", params={"entity_id": entity_id}, headers=headers)).json()["items"]
+    due = {f["form_code"]: f["due_on"] for f in filings}
+    assert due == {"SH-9": "2026-07-15", "SH-8": "2026-07-15"}, "both before the letter of offer goes out"
+
+
+async def test_a_group_link_takes_a_small_looking_company_out_of_mgt7a(ctx):
+    client, company, headers = ctx
+    entity_id = await _entity(client, headers)
+    await _publish(client, headers, await _rule(company["id"], "MGT-7", due={"anchor": "fy_end"}, title="MGT-7"))
+    await _publish(client, headers, await _rule(company["id"], "MGT-7A", due={"anchor": "fy_end"}, title="MGT-7A"))
+    await _set_small_facts(client, headers, entity_id)
+
+    await _generate(client, headers, entity_id)
+    assert {r["rule_code"] for r in await _items(client, headers, entity_id)} == {"MGT-7A"}, "small and ungrouped"
+
+    link = await client.post(
+        f"{API}/secretarial/registers/group-links",
+        json={"entity_id": entity_id, "related_entity_name": "Parent Holdings Ltd", "relation": "holding", "valid_from": "2020-01-01"},
+        headers=headers,
+    )
+    assert link.status_code == 201, link.text
+    # Regenerating adds MGT-7 (the MGT-7A row, already on the calendar, is left alone - nothing is
+    # deleted on the strength of a register entry).
+    await _generate(client, headers, entity_id)
+    assert "MGT-7" in {r["rule_code"] for r in await _items(client, headers, entity_id)}
+
+
+async def _set_small_facts(client, headers, entity_id):
+    resp = await client.put(
+        f"{API}/secretarial/entities/{entity_id}/facts",
+        json={"fy": FY, "paid_up_capital": 1000000, "turnover": 20000000},
+        headers=headers,
+    )
+    assert resp.status_code == 200, resp.text
+
+
+async def test_moving_the_registered_office_raises_inc22_but_a_correction_does_not(ctx):
+    client, company, headers = ctx
+    entity_id = await _entity(client, headers, registered_office={"line1": "12 Old Road", "city": "Pune", "pincode": "411001"})
+    await _publish(client, headers, await _rule(company["id"], "INC-22", due=None, title="Change of registered office"))
+
+    async def move(office, **extra):
+        resp = await client.patch(f"{API}/secretarial/entities/{entity_id}", json={"registered_office": office, **extra}, headers=headers)
+        assert resp.status_code == 200, resp.text
+
+    await move({"line1": "12 old road", "city": "PUNE", "pincode": "411001"})  # case only
+    assert _event_rows(await _all_items(client, headers, entity_id), "INC-22") == []
+    await move({"line1": "12 Old Rd.", "city": "Pune", "pincode": "411001"}, office_is_correction=True)
+    assert _event_rows(await _all_items(client, headers, entity_id), "INC-22") == []
+    await move({"line1": "9 New Street", "city": "Pune", "pincode": "411002"})
+    assert len(_event_rows(await _all_items(client, headers, entity_id), "INC-22")) == 1

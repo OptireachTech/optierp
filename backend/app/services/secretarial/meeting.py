@@ -556,6 +556,12 @@ async def transition(
             meeting.minutes_page_from = page_from
             meeting.minutes_page_to = page_to
         meeting.minutes_signed_on = meeting.minutes_signed_on or today
+        from app.models.secretarial import SecretarialEntity
+        from app.services.secretarial import events as events_service
+
+        entity = await db.get(SecretarialEntity, meeting.entity_id)
+        if entity is not None:
+            await events_service.on_minutes_signed(db, user, entity, meeting)
 
     meeting.status = target
     meeting.modified_by = user.id

@@ -27,6 +27,7 @@ CapitalEventType = Literal[
     "bonus_issue",
     "buyback",
     "dividend",
+    "capital_increase",
 ]
 CapitalEventStatus = Literal["draft", "approved", "allotted", "cancelled"]
 S186EntryType = Literal["loan", "guarantee", "security", "investment"]

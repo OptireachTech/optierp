@@ -97,12 +97,13 @@ tests (`tests/integration/test_secretarial_event_filings.py`, `tests/unit/test_s
 
 | # | Was | Now |
 |---|---|---|
-| 1 | Event filings never scheduled | **DIR-12** on a director/KMP/secretary appointed or ceased (30 days); **INC-22** on a changed registered office; **CHG-1 / CHG-4** on a charge created / satisfied; **BEN-2** on a significant-owner declaration; **ADT-1** on an auditor appointment (15 days); **first board meeting** for a company incorporated in the last 90 days; **SH-11 / SH-15** when a buy-back is completed. **MGT-14, SH-7, INC-28** are added from the calendar's **Add event-driven filing** (the system cannot see the resolution or order itself). One row per event; published rules only; says why when it refuses |
+| 1 | Event filings never scheduled | **DIR-12** on a director/KMP/secretary appointed or ceased (30 days); **INC-22** on a changed registered office; **CHG-1 / CHG-4** on a charge created / satisfied; **BEN-2** on a significant-owner declaration; **ADT-1** on an auditor appointment (15 days); **first board meeting** for a company incorporated in the last 90 days; **SH-11 / SH-15** when a buy-back is completed. **SH-7** when an *Increase of authorised capital* event is approved; **SH-9 / SH-8** when a buy-back is approved (due before the offer letter); **MGT-14** for each special resolution in signed minutes. **INC-28** and MGT-14 for board resolutions (s.179(3)) are added from the calendar's **Add event-driven filing** (the system cannot see the order or classify those resolutions itself). One row per event; published rules only; says why when it refuses |
 | 2 | AGM-linked dates assumed the last day | Marking an AGM **held** moves AOC-4, MGT-7, MGT-7A, the Board's report etc. onto the date it was actually held (rows already started keep their dates) |
 | 3 | Rejected filings did not reopen; duplicates allowed | A filing marked **rejected / resubmission** reopens the row it had closed (clears the SRN, keeps the reason in the history). The same **SRN twice**, or a second "filed" record on a closed row, is refused |
 | 4 | No filing pack | **Filing pack** button on each calendar row: company details, who signs (with DIN), attachments the form asks for, what is still missing, what to do after filing. Copy as text. Nothing is submitted |
 | 6 | MGT-7A / XBRL / ADT-1 | A private company is **small** (paid-up up to ₹4 cr and turnover up to ₹40 cr) and files MGT-7A, otherwise MGT-7; figures missing gives *cannot tell*. **AOC-4 XBRL**: listed, or paid-up ≥ ₹5 cr or turnover ≥ ₹100 cr. **ADT-1** is no longer added every year |
 | 7 | No screen to approve templates | **Statutory content review → Document templates** tab: same four-step gate and named reviewer |
+| 9 | Group and typo fixes | A company in the group register as holding / subsidiary / fellow subsidiary is not treated as small. Registered-office edits ignore case and spacing, and a **"this corrects a mistake"** tick stops INC-22 being raised |
 | 8 | Buy-back returns | SH-11 (30 days) and SH-15 (7 days) are prepared when a buy-back is marked complete |
 
 Also fixed on the way: **editing a register row to set a date** (a charge satisfied, an auditor
@@ -114,11 +115,8 @@ ceased) used to fail with a server error.
 |---|---|
 | **E-signature** on minutes and certified copies | Needs a provider (Aadhaar eSign / DSC vendor) chosen and contracted; not a code-only change |
 | **Live MCA lookup by CIN / DIN** and **reading SRN status** | No public interface found; blocked on a written answer from the MCA or a diligence-checked data provider |
-| **SH-7 raised automatically** | An increase of authorised capital is not a capital-event type, and adding one needs a database change on top of the unmerged mobile migration (0135). Use *Add event-driven filing* meanwhile |
-| **MGT-14 raised automatically** from a special resolution | The system does not classify a resolution as "special"; added by hand today. Preferential allotments still raise it |
-| **SH-8 / SH-9** (buy-back offer and solvency declaration) | Windows depend on the route (board or special resolution); left for the reviewing CS to specify |
-| Whether a company is a **holding / subsidiary / section 8** company when deciding "small company" | Group structure is a register, not yet read by the rule; the row's note says the assumption |
-| **INC-22 after a typo fix** | Any change to the registered office raises it; waive with a reason if it was a correction |
+| **MGT-14 for board resolutions** (s.179(3)) | Only special resolutions in signed minutes are automatic; whether an ordinary board resolution needs MGT-14 is a judgement, so add it by hand |
+| **Section 8** company when deciding "small company" | Holding/subsidiary is now read from the group register; section 8 status is not recorded anywhere yet |
 | Mail server, MinIO, PDF libraries on a bare Windows laptop | Environment, not code: present in the Docker image |
 
 ### Statutory content the reviewing CS should challenge (this is a feature, not a flaw — use it)

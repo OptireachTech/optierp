@@ -89,6 +89,9 @@ class EntityUpdate(BaseModel):
     incorporated_on: date | None = None
     fy_end_mmdd: str | None = Field(default=None, pattern=r"^(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$")
     registered_office: dict[str, Any] | None = None
+    # Not stored. Says an edited address fixes a mistake rather than recording a move, so the
+    # change of registered office (INC-22) is not put on the calendar.
+    office_is_correction: bool = False
     email: str | None = pii_field(default=None)
     phone: str | None = pii_field(default=None)
     website: str | None = None

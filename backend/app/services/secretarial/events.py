@@ -225,6 +225,41 @@ async def on_register_row(
             )
 
 
+async def on_minutes_signed(
+    db: AsyncSession, user: CurrentUser, entity: SecretarialEntity, meeting
+) -> int:
+    """MGT-14 for every *special* resolution recorded in signed minutes (s.117(3)(a)).
+
+    Minutes are what record that a resolution passed, so this runs when they are signed, not when the
+    agenda is drafted. An item the minutes mark as not passed raises nothing; ordinary and board
+    resolutions raise nothing either - a board resolution reaches MGT-14 only for the s.179(3) list,
+    which the module cannot tell from the item, so the CS adds those from the calendar.
+    Returns how many rows were raised."""
+    from app.models.secretarial import SecretarialAgendaItem
+
+    if entity.kind != "company":
+        return 0
+    held = (meeting.held_at.date() if meeting.held_at else None) or meeting.scheduled_at.date()
+    items = (
+        await db.execute(
+            select(SecretarialAgendaItem).where(
+                SecretarialAgendaItem.meeting_id == meeting.id,
+                SecretarialAgendaItem.resolution_kind == "special",
+            )
+        )
+    ).scalars().all()
+    raised = 0
+    for item in items:
+        if item.is_passed is False:
+            continue
+        row = await raise_event_item(
+            db, user, entity, "MGT-14", event_on=held, source_id=item.id,
+            detail=f"Special resolution: {item.title[:80]}",
+        )
+        raised += 1 if row is not None else 0
+    return raised
+
+
 async def on_entity_created(db: AsyncSession, user: CurrentUser, entity: SecretarialEntity) -> None:
     """The first board meeting, for a company that has only just been incorporated. A company
     onboarded years after incorporation must not be told it is overdue for a meeting it has

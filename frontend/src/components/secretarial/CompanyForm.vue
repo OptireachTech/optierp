@@ -52,8 +52,23 @@ function blank() {
     incorporated_on: "",
     fy_end_mmdd: "0331",
     is_listed: false,
+    office: { line1: "", line2: "", city: "", state: "", pincode: "" },
   };
 }
+
+// Moving the registered office makes INC-22 due in thirty days; correcting a typo does not. The
+// system cannot tell them apart, so a change to a saved address asks.
+const officeIsCorrection = ref(false);
+const OFFICE_KEYS = ["line1", "line2", "city", "state", "pincode"] as const;
+function officeText(o: Record<string, unknown> | null | undefined): string {
+  return OFFICE_KEYS.map((k) => String(o?.[k] ?? "").trim().toLowerCase()).join("|");
+}
+const officeChanged = computed(
+  () =>
+    !!props.existing &&
+    officeText(props.existing.registered_office) !== officeText(form.value.office) &&
+    OFFICE_KEYS.some((k) => String(props.existing?.registered_office?.[k] ?? "").trim() !== ""),
+);
 
 const form = ref(blank());
 
@@ -73,8 +88,16 @@ watch(
           incorporated_on: e.incorporated_on ?? "",
           fy_end_mmdd: e.fy_end_mmdd,
           is_listed: e.is_listed,
+          office: {
+            line1: String(e.registered_office?.line1 ?? ""),
+            line2: String(e.registered_office?.line2 ?? ""),
+            city: String(e.registered_office?.city ?? ""),
+            state: String(e.registered_office?.state ?? ""),
+            pincode: String(e.registered_office?.pincode ?? ""),
+          },
         }
       : blank();
+    officeIsCorrection.value = false;
   },
   { immediate: true },
 );
@@ -97,6 +120,10 @@ async function save(): Promise<void> {
     incorporated_on: form.value.incorporated_on || null,
     fy_end_mmdd: form.value.fy_end_mmdd,
     is_listed: form.value.is_listed,
+    registered_office: OFFICE_KEYS.some((k) => form.value.office[k].trim())
+      ? Object.fromEntries(OFFICE_KEYS.map((k) => [k, form.value.office[k].trim()]))
+      : null,
+    office_is_correction: officeIsCorrection.value || undefined,
   };
   try {
     const resp = props.existing
@@ -215,6 +242,24 @@ async function save(): Promise<void> {
           <input v-model="form.is_listed" type="checkbox" /> Listed company
         </label>
       </div>
+
+      <p class="mb-1 mt-4 text-xs font-semibold uppercase text-gray-400">Registered office</p>
+      <div class="grid gap-3 md:grid-cols-3">
+        <input v-model="form.office.line1" placeholder="Address line 1" class="rounded border border-gray-300 px-2 py-1.5 text-sm md:col-span-2" />
+        <input v-model="form.office.line2" placeholder="Address line 2" class="rounded border border-gray-300 px-2 py-1.5 text-sm" />
+        <input v-model="form.office.city" placeholder="City" class="rounded border border-gray-300 px-2 py-1.5 text-sm" />
+        <input v-model="form.office.state" placeholder="State" class="rounded border border-gray-300 px-2 py-1.5 text-sm" />
+        <input v-model="form.office.pincode" placeholder="PIN code" class="rounded border border-gray-300 px-2 py-1.5 text-sm" />
+      </div>
+      <label v-if="officeChanged" class="mt-2 flex items-start gap-1.5 text-sm text-gray-600">
+        <input v-model="officeIsCorrection" type="checkbox" class="mt-1" />
+        <span>
+          This corrects a mistake; the office has not moved.
+          <span class="block text-xs text-gray-500">
+            Leave unticked for a real change: the change of registered office (INC-22) falls due within 30 days.
+          </span>
+        </span>
+      </label>
 
       <p class="mt-2 text-xs text-gray-500">
         Incorporation date and financial-year end drive every statutory due date, so they are worth

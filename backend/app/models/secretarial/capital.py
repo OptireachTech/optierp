@@ -63,6 +63,8 @@ CAPITAL_EVENT_TYPES = (
     "bonus_issue",
     "buyback",
     "dividend",
+    # Raising the authorised capital. No shares move; approving it starts the SH-7 clock (s.64).
+    "capital_increase",
 )
 
 CAPITAL_EVENT_STATUSES = ("draft", "approved", "allotted", "cancelled")

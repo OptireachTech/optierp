@@ -91,6 +91,7 @@ const EVENT_LABELS: Record<CapitalEventType, string> = {
   bonus_issue: "Bonus issue",
   buyback: "Buyback",
   dividend: "Dividend",
+  capital_increase: "Increase of authorised capital",
 };
 
 // The plain-English gloss on `source`. The point of showing it at all is that a
@@ -817,7 +818,7 @@ store.load().then(load);
                 Approve
               </button>
               <button
-                v-else-if="e.status === 'approved' && e.event_type !== 'esop_grant'"
+                v-else-if="e.status === 'approved' && !['esop_grant', 'capital_increase'].includes(e.event_type)"
                 class="text-xs text-blue-600 hover:underline disabled:opacity-50"
                 :disabled="busy !== ''"
                 @click="allotEvent(e)"

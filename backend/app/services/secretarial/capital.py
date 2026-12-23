@@ -1152,6 +1152,7 @@ async def approve_event(
     event.status = "approved"
     event.modified_by = user.id
     await db.flush()
+    prepared = await _prepare_approval_filings(db, user, event)
 
     await log_audit(
         db,
@@ -1160,9 +1161,79 @@ async def approve_event(
         action="approve",
         user_id=user.id,
         company_id=user.company_id,
-        data_after={"solvency_check": event.solvency_check},
+        data_after={"solvency_check": event.solvency_check, "filings_prepared": prepared},
     )
     return event
+
+
+# Filings that follow from the *authorisation*, not from an allotment. Raised when the event is approved.
+#   capital_increase -> SH-7, thirty days from the resolution altering the capital (s.64(1))
+#   buyback          -> SH-9 (declaration of solvency) and SH-8 (letter of offer), both to be filed
+#                       with the Registrar *before* the letter of offer is sent (s.68(6); Rule 17),
+#                       so they fall due on the offer date, not a number of days after anything.
+_APPROVAL_FILINGS: dict[str, tuple[str, ...]] = {
+    "capital_increase": ("SH-7",),
+    "buyback": ("SH-9", "SH-8"),
+}
+
+
+async def _prepare_approval_filings(
+    db: AsyncSession, user: CurrentUser, event: SecretarialCapitalEvent
+) -> list[str]:
+    """Draft the returns an approved capital event makes due. Same rules as the allotment path:
+    prepared, never filed, never duplicated."""
+    from app.services.secretarial import filings as filings_service
+
+    forms = _APPROVAL_FILINGS.get(event.event_type or "", ())
+    if not forms:
+        return []
+
+    meeting = event.general_meeting_id or event.board_meeting_id
+    resolved_on = date.today()
+    if meeting:
+        row = await db.get(SecretarialMeeting, meeting)
+        if row is not None and row.held_at is not None:
+            resolved_on = row.held_at.date()
+
+    prepared: list[str] = []
+    for form_code in forms:
+        existing = await db.scalar(
+            select(SecretarialFiling.id).where(
+                SecretarialFiling.entity_id == event.entity_id,
+                SecretarialFiling.form_code == form_code,
+                SecretarialFiling.capital_event_id == event.id,
+            )
+        )
+        if existing is not None:
+            continue
+        if event.event_type == "buyback":
+            due = event.offer_on or resolved_on
+            note = (
+                f"Prepared from {event.title}. To be filed with the Registrar before the letter of "
+                f"offer is sent (due {due.isoformat()})."
+            )
+        else:
+            due = resolved_on + timedelta(days=_SH7_DAYS)
+            note = (
+                f"Prepared from {event.title}. Due within {_SH7_DAYS} days of the resolution "
+                f"altering authorised capital on {resolved_on.isoformat()}."
+            )
+        await filings_service.record(
+            db,
+            user,
+            entity_id=event.entity_id,
+            form_code=form_code,
+            fy=current_fy(resolved_on),
+            status="prepared",
+            due_on=due,
+            capital_event_id=event.id,
+            meeting_id=event.general_meeting_id or event.board_meeting_id,
+            circular_id=event.circular_id,
+            notes=note,
+            commit=False,
+        )
+        prepared.append(form_code)
+    return prepared
 
 
 # Which ROC form an allotment triggers, by event type. Data rather than a chain of
@@ -1290,6 +1361,12 @@ async def allot_event(
         raise ValidationError(
             "A grant is not an allotment — options become shares when they are "
             "exercised. Use Exercise on the grant.",
+            field="event_type",
+        )
+    if event.event_type == "capital_increase":
+        raise ValidationError(
+            "An increase of authorised capital issues no shares, so there is nothing to allot. "
+            "Approving it is the end of the event; SH-7 is prepared at approval.",
             field="event_type",
         )
     if "allotted" not in _EVENT_NEXT.get(event.status, ()):

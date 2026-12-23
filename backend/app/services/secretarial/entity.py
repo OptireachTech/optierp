@@ -165,6 +165,12 @@ async def create_entity(
     return entity
 
 
+def _office_key(office: dict | None) -> tuple[str, ...]:
+    """The address compared the way a person would: case and spacing do not make a new office."""
+    o = office or {}
+    return tuple(" ".join(str(o.get(k) or "").lower().split()) for k in ("line1", "line2", "city", "state", "pincode"))
+
+
 async def update_entity(
     db: AsyncSession, entity_id: uuid.UUID, payload: EntityUpdate, user: CurrentUser
 ) -> SecretarialEntity:
@@ -174,11 +180,17 @@ async def update_entity(
     before = serialize_document(entity)
 
     office_before = dict(entity.registered_office or {})
-    for field, value in payload.model_dump(exclude_unset=True).items():
+    data = payload.model_dump(exclude_unset=True)
+    is_correction = bool(data.pop("office_is_correction", False))
+    for field, value in data.items():
         setattr(entity, field, value)
     entity.modified_by = user.id
     await db.flush()
-    if office_before and dict(entity.registered_office or {}) != office_before:
+    if (
+        office_before
+        and not is_correction
+        and _office_key(entity.registered_office) != _office_key(office_before)
+    ):
         # An address typed for the first time is not a change of office; moving one is, and INC-22
         # falls due thirty days after the move.
         from app.services.secretarial import events
