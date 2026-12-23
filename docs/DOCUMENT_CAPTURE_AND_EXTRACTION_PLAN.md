@@ -214,6 +214,14 @@ PDFs have a text layer, so a local parser reads it. Clairic is for the other doc
   bank in use. Known limits: two-line column headings, and a row split across a page break.
 - The live Clairic page now says 32 pages per request, not 4 (this doc, §2).
 
+## 6b. Built: capture inbox and visiting cards (2026-12-23, uncommitted)
+
+A lighter first cut of phases 2 and 3 for the mobile app: `document_captures` (migration 0137, not the
+`document_intakes` of section 4.2), a background reader, `ClairicExtractor` behind `ai_gateway`, the
+OpenAI path as fallback and line-item source, `card` / `purchase_invoice` / `sales_invoice` kinds, review,
+validate, approve into a draft, and `business_contacts`. Details and what is not done:
+[DOCUMENT_CAPTURE_API.md](DOCUMENT_CAPTURE_API.md). The phase-0 bake-off has **not** been run.
+
 ## 7. Open decisions
 
 1. Approve Cloudflare as an AI vendor (legal: DPA, cross-border wording)?

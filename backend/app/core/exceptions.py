@@ -41,6 +41,13 @@ class DuplicateError(AppError):
     code = "ERR_DUPLICATE"
 
 
+class ConflictError(AppError):
+    """The request is fine but the record is in a state that refuses it (already approved, busy)."""
+
+    status_code = 409
+    code = "ERR_CONFLICT"
+
+
 class PermissionDeniedError(AppError):
     status_code = 403
     code = "ERR_PERMISSION_DENIED"

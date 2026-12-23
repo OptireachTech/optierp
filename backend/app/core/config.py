@@ -143,6 +143,26 @@ class Settings(BaseSettings):
     # the document's contents, so keep it to local debugging.
     ocr_log_raw_response: bool = False
 
+    # --- Document capture (docs/DOCUMENT_CAPTURE_AND_EXTRACTION_PLAN.md) ---
+    # Clairic (Cloudflare Workers AI, @cf/cloudflare/clairic) is the first extractor; the OCR_*
+    # OpenAI-compatible path above is the fallback. Credentials come from the environment only.
+    clairic_account_id: str = ""
+    clairic_api_token: str = ""
+    # Direct to Workers AI, never through AI Gateway: zero retention only holds without it.
+    clairic_api_base: str = "https://api.cloudflare.com/client/v4"
+    clairic_timeout_seconds: float = 90
+    # The model page allows more; 4 is the plan's cap and is kept until the bake-off says otherwise.
+    clairic_max_pages_per_request: int = 4
+    clairic_max_image_bytes: int = 4 * 1024 * 1024  # per image, the provider's limit
+    # Cloudflare as an AI vendor: approved by the owner on 2026-12-23 (plan section 5.1). Set false in an
+    # environment to make the gateway refuse every Clairic call, so captures use the fallback reader.
+    # Still open: whether card images may leave India, and card-image retention.
+    clairic_vendor_approved: bool = True
+    capture_provider_order: str = "clairic,openai"  # tried in this order; unavailable ones are skipped
+    capture_max_pdf_pages: int = 12
+    # A field below this confidence is flagged "uncertain" so the app can highlight it.
+    capture_low_confidence: float = 0.8
+
     @property
     def cors_origins(self) -> list[str]:
         return [o.strip() for o in self.allowed_origins.split(",") if o.strip()]

@@ -1,6 +1,6 @@
 # Mobile app: role permission matrix (generated)
 
-> **Generated** 2026-12-18 by `backend/scripts/export_mobile_reference.py` from `scripts/seed.py` (`seed_permission_matrix`) and `app/core/permission_catalogue.py`. Do not edit by hand: rerun the script. Companion to [MOBILE_APP_DEVELOPER_GUIDE.md](MOBILE_APP_DEVELOPER_GUIDE.md).
+> **Generated** 2026-12-23 by `backend/scripts/export_mobile_reference.py` from `scripts/seed.py` (`seed_permission_matrix`) and `app/core/permission_catalogue.py`. Do not edit by hand: rerun the script. Companion to [MOBILE_APP_DEVELOPER_GUIDE.md](MOBILE_APP_DEVELOPER_GUIDE.md).
 > These are the **defaults** on a new database. An owner can customise any business role for their company (Setup → Roles), and the server re-reads roles on every request, so the app must take what a person can do from `GET /auth/me/access`, never from this table.
 
 ## 1. Module level per role

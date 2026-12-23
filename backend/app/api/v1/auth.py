@@ -21,7 +21,6 @@ from app.core.security import (
     CurrentUser,
     create_access_token,
     get_current_user,
-    get_refresh_token_from_cookie,
     get_tenant_db,
     hash_password,
     verify_password,
@@ -35,6 +34,7 @@ from app.schemas.auth import (
     LinkEmailOut,
     LinkTokenIn,
     LoginRequest,
+    RefreshRequest,
     ResetPasswordIn,
     SentOut,
     SwitchCompanyRequest,
@@ -51,7 +51,17 @@ from app.services.secretarial import engagement as engagement_service
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 
-def _set_refresh_cookie(response: Response, token: str) -> None:
+def _is_mobile(request: Request) -> bool:
+    """The native app says so with ``X-Client: mobile``; it has no cookie jar to lean on."""
+    return request.headers.get("x-client", "").lower() == "mobile"
+
+
+def _set_refresh_cookie(request: Request, response: Response, token: str) -> str | None:
+    """Browser: the refresh token goes in an httpOnly cookie and nothing is returned.
+    Mobile (``X-Client: mobile``): no cookie; the token is returned to be put in the body
+    and kept in the Keychain / Keystore."""
+    if _is_mobile(request):
+        return token
     settings = get_settings()
     response.set_cookie(
         key=settings.refresh_cookie_name,
@@ -62,6 +72,12 @@ def _set_refresh_cookie(response: Response, token: str) -> None:
         max_age=settings.refresh_token_expire_days * 24 * 3600,
         path="/api/v1/auth",
     )
+    return None
+
+
+def _presented_refresh_token(request: Request, body_token: str | None) -> str | None:
+    """The refresh token a caller presents: the cookie (browser) or the body (mobile)."""
+    return request.cookies.get(get_settings().refresh_cookie_name) or body_token
 
 
 async def _company_for_session(db: AsyncSession, user: User, requested) -> object:
@@ -82,7 +98,7 @@ async def _company_for_session(db: AsyncSession, user: User, requested) -> objec
 
 
 async def _token_response(
-    db: AsyncSession, user: User, company_id, acting_company_id=None
+    db: AsyncSession, user: User, company_id, acting_company_id=None, refresh_token: str | None = None
 ) -> TokenResponse:
     roles = await get_user_roles(db, user.id, company_id)
     settings = get_settings()
@@ -95,6 +111,7 @@ async def _token_response(
         company_id=company_id,
         roles=roles,
         must_change_password=bool(getattr(user, "must_change_password", False)),
+        refresh_token=refresh_token,
     )
 
 
@@ -120,7 +137,7 @@ async def signup_options() -> SignupOptions:
     dependencies=[Depends(rate_limit_login)],
 )
 async def signup(
-    payload: SignupIn, response: Response, db: Annotated[AsyncSession, Depends(get_db)]
+    payload: SignupIn, request: Request, response: Response, db: Annotated[AsyncSession, Depends(get_db)]
 ) -> TokenResponse:
     user, company = await organisation_service.signup(db, payload)
     if payload.practice_invite_token:
@@ -139,8 +156,8 @@ async def signup(
         except Exception:  # noqa: BLE001
             pass
     token = await auth_sessions.issue_refresh_token(db, user.id)
-    _set_refresh_cookie(response, token)
-    return await _token_response(db, user, company.id)
+    rt = _set_refresh_cookie(request, response, token)
+    return await _token_response(db, user, company.id, refresh_token=rt)
 
 
 @router.post(
@@ -152,7 +169,7 @@ async def signup(
     dependencies=[Depends(rate_limit_login)],
 )
 async def login(
-    payload: LoginRequest, response: Response, db: Annotated[AsyncSession, Depends(get_db)]
+    payload: LoginRequest, request: Request, response: Response, db: Annotated[AsyncSession, Depends(get_db)]
 ) -> TokenResponse:
     await check_account_lockout(payload.email)
     try:
@@ -163,28 +180,33 @@ async def login(
     await clear_login_failures(payload.email)
     company_id = await _company_for_session(db, user, payload.company_id)
     token = await auth_sessions.issue_refresh_token(db, user.id)
-    _set_refresh_cookie(response, token)
-    return await _token_response(db, user, company_id)
+    rt = _set_refresh_cookie(request, response, token)
+    return await _token_response(db, user, company_id, refresh_token=rt)
 
 
 @router.post(
     "/refresh",
     response_model=TokenResponse,
     summary="Refresh the access token",
-    description="Reads the refresh token from the httpOnly cookie, rotates it, "
-    "and returns a fresh access token. Reusing an already-rotated refresh "
-    "token revokes every session for the account.",
+    description="Reads the refresh token from the httpOnly cookie (browser) or from the body "
+    "`{\"refresh_token\": ...}` (mobile, with header `X-Client: mobile`), rotates it, and returns a "
+    "fresh access token; for mobile the new refresh token is in the response body. Reusing an "
+    "already-rotated refresh token revokes every session for the account.",
     dependencies=[Depends(rate_limit_refresh)],
 )
 async def refresh(
+    request: Request,
     response: Response,
     db: Annotated[AsyncSession, Depends(get_db)],
-    refresh_token: Annotated[str, Depends(get_refresh_token_from_cookie)],
+    payload: RefreshRequest | None = None,
 ) -> TokenResponse:
+    refresh_token = _presented_refresh_token(request, payload.refresh_token if payload else None)
+    if not refresh_token:
+        raise AuthenticationError("Missing refresh token")
     new_token, user_id = await auth_sessions.rotate_refresh_token(db, refresh_token)
     user = await user_service.get_user(db, user_id)
-    _set_refresh_cookie(response, new_token)
-    return await _token_response(db, user, await _company_for_session(db, user, None))
+    rt = _set_refresh_cookie(request, response, new_token)
+    return await _token_response(db, user, await _company_for_session(db, user, None), refresh_token=rt)
 
 
 @router.post(
@@ -198,6 +220,7 @@ async def refresh(
 )
 async def change_password(
     payload: ChangePasswordRequest,
+    request: Request,
     response: Response,
     current_user: Annotated[CurrentUser, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
@@ -212,8 +235,8 @@ async def change_password(
     await auth_sessions.revoke_all_for_user(db, user.id, reason="password_changed")
     await db.commit()
     token = await auth_sessions.issue_refresh_token(db, user.id)
-    _set_refresh_cookie(response, token)
-    return await _token_response(db, user, current_user.company_id, current_user.acting_company_id)
+    rt = _set_refresh_cookie(request, response, token)
+    return await _token_response(db, user, current_user.company_id, current_user.acting_company_id, refresh_token=rt)
 
 
 @router.post(
@@ -224,10 +247,13 @@ async def change_password(
     "simply expire (15 min).",
 )
 async def logout(
-    request: Request, response: Response, db: Annotated[AsyncSession, Depends(get_db)]
+    request: Request,
+    response: Response,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    payload: RefreshRequest | None = None,
 ) -> MessageResponse:
     settings = get_settings()
-    token = request.cookies.get(settings.refresh_cookie_name)
+    token = _presented_refresh_token(request, payload.refresh_token if payload else None)
     if token:
         await auth_sessions.revoke_refresh_token(db, token)
     response.delete_cookie(settings.refresh_cookie_name, path="/api/v1/auth")
@@ -278,12 +304,12 @@ async def switch_company(
     # Rotate rather than mint alongside: the old refresh token's session is
     # over from the caller's perspective, and leaving it live would mean two
     # concurrently valid refresh tokens for what feels like one session.
-    old_token = request.cookies.get(get_settings().refresh_cookie_name)
+    old_token = _presented_refresh_token(request, payload.refresh_token)
     if old_token:
         await auth_sessions.revoke_refresh_token(db, old_token)
     new_token = await auth_sessions.issue_refresh_token(db, user.id)
-    _set_refresh_cookie(response, new_token)
-    return await _token_response(db, user, payload.company_id, acting_company_id)
+    rt = _set_refresh_cookie(request, response, new_token)
+    return await _token_response(db, user, payload.company_id, acting_company_id, refresh_token=rt)
 
 
 # --- emailed account links (docs/CA_CS_ADVISOR_CONSENT_PLAN.md, Phase 4) -------------------
@@ -353,8 +379,8 @@ async def invite_accept(
     user = await user_service.get_user(db, user.id)
     company_id = await _company_for_session(db, user, None)
     token = await auth_sessions.issue_refresh_token(db, user.id)
-    _set_refresh_cookie(response, token)
-    return await _token_response(db, user, company_id)
+    rt = _set_refresh_cookie(request, response, token)
+    return await _token_response(db, user, company_id, refresh_token=rt)
 
 
 class DoctypePermissionsOut(BaseModel):

@@ -14,6 +14,7 @@ from app.models import (  # noqa: F401
     accounts,
     assets,
     buying,
+    capture,
     compliance,
     core,
     manufacturing,

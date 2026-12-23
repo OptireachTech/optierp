@@ -6,13 +6,14 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.idempotency import IdempotentRoute
 from app.core.permissions import require_permission
 from app.core.security import CurrentUser, get_tenant_db
 from app.schemas.common import ListResponse
 from app.schemas.stock import DeliveryNoteCreate, DeliveryNoteListItem, DeliveryNoteResponse
 from app.services import delivery_note as service
 
-router = APIRouter(prefix="/delivery-notes", tags=["stock: delivery notes"])
+router = APIRouter(prefix="/delivery-notes", tags=["stock: delivery notes"], route_class=IdempotentRoute)
 
 
 @router.post("", response_model=DeliveryNoteResponse, status_code=201,

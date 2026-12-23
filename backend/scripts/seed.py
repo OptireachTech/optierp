@@ -260,6 +260,15 @@ _SECRETARIAL_PERMISSIONS: list[tuple[str, str, list[str]]] = [
 ]
 
 DEFAULT_PERMISSIONS: list[tuple[str, str, list[str]]] = [
+    # Document capture inbox and the business contacts list (migration 0137). Approving a capture
+    # also needs `create` on the document it makes; that is checked against the document's own doctype.
+    # Deleting stays with the managers, like every other document type (test_role_classification).
+    *[
+        (role, doctype, ["read", "write", "create", "delete"] if role.endswith("Manager") else ["read", "write", "create"])
+        for role in ("Sales Manager", "Sales User", "Accounts Manager", "Accounts User",
+                     "Purchase Manager", "Purchase User")
+        for doctype in ("Document Capture", "Business Contact")
+    ],
     # Module 01 — Core / Setup
     ("Accounts Manager", "Company", ["read"]),
     ("Accounts Manager", "Account", ["read", "write", "create", "report"]),

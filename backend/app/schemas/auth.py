@@ -25,6 +25,12 @@ class TokenResponse(BaseModel):
     # Someone else chose this person's password (team member added or reset): the app
     # sends them to choose their own before anything else.
     must_change_password: bool = False
+    # Mobile only (request header `X-Client: mobile`): the browser gets this in an httpOnly cookie.
+    refresh_token: str | None = None
+
+
+class RefreshRequest(BaseModel):
+    refresh_token: str | None = None
 
 
 class ChangePasswordRequest(BaseModel):
@@ -34,6 +40,7 @@ class ChangePasswordRequest(BaseModel):
 
 class SwitchCompanyRequest(BaseModel):
     company_id: uuid.UUID
+    refresh_token: str | None = None  # mobile: the token to retire (browser: from the cookie)
 
 
 # --- emailed account links (Phase 4) ----------------------------------------------------

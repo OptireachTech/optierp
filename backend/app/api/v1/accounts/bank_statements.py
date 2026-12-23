@@ -17,6 +17,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.idempotency import IdempotentRoute
 from app.core.exceptions import ValidationError
 from app.core.permissions import require_permission
 from app.core.security import CurrentUser, get_tenant_db
@@ -30,7 +31,7 @@ from app.schemas.accounts.payments import (
 )
 from app.services import bank_statement_service as service
 
-router = APIRouter(prefix="/bank-statements", tags=["accounts: bank reconciliation"])
+router = APIRouter(prefix="/bank-statements", tags=["accounts: bank reconciliation"], route_class=IdempotentRoute)
 
 
 class StatementFileIn(BaseModel):

@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter
 
-from app.api.v1 import attachments, auth, consent, organisation, platform_practices, practice, practice_invites
+from app.api.v1 import attachments, auth, business_contacts, captures, consent, drafts, me, notifications, organisation, platform_practices, practice, practice_invites
 from app.api.v1.analytics import reports as analytics_reports
 from app.api.v1.assets import assets as assets_module, reports as assets_reports
 from app.api.v1.compliance import (
@@ -96,6 +96,7 @@ from app.api.v1.tax import (
 from app.api.v1.stock import (
     delivery_notes,
     masters as stock_masters,
+    scan as stock_scan,
     material_requests,
     purchase_receipts,
     reorder as stock_reorder,
@@ -111,7 +112,12 @@ api_v1_router = APIRouter()
 
 # Module 01 — Core / Setup
 api_v1_router.include_router(auth.router)
+api_v1_router.include_router(me.router)
+api_v1_router.include_router(notifications.router)
+api_v1_router.include_router(drafts.router)
 api_v1_router.include_router(attachments.router)
+api_v1_router.include_router(captures.router)
+api_v1_router.include_router(business_contacts.router)
 api_v1_router.include_router(companies.router)
 # Practice workspace — CA/CS client onboarding POC
 api_v1_router.include_router(practice.router)
@@ -159,6 +165,7 @@ api_v1_router.include_router(delivery_notes.router)
 api_v1_router.include_router(stock_reports.router)
 api_v1_router.include_router(stock_reorder.router)
 api_v1_router.include_router(stock_serials.router)
+api_v1_router.include_router(stock_scan.router)
 api_v1_router.include_router(service_credits.router)
 api_v1_router.include_router(stock_workspace.router)
 

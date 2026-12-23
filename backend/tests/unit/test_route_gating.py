@@ -32,6 +32,15 @@ ALLOWLIST: dict[tuple[str, str], str] = {
     ("GET", "/auth/signup-options"): PUBLIC,
     ("GET", "/auth/me"): SELF,
     ("GET", "/auth/me/access"): SELF,
+    # --- mobile: the signed-in person's own queues (each draft's doctype is checked for Submit inside)
+    ("GET", "/me/pending"): "the caller's own queue; each document type is filtered by their Submit permission",
+    ("GET", "/me/pending/count"): "the caller's own queue; each document type is filtered by their Submit permission",
+    ("POST", "/devices"): SELF,
+    ("DELETE", "/devices"): SELF,
+    ("GET", "/notifications"): SELF,
+    ("GET", "/notifications/unread-count"): SELF,
+    ("POST", "/notifications/read-all"): SELF,
+    ("POST", "/notifications/{notification_id}/read"): SELF,
     **{("POST", f"/auth/{p}"): SELF for p in (
         "change-password", "logout", "switch-company", "verify-email", "verify-email/resend",
     )},

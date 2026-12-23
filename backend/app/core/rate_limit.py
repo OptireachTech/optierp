@@ -128,6 +128,13 @@ def _client_ip(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
+def _login_key(request: Request) -> str:
+    """IP, plus the app's own device id when it sends one: phones on one carrier NAT share an
+    IP, so they are counted per device. The per-email lockout still applies whatever is sent."""
+    device = request.headers.get("x-device-id", "").strip()[:64]
+    return f"{_client_ip(request)}|{device}" if device else _client_ip(request)
+
+
 def install_proxy_headers(app: FastAPI, trusted: str) -> None:
     """Believe ``X-Forwarded-For`` / ``-Proto`` from ``trusted`` (comma-separated IPs or
     CIDRs) only. Call last in ``create_app`` so it wraps everything else. Uvicorn's own
@@ -180,14 +187,14 @@ async def clear_login_failures(email: str) -> None:
 async def rate_limit_login(request: Request) -> None:
     settings = get_settings()
     await _check(
-        "login", _client_ip(request), settings.auth_rate_limit_attempts, settings.auth_rate_limit_window_seconds
+        "login", _login_key(request), settings.auth_rate_limit_attempts, settings.auth_rate_limit_window_seconds
     )
 
 
 async def rate_limit_refresh(request: Request) -> None:
     settings = get_settings()
     await _check(
-        "refresh", _client_ip(request), settings.auth_rate_limit_attempts, settings.auth_rate_limit_window_seconds
+        "refresh", _login_key(request), settings.auth_rate_limit_attempts, settings.auth_rate_limit_window_seconds
     )
 
 

@@ -6,6 +6,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.idempotency import IdempotentRoute
 from app.core.permissions import require_permission
 from app.core.security import CurrentUser, get_tenant_db
 from app.schemas.common import ListResponse
@@ -16,7 +17,7 @@ from app.schemas.stock import (
 )
 from app.services import purchase_receipt as service
 
-router = APIRouter(prefix="/purchase-receipts", tags=["stock: purchase receipts"])
+router = APIRouter(prefix="/purchase-receipts", tags=["stock: purchase receipts"], route_class=IdempotentRoute)
 
 
 @router.post("", response_model=PurchaseReceiptResponse, status_code=201,

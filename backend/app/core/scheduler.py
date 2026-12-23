@@ -36,6 +36,8 @@ SCHEDULED_JOBS: list[dict[str, Any]] = [
     # Retire Tally imports whose background run stopped beating (idempotent;
     # only touches sessions stuck in "Importing" past the heartbeat timeout).
     {"func": "app.jobs.migration_reaper.run_reaper", "trigger": "interval", "minutes": 10},
+    # Same for document captures stuck in uploaded / processing.
+    {"func": "app.jobs.capture_reaper.run_reaper", "trigger": "interval", "minutes": 10},
 ]
 
 scheduler = AsyncIOScheduler()

@@ -313,8 +313,10 @@ def lines_from_payload(payload: dict[str, Any], catalog: Sequence[CatalogItem]) 
     return out
 
 
-def _user_content(mime: str, b64: str, file_name: str) -> list[dict[str, Any]]:
-    prompt = {"type": "text", "text": EXTRACT_PROMPT}
+def _user_content(
+    mime: str, b64: str, file_name: str, prompt_text: str = EXTRACT_PROMPT
+) -> list[dict[str, Any]]:
+    prompt = {"type": "text", "text": prompt_text}
     if mime == "application/pdf":
         return [
             prompt,
@@ -511,6 +513,11 @@ async def extract_document(
         provider=cfg.ocr_provider,
         model=cfg.ocr_model,
     )
+
+
+def user_content(mime: str, b64: str, file_name: str, prompt_text: str) -> list[dict[str, Any]]:
+    """The chat message body for any prompt, used by document capture's fallback extractor."""
+    return _user_content(mime, b64, file_name, prompt_text)
 
 
 def _optional_str(value: Any) -> str | None:

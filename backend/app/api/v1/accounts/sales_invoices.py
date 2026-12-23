@@ -6,6 +6,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.idempotency import IdempotentRoute
 from app.core.permissions import require_permission
 from app.core.security import CurrentUser, get_tenant_db
 from app.schemas.accounts import (
@@ -18,7 +19,7 @@ from app.schemas.common import ListResponse
 from app.services import print_service
 from app.services import sales_invoice as service
 
-router = APIRouter(prefix="/sales-invoices", tags=["accounts: sales invoices"])
+router = APIRouter(prefix="/sales-invoices", tags=["accounts: sales invoices"], route_class=IdempotentRoute)
 
 
 @router.post(

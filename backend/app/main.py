@@ -13,6 +13,7 @@ from fastapi.responses import JSONResponse
 from app.api.v1.router import api_v1_router
 from app.core.config import get_settings
 from app.core.exceptions import AppError
+from app.core.idempotency import IdempotencyReplay, replay_response
 from app.core.logging import configure_logging, get_logger, new_trace_id
 from app.core.production_guard import enforce as enforce_production_config
 from app.core.rate_limit import install_proxy_headers
@@ -49,6 +50,12 @@ async def lifespan(app: FastAPI):
         await reap_stale_runs()
     except Exception:  # noqa: BLE001 — never block startup on housekeeping
         logger.warning("migration_reaper_startup_failed")
+    try:
+        from app.services.capture.background import reap_stale_captures
+
+        await reap_stale_captures()
+    except Exception:  # noqa: BLE001 — never block startup on housekeeping
+        logger.warning("capture_reaper_startup_failed")
     logger.info("app_started", environment=settings.environment)
     yield
     await ws_manager.shutdown()
@@ -126,6 +133,11 @@ def create_app() -> FastAPI:
                 await db.commit()
         except Exception:  # noqa: BLE001 — never fail a response over its own audit row
             logger.warning("delegated_read_log_failed", path=request.url.path)
+
+    @app.exception_handler(IdempotencyReplay)
+    async def idempotency_replay_handler(_request: Request, exc: IdempotencyReplay):
+        """A retried write whose first attempt already succeeded: hand back that answer."""
+        return replay_response(exc)
 
     @app.exception_handler(AppError)
     async def app_error_handler(_request: Request, exc: AppError) -> JSONResponse:

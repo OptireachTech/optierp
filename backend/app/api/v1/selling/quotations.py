@@ -6,6 +6,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.idempotency import IdempotentRoute
 from app.core.exceptions import ValidationError
 from app.core.permissions import require_permission
 from app.core.security import CurrentUser, get_tenant_db
@@ -20,7 +21,7 @@ from app.schemas.selling import (
 )
 from app.services import quotation as service
 
-router = APIRouter(prefix="/quotations", tags=["selling: quotations"])
+router = APIRouter(prefix="/quotations", tags=["selling: quotations"], route_class=IdempotentRoute)
 
 
 @router.post("/preview", response_model=InvoiceTaxPreview,

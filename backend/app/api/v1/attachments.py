@@ -13,6 +13,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.idempotency import IdempotentRoute
 from app.core.exceptions import NotFoundError
 from app.core.permissions import require_permission
 from app.core.rate_limit import rate_limit_attachment_download, rate_limit_attachment_export
@@ -28,7 +29,7 @@ from app.schemas.common import ListResponse, MessageResponse
 from app.services import attachments as service
 from app.services import storage
 
-router = APIRouter(prefix="/attachments", tags=["attachments"])
+router = APIRouter(prefix="/attachments", tags=["attachments"], route_class=IdempotentRoute)
 
 DOCTYPE = "Attachment"
 

@@ -48,6 +48,8 @@ dependencies = [
     # the text layer with positions (pdfplumber), so no AI call is needed.
     "pypdf[crypto]>=5.0",
     "pdfplumber>=0.11",
+    # Document capture: shrink and re-encode phone photos below the vision provider's 4 MiB limit.
+    "pillow>=10.0",
 ]
 
 [project.optional-dependencies]

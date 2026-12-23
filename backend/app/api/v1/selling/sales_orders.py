@@ -7,6 +7,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.idempotency import IdempotentRoute
 from app.core.exceptions import ValidationError
 from app.core.permissions import require_permission
 from app.core.security import CurrentUser, get_tenant_db
@@ -24,7 +25,7 @@ from app.schemas.selling import (
 )
 from app.services import delivery_estimate, sales_order as service
 
-router = APIRouter(prefix="/sales-orders", tags=["selling: sales orders"])
+router = APIRouter(prefix="/sales-orders", tags=["selling: sales orders"], route_class=IdempotentRoute)
 
 SO_STATUS_PATTERN = "^(Draft|To Deliver and Bill|To Deliver|To Bill|Completed|Cancelled|Closed)$"
 

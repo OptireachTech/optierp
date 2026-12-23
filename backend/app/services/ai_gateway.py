@@ -29,6 +29,7 @@ from __future__ import annotations
 import uuid
 from typing import Any, Protocol
 
+import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.sensitivity import Sensitivity
@@ -60,6 +61,18 @@ class ChatComplete(Protocol):
 APPROVED_AI_VENDORS = frozenset({"openai"})
 
 
+def vendor_approved(vendor: str, settings: Any | None = None) -> bool:
+    """On the register in code, or Cloudflare once ops record the sign-off in the environment.
+
+    ``cloudflare`` (Workers AI / Clairic) is deliberately not in :data:`APPROVED_AI_VENDORS`: the
+    DPA and cross-border wording are a legal decision (plan section 5.1). ``CLAIRIC_VENDOR_APPROVED``
+    is that decision recorded by whoever deploys, so enabling it needs no code change but is still an
+    explicit, per-environment act that defaults to off."""
+    if vendor in APPROVED_AI_VENDORS:
+        return True
+    return vendor == "cloudflare" and bool(getattr(settings, "clairic_vendor_approved", False))
+
+
 async def check_call(
     *,
     vendor: str,
@@ -69,10 +82,11 @@ async def check_call(
     user_id: uuid.UUID | None = None,
     company_id: uuid.UUID | None = None,
     db: AsyncSession | None = None,
+    settings: Any | None = None,
 ) -> None:
     """The gateway's checks for a call that is not chat-shaped (e.g. Clairic's typed fields):
     raises :class:`AIGatewayRefusedError` for an unapproved vendor or a Tier-3 document."""
-    if vendor not in APPROVED_AI_VENDORS:
+    if not vendor_approved(vendor, settings):
         raise AIGatewayRefusedError(f"vendor '{vendor}' is not on the approved register")
     if sensitivity == "restricted":
         if db is not None:
@@ -127,3 +141,55 @@ def gated(
         return await complete(messages, settings)
 
     return _call
+
+
+class ClairicError(Exception):
+    """Clairic could not answer (not configured, rejected, timed out, unreadable reply).
+    The capture falls back to the next extractor; the text is safe to show to a user."""
+
+
+CLAIRIC_MODEL = "@cf/cloudflare/clairic"
+
+
+async def clairic_run(body: dict[str, Any], settings: Any) -> dict[str, Any]:
+    """POST one typed-extraction request to Workers AI and return the answer object.
+
+    The only place that talks to Cloudflare (``tests/unit/test_ai_call_sites.py``). The call goes
+    straight to ``api.cloudflare.com``: routing through AI Gateway with logging on would switch the
+    zero-retention guarantee off. Neither the request nor the reply is logged, they hold the page.
+    Callers must have passed :func:`check_call` first.
+    """
+    account, token = (settings.clairic_account_id or "").strip(), (settings.clairic_api_token or "").strip()
+    if not account or not token:
+        raise ClairicError("Clairic is not configured (CLAIRIC_ACCOUNT_ID / CLAIRIC_API_TOKEN).")
+    url = f"{settings.clairic_api_base.rstrip('/')}/accounts/{account}/ai/run/{CLAIRIC_MODEL}"
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(settings.clairic_timeout_seconds)) as client:
+            response = await client.post(
+                url,
+                headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+                json={"model": CLAIRIC_MODEL, **body},
+            )
+    except httpx.TimeoutException as exc:
+        raise ClairicError("Clairic timed out.") from exc
+    except httpx.HTTPError as exc:
+        raise ClairicError("Could not reach Clairic.") from exc
+    if response.status_code in {401, 403}:
+        raise ClairicError("The Clairic API token was rejected.")
+    if response.status_code == 429:
+        raise ClairicError("Clairic rate-limited this request.")
+    if response.status_code >= 400:
+        raise ClairicError(f"Clairic returned HTTP {response.status_code}.")
+    try:
+        data = response.json()
+    except ValueError as exc:
+        raise ClairicError("Clairic returned a non-JSON reply.") from exc
+    # The REST API may wrap the answer in Cloudflare's {"result": ..., "success": ...} envelope;
+    # the model page does not show which. Accept both.
+    if isinstance(data, dict) and isinstance(data.get("result"), dict):
+        if data.get("success") is False:
+            raise ClairicError("Clairic reported a failure.")
+        data = data["result"]
+    if not isinstance(data, dict) or not isinstance(data.get("answers"), dict):
+        raise ClairicError("Clairic returned an answer we could not read.")
+    return data

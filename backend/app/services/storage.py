@@ -67,6 +67,14 @@ async def put_object(key: str, data: bytes, content_type: str) -> None:
         )
 
 
+async def get_object(key: str) -> bytes:
+    settings = get_settings()
+    session = aioboto3.Session()
+    async with session.client("s3", **_client_kwargs(settings.object_storage_endpoint_url)) as s3:
+        response = await s3.get_object(Bucket=settings.object_storage_bucket, Key=key)
+        return await response["Body"].read()
+
+
 async def copy_object(src_key: str, dst_key: str) -> None:
     """Server-side copy within the bucket.
 

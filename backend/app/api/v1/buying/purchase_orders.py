@@ -6,6 +6,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.idempotency import IdempotentRoute
 from app.core.permissions import require_permission
 from app.core.security import CurrentUser, get_tenant_db
 from app.schemas.accounts import InvoiceTaxPreview
@@ -13,7 +14,7 @@ from app.schemas.buying import OrderListItem, PurchaseOrderCreate, PurchaseOrder
 from app.schemas.common import ListResponse
 from app.services import purchase_order as service
 
-router = APIRouter(prefix="/purchase-orders", tags=["buying: purchase orders"])
+router = APIRouter(prefix="/purchase-orders", tags=["buying: purchase orders"], route_class=IdempotentRoute)
 
 PO_STATUS_PATTERN = "^(Draft|To Receive and Bill|To Receive|To Bill|Completed|Cancelled|Closed)$"
 

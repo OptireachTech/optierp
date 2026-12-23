@@ -8,13 +8,14 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.idempotency import IdempotentRoute
 from app.core.permissions import require_permission
 from app.core.security import CurrentUser, get_tenant_db
 from app.schemas.accounts import PaymentEntryCreate, PaymentEntryListItem, PaymentEntryResponse
 from app.schemas.common import ListResponse
 from app.services import payment_entry as service
 
-router = APIRouter(prefix="/payment-entries", tags=["accounts: payment entries"])
+router = APIRouter(prefix="/payment-entries", tags=["accounts: payment entries"], route_class=IdempotentRoute)
 
 
 class ClearanceUpdate(BaseModel):

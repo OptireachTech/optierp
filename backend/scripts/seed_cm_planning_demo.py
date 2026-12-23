@@ -466,8 +466,14 @@ async def seed_cm_planning(
         select(Item).where(Item.company_id == company_id, Item.item_code == "FG-GEARBOX")
     )
     if item is None:
-        print("CM planning seed: FG-GEARBOX not found — run manufacturing seed first.")
-        return
+        # The appliance showcase builds a BOM for the mixer instead of the gearbox.
+        item = await db.scalar(
+            select(Item).where(Item.company_id == company_id, Item.item_code == "MIXER-GRINDER-X200")
+        )
+    if item is None:
+        raise RuntimeError("CM planning requires the demo gearbox or mixer. Run the core seed first.")
+    rate_name = f"{item.item_code} packaging"
+    price = Decimal("1800") if item.item_code == "FG-GEARBOX" else item.standard_rate
 
     customer = await db.scalar(select(Customer).where(Customer.company_id == company_id).limit(1))
     if customer is None:
@@ -477,14 +483,14 @@ async def seed_cm_planning(
     existing_rate = await db.scalar(
         select(CmCostRate).where(
             CmCostRate.company_id == company_id,
-            CmCostRate.rate_name == "FG-GEARBOX packaging",
+            CmCostRate.rate_name == rate_name,
         )
     )
     if existing_rate is None:
         db.add(
             CmCostRate(
                 company_id=company_id,
-                rate_name="FG-GEARBOX packaging",
+                rate_name=rate_name,
                 driver="packaging",
                 rate=Decimal("25"),
                 uom=None,
@@ -496,7 +502,7 @@ async def seed_cm_planning(
             )
         )
         await db.flush()
-        print("CM planning seed: created CM Cost Rate 'FG-GEARBOX packaging' @ ₹25.")
+        print(f"CM planning seed: created CM Cost Rate '{rate_name}' @ ₹25.")
 
     qtn = await db.scalar(
         select(Quotation)
@@ -514,12 +520,12 @@ async def seed_cm_planning(
             QuotationCreate(
                 customer_id=customer.id,
                 posting_date=date.today(),
-                remarks="CM planning demo — FG-GEARBOX @ ₹1,800 (above BOM cost)",
+                remarks=f"CM planning demo — {item.item_code} @ ₹{price:,.2f}",
                 items=[
                     OrderItemIn(
                         item_id=item.id,
                         qty=Decimal("20"),
-                        rate=Decimal("1800"),
+                        rate=price,
                     )
                 ],
             ),

@@ -1,6 +1,6 @@
 # Mobile app: API endpoint index (generated)
 
-> **Generated** 2026-12-18 by `backend/scripts/export_mobile_reference.py` from the running FastAPI app (736 operations). Do not edit by hand: rerun the script. Request and response bodies are in the live OpenAPI document (`/openapi.json`, `/docs`). Conventions, auth and errors: [MOBILE_APP_DEVELOPER_GUIDE.md](MOBILE_APP_DEVELOPER_GUIDE.md) §4.
+> **Generated** 2026-12-23 by `backend/scripts/export_mobile_reference.py` from the running FastAPI app (757 operations). Do not edit by hand: rerun the script. Request and response bodies are in the live OpenAPI document (`/openapi.json`, `/docs`). Conventions, auth and errors: [MOBILE_APP_DEVELOPER_GUIDE.md](MOBILE_APP_DEVELOPER_GUIDE.md) §4.
 
 **Permission** is what the server checks before the handler runs, as `Document type: action`. `A or B` means either is enough. An owner (System Manager) passes every document-type check.
 
@@ -491,6 +491,23 @@
 | GET | `/api/v1/migration/workspace` | Data Migration workspace stats | Data Migration: read |
 | GET | `/api/v1/migration/sync-state` | How far this company has synced from Tally | Data Migration: read |
 
+## drafts
+
+| Method | Path | What it does | Permission |
+|---|---|---|---|
+| DELETE | `/api/v1/quotations/{doc_id}` | Delete a draft Quotation | Quotation: delete |
+| DELETE | `/api/v1/sales-orders/{doc_id}` | Delete a draft Sales Order | Sales Order: delete |
+| DELETE | `/api/v1/sales-invoices/{doc_id}` | Delete a draft Sales Invoice | Sales Invoice: delete |
+| DELETE | `/api/v1/delivery-notes/{doc_id}` | Delete a draft Delivery Note | Delivery Note: delete |
+| DELETE | `/api/v1/purchase-orders/{doc_id}` | Delete a draft Purchase Order | Purchase Order: delete |
+| DELETE | `/api/v1/purchase-invoices/{doc_id}` | Delete a draft Purchase Invoice | Purchase Invoice: delete |
+| DELETE | `/api/v1/purchase-receipts/{doc_id}` | Delete a draft Purchase Receipt | Purchase Receipt: delete |
+| DELETE | `/api/v1/payment-entries/{doc_id}` | Delete a draft Payment Entry | Payment Entry: delete |
+| DELETE | `/api/v1/journal-entries/{doc_id}` | Delete a draft Journal Entry | Journal Entry: delete |
+| DELETE | `/api/v1/stock-entries/{doc_id}` | Delete a draft Stock Entry | Stock Entry: delete |
+| DELETE | `/api/v1/material-requests/{doc_id}` | Delete a draft Material Request | Material Request: delete |
+| DELETE | `/api/v1/stock-reconciliations/{doc_id}` | Delete a draft Stock Reconciliation | Stock Reconciliation: delete |
+
 ## manufacturing: bom
 
 | Method | Path | What it does | Permission |
@@ -586,6 +603,13 @@
 | GET | `/api/v1/manufacturing/settings` | Manufacturing settings | Work Order: read |
 | PUT | `/api/v1/manufacturing/settings` | Update manufacturing settings | Work Order: write |
 
+## me
+
+| Method | Path | What it does | Permission |
+|---|---|---|---|
+| GET | `/api/v1/me/pending` | Drafts waiting for me to submit | the caller's own queue; each document type is filtered by their Submit permission |
+| GET | `/api/v1/me/pending/count` | How many drafts wait for me to submit | the caller's own queue; each document type is filtered by their Submit permission |
+
 ## meta
 
 | Method | Path | What it does | Permission |
@@ -605,6 +629,17 @@
 | POST | `/api/v1/registry/{doctype}` | Create a record | the doctype's own permission (resolved per call) |
 | PATCH | `/api/v1/registry/{doctype}/{doc_id}` | Update a record | the doctype's own permission (resolved per call) |
 | DELETE | `/api/v1/registry/{doctype}/{doc_id}` | Delete a record | the doctype's own permission (resolved per call) |
+
+## mobile: notifications
+
+| Method | Path | What it does | Permission |
+|---|---|---|---|
+| POST | `/api/v1/devices` | Register this phone for push notifications | any signed-in user |
+| DELETE | `/api/v1/devices` | Stop pushing to this phone | any signed-in user |
+| GET | `/api/v1/notifications` | My alerts | any signed-in user |
+| GET | `/api/v1/notifications/unread-count` | Unread alerts (the bell badge) | any signed-in user |
+| POST | `/api/v1/notifications/read-all` | Mark every alert read | any signed-in user |
+| POST | `/api/v1/notifications/{notification_id}/read` | Mark one alert read | any signed-in user |
 
 ## organisation
 
@@ -1053,6 +1088,12 @@
 | GET | `/api/v1/reports/stock-balance` | Stock Balance | Stock Ledger Entry: report |
 | GET | `/api/v1/reports/stock-ageing` | Stock Ageing | Stock Ledger Entry: report |
 | GET | `/api/v1/reports/stock-ledger` | Stock Ledger | Stock Ledger Entry: report |
+
+## stock: scan
+
+| Method | Path | What it does | Permission |
+|---|---|---|---|
+| GET | `/api/v1/stock/scan` | Look up an item by what a scanner read | Item: read |
 
 ## stock: serial nos
 
