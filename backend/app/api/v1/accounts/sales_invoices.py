@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.idempotency import IdempotentRoute
 from app.core.permissions import require_permission
-from app.core.security import CurrentUser, get_tenant_db
+from app.core.security import CurrentUser, get_current_user, get_tenant_db
 from app.schemas.accounts import (
     InvoiceListItem,
     InvoiceTaxPreview,
@@ -96,6 +96,26 @@ async def get_invoice(
 ) -> SalesInvoiceResponse:
     return SalesInvoiceResponse.model_validate(
         await service.get_sales_invoice(db, invoice_id, current_user.company_id)
+    )
+
+
+@router.put(
+    "/{invoice_id}",
+    response_model=SalesInvoiceResponse,
+    summary="Edit a draft Sales Invoice",
+    description="Rewrites a draft in place from the same body as create: it keeps its id, number, "
+    "attachments and audit trail, and totals and taxes are recomputed. Only while it is a draft "
+    "(409 otherwise). Needs Write; members limited to their own documents can edit only their own.",
+)
+async def update(
+    invoice_id: uuid.UUID,
+    payload: SalesInvoiceCreate,
+    # the Write check (narrowed to own documents for if_owner grants) is made in the service
+    current_user: Annotated[CurrentUser, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_tenant_db)],
+) -> SalesInvoiceResponse:
+    return SalesInvoiceResponse.model_validate(
+        await service.update_sales_invoice(db, invoice_id, payload, current_user)
     )
 
 

@@ -816,6 +816,70 @@
     ]
    }
   },
+  "/api/v1/dashboard": {
+   "get": {
+    "tags": [
+     "dashboard"
+    ],
+    "summary": "Home screen cards",
+    "description": "Only the cards the signed-in person may see (a card needs read on the document types behind it; an owner sees all). `period` is today, month (month to date) or fy (Indian financial year to date); `compare=true` adds the previous value and change % against the same stretch of the previous day, month or year. Cash, receivables, payables, stock, production and tax-due cards are as at today whatever the period. Cached for 60 seconds per company and period; `as_of` is when the oldest card was computed.",
+    "operationId": "dashboard_api_v1_dashboard_get",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "period",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "enum": [
+        "today",
+        "month",
+        "fy"
+       ],
+       "type": "string",
+       "default": "month",
+       "title": "Period"
+      }
+     },
+     {
+      "name": "compare",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean",
+       "default": false,
+       "title": "Compare"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/DashboardOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/v1/devices": {
    "post": {
     "tags": [
@@ -1937,6 +2001,901 @@
        "type": "string",
        "format": "uuid",
        "title": "Attachment Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MessageResponse"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/captures": {
+   "post": {
+    "tags": [
+     "captures"
+    ],
+    "summary": "Upload a document or visiting card",
+    "description": "Base64 in JSON, up to 20 MB (the app should shrink photos first). The file is stored at once; reading runs in the background. Poll GET /captures/{id}. `kind`: card | purchase_invoice | sales_invoice.",
+    "operationId": "upload_api_v1_captures_post",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/CaptureCreate"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/CaptureResponse"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "get": {
+    "tags": [
+     "captures"
+    ],
+    "summary": "The capture inbox",
+    "operationId": "list_captures_api_v1_captures_get",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "status",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "enum": [
+          "uploaded",
+          "processing",
+          "ready",
+          "failed",
+          "approved",
+          "rejected"
+         ],
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Status"
+      }
+     },
+     {
+      "name": "kind",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "enum": [
+          "card",
+          "purchase_invoice",
+          "sales_invoice"
+         ],
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Kind"
+      }
+     },
+     {
+      "name": "mine",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean",
+       "description": "Only what I uploaded",
+       "default": false,
+       "title": "Mine"
+      },
+      "description": "Only what I uploaded"
+     },
+     {
+      "name": "page",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "minimum": 1,
+       "default": 1,
+       "title": "Page"
+      }
+     },
+     {
+      "name": "page_size",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 200,
+       "minimum": 1,
+       "default": 50,
+       "title": "Page Size"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ListResponse_CaptureListItem_"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/captures/{capture_id}": {
+   "get": {
+    "tags": [
+     "captures"
+    ],
+    "summary": "One capture: fields, confidence, review choices",
+    "operationId": "get_capture_api_v1_captures__capture_id__get",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "capture_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Capture Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/CaptureResponse"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "patch": {
+    "tags": [
+     "captures"
+    ],
+    "summary": "Correct what was read, or fill it in by hand",
+    "description": "Allowed while the capture is `ready` or `failed`. A failed capture becomes `ready` once edited.",
+    "operationId": "patch_capture_api_v1_captures__capture_id__patch",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "capture_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Capture Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/CapturePatch"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/CaptureResponse"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/captures/{capture_id}/image": {
+   "get": {
+    "tags": [
+     "captures"
+    ],
+    "summary": "Short-lived link to the stored image",
+    "operationId": "get_image_api_v1_captures__capture_id__image_get",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "capture_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Capture Id"
+      }
+     },
+     {
+      "name": "page",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "minimum": 0,
+       "description": "0 is the first file; 1, 2… are further pages (the back of a card)",
+       "default": 0,
+       "title": "Page"
+      },
+      "description": "0 is the first file; 1, 2… are further pages (the back of a card)"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/AttachmentDownloadResponse"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/captures/{capture_id}/validate": {
+   "post": {
+    "tags": [
+     "captures"
+    ],
+    "summary": "Server-side checks before approval",
+    "description": "Invoices: party match, GSTIN, line and grand totals, duplicate bill number. Cards: name, phone and email sanity. `ok` is false only when something blocks approval.",
+    "operationId": "validate_capture_api_v1_captures__capture_id__validate_post",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "capture_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Capture Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ValidationOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/captures/{capture_id}/approve": {
+   "post": {
+    "tags": [
+     "captures"
+    ],
+    "summary": "Create the draft invoice from this capture (invoices only)",
+    "description": "Needs `create` on the invoice's own permission as well. Creates a draft, never a submitted document, links the scan to it and marks the capture `approved`. Send an `Idempotency-Key`.",
+    "operationId": "approve_api_v1_captures__capture_id__approve_post",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "capture_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Capture Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/CaptureApprove"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ApproveResult"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/captures/{capture_id}/save-contact": {
+   "post": {
+    "tags": [
+     "captures"
+    ],
+    "summary": "Save a visiting card where the person chose",
+    "description": "`save_as`: customer_contact | supplier_contact (with customer_id / supplier_id, or create_party) | lead | business_contact. `existing_contact_id` adds the card's details to a contact already on file (blanks only). Send an `Idempotency-Key`.",
+    "operationId": "save_contact_api_v1_captures__capture_id__save_contact_post",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "capture_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Capture Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ContactSave"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ContactSaveResult"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/captures/{capture_id}/retry": {
+   "post": {
+    "tags": [
+     "captures"
+    ],
+    "summary": "Read the file again",
+    "operationId": "retry_api_v1_captures__capture_id__retry_post",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "capture_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Capture Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/CaptureResponse"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/captures/{capture_id}/reject": {
+   "post": {
+    "tags": [
+     "captures"
+    ],
+    "summary": "Discard this capture",
+    "operationId": "reject_api_v1_captures__capture_id__reject_post",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "capture_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Capture Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/CaptureResponse"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/business-contacts": {
+   "get": {
+    "tags": [
+     "contacts"
+    ],
+    "summary": "Search the contacts list",
+    "operationId": "list_contacts_api_v1_business_contacts_get",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "q",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "Name, company, email or phone",
+       "title": "Q"
+      },
+      "description": "Name, company, email or phone"
+     },
+     {
+      "name": "kind",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "enum": [
+          "lead",
+          "other"
+         ],
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Kind"
+      }
+     },
+     {
+      "name": "include_party_contacts",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean",
+       "default": false,
+       "title": "Include Party Contacts"
+      }
+     },
+     {
+      "name": "page",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "minimum": 1,
+       "default": 1,
+       "title": "Page"
+      }
+     },
+     {
+      "name": "page_size",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 200,
+       "minimum": 1,
+       "default": 50,
+       "title": "Page Size"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ListResponse_ContactListItem_"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "contacts"
+    ],
+    "summary": "Add a contact",
+    "operationId": "create_contact_api_v1_business_contacts_post",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/BusinessContactCreate"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/BusinessContactResponse"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/business-contacts/{contact_id}": {
+   "get": {
+    "tags": [
+     "contacts"
+    ],
+    "summary": "One contact",
+    "operationId": "get_contact_api_v1_business_contacts__contact_id__get",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "contact_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Contact Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/BusinessContactResponse"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "patch": {
+    "tags": [
+     "contacts"
+    ],
+    "summary": "Change a contact",
+    "operationId": "update_contact_api_v1_business_contacts__contact_id__patch",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "contact_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Contact Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/BusinessContactUpdate"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/BusinessContactResponse"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "delete": {
+    "tags": [
+     "contacts"
+    ],
+    "summary": "Delete a contact",
+    "operationId": "delete_contact_api_v1_business_contacts__contact_id__delete",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "contact_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Contact Id"
       }
      }
     ],
@@ -8338,6 +9297,63 @@
       }
      }
     }
+   },
+   "put": {
+    "tags": [
+     "accounts: sales invoices"
+    ],
+    "summary": "Edit a draft Sales Invoice",
+    "description": "Rewrites a draft in place from the same body as create: it keeps its id, number, attachments and audit trail, and totals and taxes are recomputed. Only while it is a draft (409 otherwise). Needs Write; members limited to their own documents can edit only their own.",
+    "operationId": "update_api_v1_sales_invoices__invoice_id__put",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "invoice_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Invoice Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SalesInvoiceCreate"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SalesInvoiceResponse"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
    }
   },
   "/api/v1/sales-invoices/{invoice_id}/submit": {
@@ -8711,6 +9727,63 @@
       }
      }
     ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PurchaseInvoiceResponse"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "put": {
+    "tags": [
+     "accounts: purchase invoices"
+    ],
+    "summary": "Edit a draft Purchase Invoice",
+    "description": "Rewrites a draft in place from the same body as create: it keeps its id, number, attachments and audit trail, and totals and taxes are recomputed. Only while it is a draft (409 otherwise). Needs Write; members limited to their own documents can edit only their own.",
+    "operationId": "update_api_v1_purchase_invoices__invoice_id__put",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "invoice_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Invoice Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PurchaseInvoiceCreate"
+       }
+      }
+     }
+    },
     "responses": {
      "200": {
       "description": "Successful Response",
@@ -32973,6 +34046,67 @@
     }
    }
   },
+  "/api/v1/secretarial/capital/position": {
+   "get": {
+    "tags": [
+     "secretarial: capital"
+    ],
+    "summary": "Shares in issue at the close of a financial year",
+    "description": "The figure MGT-7 reports: closing shares, what was allotted or bought back during the year, and warnings where the year-end figure can only be approximate.",
+    "operationId": "position_api_v1_secretarial_capital_position_get",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "entity_id",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Entity Id"
+      }
+     },
+     {
+      "name": "fy",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^\\d{4}-\\d{2}$",
+       "title": "Fy"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Position Api V1 Secretarial Capital Position Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/v1/secretarial/registers": {
    "get": {
     "tags": [
@@ -33425,6 +34559,17 @@
        "type": "boolean",
        "default": false,
        "title": "Active Only"
+      }
+     },
+     {
+      "name": "fmt",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "pattern": "^(csv|xlsx)$",
+       "default": "csv",
+       "title": "Fmt"
       }
      }
     ],
@@ -34169,6 +35314,17 @@
        "pattern": "^(pdf|html|docx)$",
        "default": "pdf",
        "title": "Fmt"
+      }
+     },
+     {
+      "name": "letterhead",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "pattern": "^(company|firm|none)$",
+       "default": "company",
+       "title": "Letterhead"
       }
      }
     ],
@@ -34986,6 +36142,58 @@
     }
    }
   },
+  "/api/v1/secretarial/meetings/circulations/{circulation_id}/comments": {
+   "get": {
+    "tags": [
+     "secretarial: meetings"
+    ],
+    "summary": "What the directors said about a draft",
+    "operationId": "circulation_comments_api_v1_secretarial_meetings_circulations__circulation_id__comments_get",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "circulation_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Circulation Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "array",
+         "items": {
+          "$ref": "#/components/schemas/CirculationCommentOut"
+         },
+         "title": "Response Circulation Comments Api V1 Secretarial Meetings Circulations  Circulation Id  Comments Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/v1/secretarial/meetings/circulations/{circulation_id}/audit-export": {
    "get": {
     "tags": [
@@ -35008,6 +36216,232 @@
        "type": "string",
        "format": "uuid",
        "title": "Circulation Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/secretarial/meetings/{meeting_id}/suggest-agenda": {
+   "post": {
+    "tags": [
+     "secretarial: meetings"
+    ],
+    "summary": "Add the usual items for this kind of meeting",
+    "description": "Appends the routine items that are not already on the agenda - confirmation of the previous minutes, the first board meeting of the year's MBP-1 and DIR-8 items, the AGM's financial statements and auditor items. Returns only what was added. Suggestions, marked `predefined`; delete any that do not apply.",
+    "operationId": "suggest_agenda_api_v1_secretarial_meetings__meeting_id__suggest_agenda_post",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "meeting_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Meeting Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "array",
+         "items": {
+          "$ref": "#/components/schemas/AgendaItemOut"
+         },
+         "title": "Response Suggest Agenda Api V1 Secretarial Meetings  Meeting Id  Suggest Agenda Post"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/secretarial/meetings/{meeting_id}/shorter-notice-consent": {
+   "post": {
+    "tags": [
+     "secretarial: meetings"
+    ],
+    "summary": "Draft the consent to shorter notice",
+    "operationId": "shorter_notice_consent_api_v1_secretarial_meetings__meeting_id__shorter_notice_consent_post",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "meeting_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Meeting Id"
+      }
+     }
+    ],
+    "responses": {
+     "201": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/DocumentListItem"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/secretarial/meetings/{meeting_id}/summary": {
+   "get": {
+    "tags": [
+     "secretarial: meetings"
+    ],
+    "summary": "One-page summary of the meeting for the file",
+    "operationId": "meeting_summary_api_v1_secretarial_meetings__meeting_id__summary_get",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "meeting_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Meeting Id"
+      }
+     },
+     {
+      "name": "fmt",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "pattern": "^(pdf|docx)$",
+       "default": "docx",
+       "title": "Fmt"
+      }
+     },
+     {
+      "name": "letterhead",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "pattern": "^(company|firm|none)$",
+       "default": "company",
+       "title": "Letterhead"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/secretarial/meetings/{meeting_id}/papers.zip": {
+   "get": {
+    "tags": [
+     "secretarial: meetings"
+    ],
+    "summary": "Every paper for the meeting, as Word, in one zip",
+    "operationId": "meeting_papers_zip_api_v1_secretarial_meetings__meeting_id__papers_zip_get",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "meeting_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Meeting Id"
+      }
+     },
+     {
+      "name": "letterhead",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "pattern": "^(company|firm|none)$",
+       "default": "company",
+       "title": "Letterhead"
       }
      }
     ],
@@ -36480,6 +37914,63 @@
     }
    }
   },
+  "/api/v1/portal/c/{token}/comments": {
+   "post": {
+    "tags": [
+     "portal (no login)"
+    ],
+    "summary": "Comment on a draft agenda",
+    "description": "Only circulations sent as drafts take comments. Comments are append-only.",
+    "operationId": "add_comment_api_v1_portal_c__token__comments_post",
+    "parameters": [
+     {
+      "name": "token",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Token"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PortalCommentIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "array",
+         "items": {
+          "$ref": "#/components/schemas/PortalCommentOut"
+         },
+         "title": "Response Add Comment Api V1 Portal C  Token  Comments Post"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/v1/portal/c/{token}/acknowledge": {
    "post": {
     "tags": [
@@ -37258,6 +38749,371 @@
       "HTTPBearer": []
      }
     ]
+   }
+  },
+  "/api/v1/secretarial/compliance/event-rules": {
+   "get": {
+    "tags": [
+     "secretarial: compliance"
+    ],
+    "summary": "The obligations that fall due because something happened",
+    "description": "DIR-12, INC-22, MGT-14, CHG-1/4, SH-7, BEN-2, ADT-1, INC-28 and the first board meeting: each with the statutory window and the section that sets it.",
+    "operationId": "event_rules_api_v1_secretarial_compliance_event_rules_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "additionalProperties": true,
+          "type": "object"
+         },
+         "type": "array",
+         "title": "Response Event Rules Api V1 Secretarial Compliance Event Rules Get"
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ]
+   }
+  },
+  "/api/v1/secretarial/compliance/event-items": {
+   "post": {
+    "tags": [
+     "secretarial: compliance"
+    ],
+    "summary": "Put an event-driven filing on the calendar",
+    "description": "For an event the system cannot see for itself - a special resolution that must be filed (MGT-14), an order of the Tribunal (INC-28). Appointments, office changes, charges, beneficial-owner declarations and auditor appointments raise theirs automatically. Refused with the reason if the rule is unpublished or does not apply to this company.",
+    "operationId": "create_event_item_api_v1_secretarial_compliance_event_items_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/EventItemIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ComplianceItemListItem"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ]
+   }
+  },
+  "/api/v1/secretarial/compliance/items/{item_id}/filing-pack": {
+   "get": {
+    "tags": [
+     "secretarial: compliance"
+    ],
+    "summary": "Everything to hand when filing this on the MCA portal",
+    "description": "The company's details, the people who sign, the authority behind the filing, the attachments the form asks for, and what is still missing - in the order the portal asks. Nothing is submitted; the filer signs and pays on the portal.",
+    "operationId": "item_filing_pack_api_v1_secretarial_compliance_items__item_id__filing_pack_get",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "item_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Item Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Item Filing Pack Api V1 Secretarial Compliance Items  Item Id  Filing Pack Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/secretarial/compliance/review-sheet": {
+   "get": {
+    "tags": [
+     "secretarial: compliance"
+    ],
+    "summary": "The annual filing review sheet",
+    "description": "One financial year of one entity's facts - company, directors, auditors, members, capital movements, charges, meetings held, deadlines and the year's events - in one place, with a list of what looks wrong. Read from the registers, never stored, so it cannot disagree with them.",
+    "operationId": "review_sheet_api_v1_secretarial_compliance_review_sheet_get",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "entity_id",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Entity Id"
+      }
+     },
+     {
+      "name": "fy",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^\\d{4}-\\d{2}$",
+       "title": "Fy"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Review Sheet Api V1 Secretarial Compliance Review Sheet Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/secretarial/compliance/review-sheet/download": {
+   "get": {
+    "tags": [
+     "secretarial: compliance"
+    ],
+    "summary": "Download the review sheet as Word or PDF",
+    "operationId": "review_sheet_download_api_v1_secretarial_compliance_review_sheet_download_get",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "entity_id",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Entity Id"
+      }
+     },
+     {
+      "name": "fy",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^\\d{4}-\\d{2}$",
+       "title": "Fy"
+      }
+     },
+     {
+      "name": "fmt",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "pattern": "^(pdf|docx)$",
+       "default": "docx",
+       "title": "Fmt"
+      }
+     },
+     {
+      "name": "letterhead",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "pattern": "^(company|firm|none)$",
+       "default": "company",
+       "title": "Letterhead"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/secretarial/compliance/export": {
+   "get": {
+    "tags": [
+     "secretarial: compliance"
+    ],
+    "summary": "Download the calendar as an Excel sheet",
+    "description": "The rows you filter to on screen, as a sheet to hand to a partner, a CFO or an auditor.",
+    "operationId": "export_items_api_v1_secretarial_compliance_export_get",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "entity_id",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "format": "uuid"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Entity Id"
+      }
+     },
+     {
+      "name": "fy",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Fy"
+      }
+     },
+     {
+      "name": "status",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Status"
+      }
+     },
+     {
+      "name": "open_only",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean",
+       "default": false,
+       "title": "Open Only"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
    }
   },
   "/api/v1/secretarial/mca/import": {
@@ -40472,6 +42328,133 @@
        "application/json": {
         "schema": {
          "$ref": "#/components/schemas/AppointmentResponse"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/secretarial/appointments/{appointment_id}/document-bundle": {
+   "post": {
+    "tags": [
+     "secretarial: people"
+    ],
+    "summary": "Generate every paper for an appointment",
+    "description": "For a director: the Board resolution, note to agenda, letter of appointment, DIR-2 consent, DIR-8 declaration and MBP-1 disclosure, all from the appointment record so name, DIN and dates cannot differ between them. For key managerial personnel: the resolution and note. A template not yet published is listed under `skipped` with the reason; the rest are still made.",
+    "operationId": "appointment_bundle_api_v1_secretarial_appointments__appointment_id__document_bundle_post",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "appointment_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Appointment Id"
+      }
+     }
+    ],
+    "responses": {
+     "201": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Appointment Bundle Api V1 Secretarial Appointments  Appointment Id  Document Bundle Post"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/secretarial/kyc-tracker": {
+   "get": {
+    "tags": [
+     "secretarial: people"
+    ],
+    "summary": "Director KYC across the practice",
+    "description": "Every serving director once, with the companies they sit on, their recorded KYC status, when it was last verified, and the due date from the DIR-3 KYC row on the calendar. Filter by `status` or search by name, DIN, email or company.",
+    "operationId": "kyc_tracker_api_v1_secretarial_kyc_tracker_get",
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "status",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Status"
+      }
+     },
+     {
+      "name": "search",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Search"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "array",
+         "items": {
+          "type": "object",
+          "additionalProperties": true
+         },
+         "title": "Response Kyc Tracker Api V1 Secretarial Kyc Tracker Get"
         }
        }
       }
@@ -44045,6 +46028,53 @@
     "title": "ApprovalSettingsIn",
     "description": "Which actions need a second signature. Empty means none, which is the\ndefault — a sole practitioner forced to find a second approver could never\nissue a CTC."
    },
+   "ApproveResult": {
+    "properties": {
+     "document_doctype": {
+      "type": "string",
+      "title": "Document Doctype"
+     },
+     "document_id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Document Id"
+     },
+     "document_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Document Name"
+     },
+     "party_created": {
+      "type": "boolean",
+      "title": "Party Created",
+      "default": false
+     },
+     "warnings": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Warnings"
+     },
+     "capture": {
+      "$ref": "#/components/schemas/CaptureResponse"
+     }
+    },
+    "type": "object",
+    "required": [
+     "document_doctype",
+     "document_id",
+     "document_name",
+     "capture"
+    ],
+    "title": "ApproveResult"
+   },
    "AssesseeClassOut": {},
    "AssessmentYearOut": {},
    "AssetCapitalizeIn": {
@@ -44882,6 +46912,25 @@
      "difference_account_id"
     ],
     "title": "AssetValueAdjustIn"
+   },
+   "AttachmentDownloadResponse": {
+    "properties": {
+     "url": {
+      "type": "string",
+      "title": "Url"
+     },
+     "expires_in": {
+      "type": "integer",
+      "title": "Expires In"
+     }
+    },
+    "type": "object",
+    "required": [
+     "url",
+     "expires_in"
+    ],
+    "title": "AttachmentDownloadResponse",
+    "description": "The `download` route's shape for an object-storage-backed attachment — a\nshort-lived presigned URL, never a durable bucket URL. A legacy `db`-backend\nrow instead returns the raw bytes directly (no JSON envelope) — see the\nroute's own docstring."
    },
    "AttachmentExportItem": {
     "properties": {
@@ -48269,6 +50318,424 @@
     ],
     "title": "BudgetVarianceRow"
    },
+   "BusinessContactCreate": {
+    "properties": {
+     "name": {
+      "type": "string",
+      "maxLength": 140,
+      "minLength": 1,
+      "title": "Name"
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "lead",
+       "other"
+      ],
+      "title": "Kind",
+      "default": "other"
+     },
+     "designation": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 140
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Designation"
+     },
+     "company_name": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 140
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Company Name"
+     },
+     "mobile": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 40
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Mobile",
+      "sensitivity": "pii"
+     },
+     "phone": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 40
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Phone",
+      "sensitivity": "pii"
+     },
+     "email": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 140
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Email",
+      "sensitivity": "pii"
+     },
+     "website": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 240
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Website"
+     },
+     "address": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Address",
+      "sensitivity": "pii"
+     },
+     "notes": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Notes"
+     },
+     "allow_duplicate": {
+      "type": "boolean",
+      "title": "Allow Duplicate",
+      "default": false
+     }
+    },
+    "type": "object",
+    "required": [
+     "name"
+    ],
+    "title": "BusinessContactCreate"
+   },
+   "BusinessContactResponse": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Id"
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "lead",
+       "other"
+      ],
+      "title": "Kind"
+     },
+     "name": {
+      "type": "string",
+      "title": "Name"
+     },
+     "designation": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Designation"
+     },
+     "company_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Company Name"
+     },
+     "mobile": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Mobile",
+      "sensitivity": "pii"
+     },
+     "phone": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Phone",
+      "sensitivity": "pii"
+     },
+     "email": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Email",
+      "sensitivity": "pii"
+     },
+     "website": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Website"
+     },
+     "address": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Address",
+      "sensitivity": "pii"
+     },
+     "notes": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Notes"
+     },
+     "source": {
+      "type": "string",
+      "title": "Source"
+     },
+     "capture_id": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "uuid"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Capture Id"
+     },
+     "creation": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Creation"
+     },
+     "modified": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Modified"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "kind",
+     "name",
+     "designation",
+     "company_name",
+     "website",
+     "notes",
+     "source",
+     "capture_id",
+     "creation",
+     "modified"
+    ],
+    "title": "BusinessContactResponse"
+   },
+   "BusinessContactUpdate": {
+    "properties": {
+     "name": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 140,
+        "minLength": 1
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Name"
+     },
+     "kind": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "lead",
+         "other"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Kind"
+     },
+     "designation": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 140
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Designation"
+     },
+     "company_name": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 140
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Company Name"
+     },
+     "mobile": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 40
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Mobile",
+      "sensitivity": "pii"
+     },
+     "phone": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 40
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Phone",
+      "sensitivity": "pii"
+     },
+     "email": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 140
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Email",
+      "sensitivity": "pii"
+     },
+     "website": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 240
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Website"
+     },
+     "address": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Address",
+      "sensitivity": "pii"
+     },
+     "notes": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Notes"
+     },
+     "allow_duplicate": {
+      "type": "boolean",
+      "title": "Allow Duplicate",
+      "default": false
+     }
+    },
+    "type": "object",
+    "title": "BusinessContactUpdate"
+   },
    "BusinessOptionOut": {
     "properties": {
      "company_id": {
@@ -48567,7 +51034,8 @@
        "esop_exercise",
        "bonus_issue",
        "buyback",
-       "dividend"
+       "dividend",
+       "capital_increase"
       ],
       "title": "Event Type"
      },
@@ -49384,6 +51852,533 @@
     "type": "object",
     "title": "CapitalEventUpdateIn"
    },
+   "CaptureApprove": {
+    "properties": {
+     "party_id": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "uuid"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Party Id"
+     },
+     "create_party": {
+      "type": "boolean",
+      "title": "Create Party",
+      "default": false
+     },
+     "posting_date": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Posting Date"
+     }
+    },
+    "type": "object",
+    "title": "CaptureApprove"
+   },
+   "CaptureCreate": {
+    "properties": {
+     "kind": {
+      "type": "string",
+      "enum": [
+       "card",
+       "purchase_invoice",
+       "sales_invoice"
+      ],
+      "title": "Kind"
+     },
+     "file_name": {
+      "type": "string",
+      "maxLength": 255,
+      "minLength": 1,
+      "title": "File Name"
+     },
+     "content_base64": {
+      "type": "string",
+      "title": "Content Base64"
+     },
+     "content_type": {
+      "type": "string",
+      "maxLength": 120,
+      "title": "Content Type",
+      "default": "application/octet-stream"
+     },
+     "extra_pages": {
+      "items": {
+       "$ref": "#/components/schemas/CapturePage"
+      },
+      "type": "array",
+      "maxItems": 5,
+      "title": "Extra Pages"
+     }
+    },
+    "type": "object",
+    "required": [
+     "kind",
+     "file_name",
+     "content_base64"
+    ],
+    "title": "CaptureCreate"
+   },
+   "CaptureListItem": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Id"
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "card",
+       "purchase_invoice",
+       "sales_invoice"
+      ],
+      "title": "Kind"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "uploaded",
+       "processing",
+       "ready",
+       "failed",
+       "approved",
+       "rejected"
+      ],
+      "title": "Status"
+     },
+     "file_name": {
+      "type": "string",
+      "title": "File Name"
+     },
+     "creation": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Creation"
+     },
+     "uploaded_by": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "uuid"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Uploaded By"
+     },
+     "summary": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Summary"
+     },
+     "error": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Error"
+     },
+     "target_doctype": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Target Doctype"
+     },
+     "target_id": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "uuid"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Target Id"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "kind",
+     "status",
+     "file_name",
+     "creation",
+     "uploaded_by"
+    ],
+    "title": "CaptureListItem"
+   },
+   "CapturePage": {
+    "properties": {
+     "file_name": {
+      "type": "string",
+      "maxLength": 255,
+      "minLength": 1,
+      "title": "File Name"
+     },
+     "content_base64": {
+      "type": "string",
+      "title": "Content Base64"
+     },
+     "content_type": {
+      "type": "string",
+      "maxLength": 120,
+      "title": "Content Type",
+      "default": "application/octet-stream"
+     }
+    },
+    "type": "object",
+    "required": [
+     "file_name",
+     "content_base64"
+    ],
+    "title": "CapturePage",
+    "description": "A further page of the same document: the back of a card, page 2 of a bill."
+   },
+   "CapturePatch": {
+    "properties": {
+     "fields": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Fields"
+     },
+     "lines": {
+      "anyOf": [
+       {
+        "items": {
+         "additionalProperties": true,
+         "type": "object"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Lines"
+     },
+     "party_id": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "uuid"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Party Id"
+     }
+    },
+    "type": "object",
+    "title": "CapturePatch",
+    "description": "Edit what was read. A field set to ``null`` is cleared. ``lines`` replaces every row."
+   },
+   "CaptureResponse": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Id"
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "card",
+       "purchase_invoice",
+       "sales_invoice"
+      ],
+      "title": "Kind"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "uploaded",
+       "processing",
+       "ready",
+       "failed",
+       "approved",
+       "rejected"
+      ],
+      "title": "Status"
+     },
+     "file_name": {
+      "type": "string",
+      "title": "File Name"
+     },
+     "content_type": {
+      "type": "string",
+      "title": "Content Type"
+     },
+     "attachment_id": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "uuid"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Attachment Id"
+     },
+     "page_count": {
+      "type": "integer",
+      "title": "Page Count",
+      "default": 1
+     },
+     "reference_date": {
+      "type": "string",
+      "format": "date",
+      "title": "Reference Date"
+     },
+     "uploaded_by": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "uuid"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Uploaded By"
+     },
+     "creation": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Creation"
+     },
+     "modified": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Modified"
+     },
+     "provider": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Provider"
+     },
+     "error": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Error"
+     },
+     "fields": {
+      "additionalProperties": {
+       "$ref": "#/components/schemas/FieldOut"
+      },
+      "type": "object",
+      "title": "Fields"
+     },
+     "lines": {
+      "items": {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      "type": "array",
+      "title": "Lines"
+     },
+     "uncertain_fields": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Uncertain Fields"
+     },
+     "warnings": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Warnings"
+     },
+     "attempts": {
+      "items": {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      "type": "array",
+      "title": "Attempts"
+     },
+     "validation": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ValidationOut"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "review": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/CardReview"
+       },
+       {
+        "$ref": "#/components/schemas/InvoiceReview"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Review"
+     },
+     "target_doctype": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Target Doctype"
+     },
+     "target_id": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "uuid"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Target Id"
+     },
+     "approved_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Approved At"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "kind",
+     "status",
+     "file_name",
+     "content_type",
+     "attachment_id",
+     "reference_date",
+     "uploaded_by",
+     "creation",
+     "modified"
+    ],
+    "title": "CaptureResponse"
+   },
+   "CardReview": {
+    "properties": {
+     "save_options": {
+      "items": {
+       "$ref": "#/components/schemas/SaveChoice"
+      },
+      "type": "array",
+      "title": "Save Options"
+     },
+     "default_save_as": {
+      "type": "string",
+      "enum": [
+       "customer_contact",
+       "supplier_contact",
+       "lead",
+       "business_contact"
+      ],
+      "title": "Default Save As"
+     },
+     "duplicates": {
+      "items": {
+       "$ref": "#/components/schemas/DuplicateHint"
+      },
+      "type": "array",
+      "title": "Duplicates"
+     },
+     "party_candidates": {
+      "items": {
+       "$ref": "#/components/schemas/DuplicateHint"
+      },
+      "type": "array",
+      "title": "Party Candidates"
+     },
+     "create_party_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Create Party Name"
+     }
+    },
+    "type": "object",
+    "required": [
+     "save_options",
+     "default_save_as",
+     "duplicates",
+     "party_candidates"
+    ],
+    "title": "CardReview",
+    "description": "What the person picks from before saving a card. Nothing is saved until save-contact."
+   },
    "CashFlowRow": {
     "properties": {
      "section": {
@@ -49950,6 +52945,61 @@
     "title": "ChartHint",
     "description": "Optional hint for the screen; the data itself stays in ``rows``."
    },
+   "CheckOut": {
+    "properties": {
+     "key": {
+      "type": "string",
+      "title": "Key"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "pass",
+       "warn",
+       "fail",
+       "info"
+      ],
+      "title": "Status"
+     },
+     "message": {
+      "type": "string",
+      "title": "Message"
+     },
+     "field": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Field"
+     },
+     "candidates": {
+      "anyOf": [
+       {
+        "items": {
+         "additionalProperties": true,
+         "type": "object"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Candidates"
+     }
+    },
+    "type": "object",
+    "required": [
+     "key",
+     "status",
+     "message"
+    ],
+    "title": "CheckOut"
+   },
    "ChecklistAnswerIn": {
     "properties": {
      "status": {
@@ -50475,10 +53525,57 @@
       "title": "Send Email",
       "default": true,
       "sensitivity": "standard"
+     },
+     "invites_comments": {
+      "type": "boolean",
+      "title": "Invites Comments",
+      "default": false
      }
     },
     "type": "object",
     "title": "CirculateIn"
+   },
+   "CirculationCommentOut": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Id"
+     },
+     "person_id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Person Id"
+     },
+     "person_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Person Name"
+     },
+     "comment": {
+      "type": "string",
+      "title": "Comment"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Created At"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "person_id",
+     "comment",
+     "created_at"
+    ],
+    "title": "CirculationCommentOut"
    },
    "CirculationOut": {
     "properties": {
@@ -50544,6 +53641,11 @@
        }
       ],
       "title": "Sent At"
+     },
+     "invites_comments": {
+      "type": "boolean",
+      "title": "Invites Comments",
+      "default": false
      }
     },
     "type": "object",
@@ -55388,6 +58490,261 @@
     ],
     "title": "ConsentTokenIn"
    },
+   "ContactListItem": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Id"
+     },
+     "source": {
+      "type": "string",
+      "enum": [
+       "business",
+       "customer",
+       "supplier"
+      ],
+      "title": "Source"
+     },
+     "kind": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Kind"
+     },
+     "name": {
+      "type": "string",
+      "title": "Name"
+     },
+     "designation": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Designation"
+     },
+     "company_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Company Name"
+     },
+     "mobile": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Mobile",
+      "sensitivity": "pii"
+     },
+     "phone": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Phone",
+      "sensitivity": "pii"
+     },
+     "email": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Email",
+      "sensitivity": "pii"
+     },
+     "party_id": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "uuid"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Party Id"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "source",
+     "name"
+    ],
+    "title": "ContactListItem",
+    "description": "One row of the app's contacts list. ``source`` says where it lives and so where an edit goes:\n``business`` rows use /business-contacts, ``customer`` / ``supplier`` rows are party contacts."
+   },
+   "ContactSave": {
+    "properties": {
+     "save_as": {
+      "type": "string",
+      "enum": [
+       "customer_contact",
+       "supplier_contact",
+       "lead",
+       "business_contact"
+      ],
+      "title": "Save As"
+     },
+     "customer_id": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "uuid"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Customer Id"
+     },
+     "supplier_id": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "uuid"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Supplier Id"
+     },
+     "create_party": {
+      "type": "boolean",
+      "title": "Create Party",
+      "default": false
+     },
+     "party_name": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 140
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Party Name"
+     },
+     "existing_contact_id": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "uuid"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Existing Contact Id"
+     },
+     "allow_duplicate": {
+      "type": "boolean",
+      "title": "Allow Duplicate",
+      "default": false
+     }
+    },
+    "type": "object",
+    "required": [
+     "save_as"
+    ],
+    "title": "ContactSave"
+   },
+   "ContactSaveResult": {
+    "properties": {
+     "saved_as": {
+      "type": "string",
+      "enum": [
+       "customer_contact",
+       "supplier_contact",
+       "lead",
+       "business_contact"
+      ],
+      "title": "Saved As"
+     },
+     "contact_doctype": {
+      "type": "string",
+      "enum": [
+       "Contact",
+       "Business Contact"
+      ],
+      "title": "Contact Doctype"
+     },
+     "contact_id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Contact Id"
+     },
+     "party_id": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "uuid"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Party Id"
+     },
+     "party_created": {
+      "type": "boolean",
+      "title": "Party Created",
+      "default": false
+     },
+     "updated_existing": {
+      "type": "boolean",
+      "title": "Updated Existing",
+      "default": false
+     },
+     "not_saved": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Not Saved"
+     },
+     "capture": {
+      "$ref": "#/components/schemas/CaptureResponse"
+     }
+    },
+    "type": "object",
+    "required": [
+     "saved_as",
+     "contact_doctype",
+     "contact_id",
+     "capture"
+    ],
+    "title": "ContactSaveResult"
+   },
    "ContentPackOut": {
     "properties": {
      "id": {
@@ -56905,6 +60262,155 @@
      "company_id"
     ],
     "title": "CustomerResponse"
+   },
+   "DashboardCard": {
+    "properties": {
+     "key": {
+      "type": "string",
+      "title": "Key"
+     },
+     "label": {
+      "type": "string",
+      "title": "Label"
+     },
+     "value": {
+      "anyOf": [
+       {
+        "type": "string",
+        "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Value"
+     },
+     "previous_value": {
+      "anyOf": [
+       {
+        "type": "string",
+        "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Previous Value"
+     },
+     "change_pct": {
+      "anyOf": [
+       {
+        "type": "string",
+        "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Change Pct"
+     },
+     "format": {
+      "type": "string",
+      "enum": [
+       "money",
+       "count",
+       "percent"
+      ],
+      "title": "Format"
+     },
+     "unit": {
+      "type": "string",
+      "title": "Unit"
+     },
+     "detail": {
+      "additionalProperties": true,
+      "type": "object",
+      "title": "Detail"
+     }
+    },
+    "type": "object",
+    "required": [
+     "key",
+     "label",
+     "value",
+     "format",
+     "unit"
+    ],
+    "title": "DashboardCard"
+   },
+   "DashboardOut": {
+    "properties": {
+     "period_name": {
+      "type": "string",
+      "enum": [
+       "today",
+       "month",
+       "fy"
+      ],
+      "title": "Period Name"
+     },
+     "period": {
+      "$ref": "#/components/schemas/DashboardPeriod"
+     },
+     "compare": {
+      "type": "boolean",
+      "title": "Compare"
+     },
+     "as_of": {
+      "type": "string",
+      "format": "date-time",
+      "title": "As Of"
+     },
+     "cards": {
+      "items": {
+       "$ref": "#/components/schemas/DashboardCard"
+      },
+      "type": "array",
+      "title": "Cards"
+     }
+    },
+    "type": "object",
+    "required": [
+     "period_name",
+     "period",
+     "compare",
+     "as_of",
+     "cards"
+    ],
+    "title": "DashboardOut"
+   },
+   "DashboardPeriod": {
+    "properties": {
+     "from": {
+      "type": "string",
+      "format": "date",
+      "title": "From"
+     },
+     "to": {
+      "type": "string",
+      "format": "date",
+      "title": "To"
+     },
+     "previous_from": {
+      "type": "string",
+      "format": "date",
+      "title": "Previous From"
+     },
+     "previous_to": {
+      "type": "string",
+      "format": "date",
+      "title": "Previous To"
+     }
+    },
+    "type": "object",
+    "required": [
+     "from",
+     "to",
+     "previous_from",
+     "previous_to"
+    ],
+    "title": "DashboardPeriod",
+    "description": "The window the flow cards (sales, purchases, profit) sum over, and the window they are\ncompared with. Balance cards (cash, receivables, …) are as at today whatever the period."
    },
    "DecisionReasonIn": {
     "properties": {
@@ -59095,6 +62601,106 @@
     ],
     "title": "DunningNotice"
    },
+   "DuplicateHint": {
+    "properties": {
+     "kind": {
+      "type": "string",
+      "enum": [
+       "contact",
+       "business_contact",
+       "customer",
+       "supplier"
+      ],
+      "title": "Kind"
+     },
+     "id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Id"
+     },
+     "name": {
+      "type": "string",
+      "title": "Name"
+     },
+     "matched_on": {
+      "items": {
+       "type": "string",
+       "enum": [
+        "mobile",
+        "phone",
+        "email",
+        "company",
+        "gstin"
+       ]
+      },
+      "type": "array",
+      "title": "Matched On"
+     },
+     "party_id": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "uuid"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Party Id"
+     },
+     "party_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Party Name"
+     },
+     "party_type": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "customer",
+         "supplier"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Party Type"
+     },
+     "suggested_save_as": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "customer_contact",
+         "supplier_contact",
+         "lead",
+         "business_contact"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Suggested Save As"
+     }
+    },
+    "type": "object",
+    "required": [
+     "kind",
+     "id",
+     "name",
+     "matched_on"
+    ],
+    "title": "DuplicateHint"
+   },
    "EligibilityOut": {
     "properties": {
      "eligible": {
@@ -61029,6 +64635,11 @@
       ],
       "title": "Registered Office"
      },
+     "office_is_correction": {
+      "type": "boolean",
+      "title": "Office Is Correction",
+      "default": false
+     },
      "email": {
       "anyOf": [
        {
@@ -61126,6 +64737,77 @@
     ],
     "title": "EsopExerciseIn",
     "description": "Who is taking up options, and for how many shares.\n\nThe price is not asked for: an option is a right to subscribe at the grant's\nprice, so taking it from the request would let the exercise disagree with the\nscheme it is made under."
+   },
+   "EventItemIn": {
+    "properties": {
+     "entity_id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Entity Id"
+     },
+     "rule_code": {
+      "type": "string",
+      "maxLength": 40,
+      "title": "Rule Code"
+     },
+     "event_on": {
+      "type": "string",
+      "format": "date",
+      "title": "Event On"
+     },
+     "detail": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 140
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Detail"
+     }
+    },
+    "type": "object",
+    "required": [
+     "entity_id",
+     "rule_code",
+     "event_on"
+    ],
+    "title": "EventItemIn"
+   },
+   "FieldOut": {
+    "properties": {
+     "value": {
+      "title": "Value"
+     },
+     "confidence": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Confidence"
+     },
+     "uncertain": {
+      "type": "boolean",
+      "title": "Uncertain",
+      "default": false
+     },
+     "edited": {
+      "type": "boolean",
+      "title": "Edited",
+      "default": false
+     },
+     "extracted_value": {
+      "title": "Extracted Value"
+     }
+    },
+    "type": "object",
+    "title": "FieldOut"
    },
    "FilingCreate": {
     "properties": {
@@ -65625,6 +69307,67 @@
     "title": "InvoiceMatchSuggestion",
     "description": "An open invoice a bank line could settle (deposit ⇒ Sales, withdrawal ⇒ Purchase)."
    },
+   "InvoiceReview": {
+    "properties": {
+     "party_type": {
+      "type": "string",
+      "enum": [
+       "customer",
+       "supplier"
+      ],
+      "title": "Party Type"
+     },
+     "party_id": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "uuid"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Party Id"
+     },
+     "party_candidates": {
+      "items": {
+       "$ref": "#/components/schemas/DuplicateHint"
+      },
+      "type": "array",
+      "title": "Party Candidates"
+     },
+     "create_party_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Create Party Name"
+     },
+     "possible_duplicate_of": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "uuid"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Possible Duplicate Of"
+     }
+    },
+    "type": "object",
+    "required": [
+     "party_type",
+     "party_id",
+     "party_candidates"
+    ],
+    "title": "InvoiceReview"
+   },
    "InvoiceSplit": {
     "properties": {
      "invoice_type": {
@@ -69069,6 +72812,37 @@
     ],
     "title": "ListResponse[CapitalEventOut]"
    },
+   "ListResponse_CaptureListItem_": {
+    "properties": {
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/CaptureListItem"
+      },
+      "type": "array",
+      "title": "Items"
+     },
+     "total": {
+      "type": "integer",
+      "title": "Total"
+     },
+     "page": {
+      "type": "integer",
+      "title": "Page"
+     },
+     "page_size": {
+      "type": "integer",
+      "title": "Page Size"
+     }
+    },
+    "type": "object",
+    "required": [
+     "items",
+     "total",
+     "page",
+     "page_size"
+    ],
+    "title": "ListResponse[CaptureListItem]"
+   },
    "ListResponse_CertificateOut_": {
     "properties": {
      "items": {
@@ -69223,6 +72997,37 @@
      "page_size"
     ],
     "title": "ListResponse[ComplianceItemListItem]"
+   },
+   "ListResponse_ContactListItem_": {
+    "properties": {
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/ContactListItem"
+      },
+      "type": "array",
+      "title": "Items"
+     },
+     "total": {
+      "type": "integer",
+      "title": "Total"
+     },
+     "page": {
+      "type": "integer",
+      "title": "Page"
+     },
+     "page_size": {
+      "type": "integer",
+      "title": "Page Size"
+     }
+    },
+    "type": "object",
+    "required": [
+     "items",
+     "total",
+     "page",
+     "page_size"
+    ],
+    "title": "ListResponse[ContactListItem]"
    },
    "ListResponse_CtcOut_": {
     "properties": {
@@ -74402,6 +78207,11 @@
       "type": "boolean",
       "title": "Secretarial",
       "default": false
+     },
+     "document_capture": {
+      "type": "boolean",
+      "title": "Document Capture",
+      "default": true
      }
     },
     "type": "object",
@@ -74441,6 +78251,17 @@
        }
       ],
       "title": "Secretarial"
+     },
+     "document_capture": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Document Capture"
      }
     },
     "type": "object",
@@ -79263,6 +83084,19 @@
       },
       "type": "array",
       "title": "Documents"
+     },
+     "invites_comments": {
+      "type": "boolean",
+      "title": "Invites Comments",
+      "default": false
+     },
+     "comments": {
+      "items": {
+       "$ref": "#/components/schemas/PortalCommentOut"
+      },
+      "type": "array",
+      "title": "Comments",
+      "default": []
      }
     },
     "type": "object",
@@ -79537,6 +83371,40 @@
     ],
     "title": "PortalClientOverviewOut",
     "description": "What a client sees when they open their link — the same figures the firm sees\non its own calendar, because a portal that softened them would leave the firm\ntrusting a screen that lies to their client."
+   },
+   "PortalCommentIn": {
+    "properties": {
+     "comment": {
+      "type": "string",
+      "maxLength": 4000,
+      "minLength": 1,
+      "title": "Comment"
+     }
+    },
+    "type": "object",
+    "required": [
+     "comment"
+    ],
+    "title": "PortalCommentIn"
+   },
+   "PortalCommentOut": {
+    "properties": {
+     "comment": {
+      "type": "string",
+      "title": "Comment"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Created At"
+     }
+    },
+    "type": "object",
+    "required": [
+     "comment",
+     "created_at"
+    ],
+    "title": "PortalCommentOut"
    },
    "PortalConsentOut": {
     "properties": {
@@ -89586,6 +93454,45 @@
      "taxes"
     ],
     "title": "SalesOrderResponse"
+   },
+   "SaveChoice": {
+    "properties": {
+     "save_as": {
+      "type": "string",
+      "enum": [
+       "customer_contact",
+       "supplier_contact",
+       "lead",
+       "business_contact"
+      ],
+      "title": "Save As"
+     },
+     "label": {
+      "type": "string",
+      "title": "Label"
+     },
+     "needs_party": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "customer",
+         "supplier"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Needs Party"
+     }
+    },
+    "type": "object",
+    "required": [
+     "save_as",
+     "label"
+    ],
+    "title": "SaveChoice"
    },
    "ScanBatch": {
     "properties": {
@@ -102003,6 +105910,39 @@
      "type"
     ],
     "title": "ValidationError"
+   },
+   "ValidationOut": {
+    "properties": {
+     "ok": {
+      "type": "boolean",
+      "title": "Ok"
+     },
+     "checks": {
+      "items": {
+       "$ref": "#/components/schemas/CheckOut"
+      },
+      "type": "array",
+      "title": "Checks"
+     },
+     "checked_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Checked At"
+     }
+    },
+    "type": "object",
+    "required": [
+     "ok",
+     "checks"
+    ],
+    "title": "ValidationOut"
    },
    "VerifyIn": {
     "properties": {

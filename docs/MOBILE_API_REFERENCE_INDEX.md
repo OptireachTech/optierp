@@ -1,6 +1,6 @@
 # Mobile app: API endpoint index (generated)
 
-> **Generated** 2026-12-23 by `backend/scripts/export_mobile_reference.py` from the running FastAPI app (757 operations). Do not edit by hand: rerun the script. Request and response bodies are in the live OpenAPI document (`/openapi.json`, `/docs`). Conventions, auth and errors: [MOBILE_APP_DEVELOPER_GUIDE.md](MOBILE_APP_DEVELOPER_GUIDE.md) §4.
+> **Generated** 2026-12-23 by `backend/scripts/export_mobile_reference.py` from the running FastAPI app (790 operations). Do not edit by hand: rerun the script. Request and response bodies are in the live OpenAPI document (`/openapi.json`, `/docs`). Conventions, auth and errors: [MOBILE_APP_DEVELOPER_GUIDE.md](MOBILE_APP_DEVELOPER_GUIDE.md) §4.
 
 **Permission** is what the server checks before the handler runs, as `Document type: action`. `A or B` means either is enough. An owner (System Manager) passes every document-type check.
 
@@ -135,6 +135,7 @@
 | POST | `/api/v1/purchase-invoices/preview` | Preview GST + totals for a draft (nothing is saved) | Purchase Invoice: create |
 | GET | `/api/v1/purchase-invoices` | List Purchase Invoices | Purchase Invoice: read |
 | GET | `/api/v1/purchase-invoices/{invoice_id}` | Get a Purchase Invoice | Purchase Invoice: read |
+| PUT | `/api/v1/purchase-invoices/{invoice_id}` | Edit a draft Purchase Invoice | — |
 | POST | `/api/v1/purchase-invoices/{invoice_id}/submit` | Submit a Purchase Invoice | Purchase Invoice: submit |
 | GET | `/api/v1/purchase-invoices/{invoice_id}/pdf` | Download or preview the invoice (PDF/HTML) | Purchase Invoice: print |
 | POST | `/api/v1/purchase-invoices/{invoice_id}/cancel` | Cancel a Purchase Invoice | Purchase Invoice: cancel |
@@ -181,6 +182,7 @@
 | POST | `/api/v1/sales-invoices/preview` | Preview GST + totals for a draft (nothing is saved) | Sales Invoice: create |
 | GET | `/api/v1/sales-invoices` | List Sales Invoices | Sales Invoice: read |
 | GET | `/api/v1/sales-invoices/{invoice_id}` | Get a Sales Invoice | Sales Invoice: read |
+| PUT | `/api/v1/sales-invoices/{invoice_id}` | Edit a draft Sales Invoice | — |
 | POST | `/api/v1/sales-invoices/{invoice_id}/submit` | Submit a Sales Invoice | Sales Invoice: submit |
 | GET | `/api/v1/sales-invoices/{invoice_id}/pdf` | Download or preview the invoice (PDF/HTML) | Sales Invoice: print |
 | POST | `/api/v1/sales-invoices/{invoice_id}/cancel` | Cancel a Sales Invoice | Sales Invoice: cancel |
@@ -310,6 +312,21 @@
 |---|---|---|---|
 | GET | `/api/v1/buying/workspace` | Buying workspace stats | Purchase Order: read |
 
+## captures
+
+| Method | Path | What it does | Permission |
+|---|---|---|---|
+| POST | `/api/v1/captures` | Upload a document or visiting card | Document Capture: create |
+| GET | `/api/v1/captures` | The capture inbox | Document Capture: read |
+| GET | `/api/v1/captures/{capture_id}` | One capture: fields, confidence, review choices | Document Capture: read |
+| GET | `/api/v1/captures/{capture_id}/image` | Short-lived link to the stored image | Document Capture: read |
+| PATCH | `/api/v1/captures/{capture_id}` | Correct what was read, or fill it in by hand | Document Capture: write |
+| POST | `/api/v1/captures/{capture_id}/validate` | Server-side checks before approval | Document Capture: write |
+| POST | `/api/v1/captures/{capture_id}/approve` | Create the draft invoice from this capture (invoices only) | Document Capture: write |
+| POST | `/api/v1/captures/{capture_id}/save-contact` | Save a visiting card where the person chose | Document Capture: write |
+| POST | `/api/v1/captures/{capture_id}/retry` | Read the file again | Document Capture: write |
+| POST | `/api/v1/captures/{capture_id}/reject` | Discard this capture | Document Capture: write |
+
 ## compliance: e-documents
 
 | Method | Path | What it does | Permission |
@@ -364,6 +381,16 @@
 | GET | `/api/v1/consent/app/{request_id}` | The consent page, opened in the app | owner or partner (checked in service) |
 | POST | `/api/v1/consent/app/{request_id}/code` | Email me a code to authorise | owner or partner (checked in service) |
 | POST | `/api/v1/consent/app/{request_id}/decide` | Authorise with the code, or decline | owner or partner (checked in service) |
+
+## contacts
+
+| Method | Path | What it does | Permission |
+|---|---|---|---|
+| GET | `/api/v1/business-contacts` | Search the contacts list | Business Contact: read |
+| POST | `/api/v1/business-contacts` | Add a contact | Business Contact: create |
+| GET | `/api/v1/business-contacts/{contact_id}` | One contact | Business Contact: read |
+| PATCH | `/api/v1/business-contacts/{contact_id}` | Change a contact | Business Contact: write |
+| DELETE | `/api/v1/business-contacts/{contact_id}` | Delete a contact | Business Contact: delete |
 
 ## core: companies
 
@@ -457,6 +484,12 @@
 | POST | `/api/v1/workflows` | Create a workflow | Workflow: create |
 | GET | `/api/v1/workflows` | List workflows | Workflow: read |
 | GET | `/api/v1/workflows/{workflow_id}` | Get a workflow | Workflow: read |
+
+## dashboard
+
+| Method | Path | What it does | Permission |
+|---|---|---|---|
+| GET | `/api/v1/dashboard` | Home screen cards | the caller's own Home cards; each card is filtered by read on the document types behind it (services/dashboard.CARDS) |
 
 ## data migration
 
@@ -694,6 +727,7 @@
 |---|---|---|---|
 | GET | `/api/v1/portal/c/{token}` | View board papers sent to you | public (no sign-in) |
 | GET | `/api/v1/portal/c/{token}/documents/{document_id}` | Download one of the papers sent to you | public (no sign-in) |
+| POST | `/api/v1/portal/c/{token}/comments` | Comment on a draft agenda | — |
 | POST | `/api/v1/portal/c/{token}/acknowledge` | Acknowledge receipt of the papers | public (no sign-in) |
 | GET | `/api/v1/portal/r/{token}` | View a resolution circulated for your consent | public (no sign-in) |
 | POST | `/api/v1/portal/r/{token}/respond` | Record your consent, dissent or abstention | public (no sign-in) |
@@ -789,6 +823,7 @@
 | GET | `/api/v1/secretarial/capital/s186/entries` | The s.186 register | Secretarial s.186 Entry: read |
 | PATCH | `/api/v1/secretarial/capital/s186/entries/{entry_id}` | Record repayment or a revision | Secretarial s.186 Entry: write |
 | GET | `/api/v1/secretarial/capital/dividend-check` | Is there distributable profit for this dividend? (s.123) | Secretarial Capital Event: read |
+| GET | `/api/v1/secretarial/capital/position` | Shares in issue at the close of a financial year | Secretarial Share Certificate: read |
 
 ## secretarial: compliance
 
@@ -802,6 +837,12 @@
 | GET | `/api/v1/secretarial/compliance/summary` | Calendar counts by status | Secretarial Compliance Item: read |
 | PATCH | `/api/v1/secretarial/compliance/items/{item_id}` | Update a calendar row | Secretarial Compliance Item: write |
 | POST | `/api/v1/secretarial/compliance/refresh-statuses` | Roll upcoming → due → overdue | Secretarial Compliance Item: write |
+| GET | `/api/v1/secretarial/compliance/event-rules` | The obligations that fall due because something happened | Secretarial Compliance Item: read |
+| POST | `/api/v1/secretarial/compliance/event-items` | Put an event-driven filing on the calendar | Secretarial Compliance Item: create |
+| GET | `/api/v1/secretarial/compliance/items/{item_id}/filing-pack` | Everything to hand when filing this on the MCA portal | Secretarial Compliance Item: read |
+| GET | `/api/v1/secretarial/compliance/review-sheet` | The annual filing review sheet | Secretarial Compliance Item: read |
+| GET | `/api/v1/secretarial/compliance/review-sheet/download` | Download the review sheet as Word or PDF | Secretarial Compliance Item: read |
+| GET | `/api/v1/secretarial/compliance/export` | Download the calendar as an Excel sheet | Secretarial Compliance Item: read |
 
 ## secretarial: delegation
 
@@ -900,7 +941,12 @@
 | POST | `/api/v1/secretarial/meetings/{meeting_id}/generate-pack` | Generate notice, minutes and attendance | Secretarial Meeting: create |
 | POST | `/api/v1/secretarial/meetings/{meeting_id}/circulate` | Send the papers to each participant | Secretarial Meeting: submit |
 | GET | `/api/v1/secretarial/meetings/circulations/{circulation_id}/recipients` | Who has opened and acknowledged | Secretarial Meeting: read |
+| GET | `/api/v1/secretarial/meetings/circulations/{circulation_id}/comments` | What the directors said about a draft | Secretarial Meeting: read |
 | GET | `/api/v1/secretarial/meetings/circulations/{circulation_id}/audit-export` | Download the circulation evidence as CSV | Secretarial Meeting: print |
+| POST | `/api/v1/secretarial/meetings/{meeting_id}/suggest-agenda` | Add the usual items for this kind of meeting | Secretarial Meeting: write |
+| POST | `/api/v1/secretarial/meetings/{meeting_id}/shorter-notice-consent` | Draft the consent to shorter notice | Secretarial Meeting: create |
+| GET | `/api/v1/secretarial/meetings/{meeting_id}/summary` | One-page summary of the meeting for the file | Secretarial Meeting: print |
+| GET | `/api/v1/secretarial/meetings/{meeting_id}/papers.zip` | Every paper for the meeting, as Word, in one zip | Secretarial Meeting: print |
 
 ## secretarial: people
 
@@ -915,6 +961,8 @@
 | GET | `/api/v1/secretarial/entities/{entity_id}/appointments` | Register of directors / partners / KMP for an entity | Secretarial Person: read |
 | PATCH | `/api/v1/secretarial/appointments/{appointment_id}` | Update an appointment | Secretarial Person: write |
 | POST | `/api/v1/secretarial/appointments/{appointment_id}/cease` | Close an appointment | Secretarial Person: write |
+| POST | `/api/v1/secretarial/appointments/{appointment_id}/document-bundle` | Generate every paper for an appointment | Secretarial Document: create |
+| GET | `/api/v1/secretarial/kyc-tracker` | Director KYC across the practice | Secretarial Person: read |
 
 ## secretarial: practice
 

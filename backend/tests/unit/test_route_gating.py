@@ -34,6 +34,7 @@ ALLOWLIST: dict[tuple[str, str], str] = {
     ("GET", "/auth/me/access"): SELF,
     # --- mobile: the signed-in person's own queues (each draft's doctype is checked for Submit inside)
     ("GET", "/me/pending"): "the caller's own queue; each document type is filtered by their Submit permission",
+    ("GET", "/dashboard"): "the caller's own Home cards; each card is filtered by read on the document types behind it (services/dashboard.CARDS)",
     ("GET", "/me/pending/count"): "the caller's own queue; each document type is filtered by their Submit permission",
     ("POST", "/devices"): SELF,
     ("DELETE", "/devices"): SELF,

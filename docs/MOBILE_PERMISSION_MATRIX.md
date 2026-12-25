@@ -13,14 +13,14 @@ Levels as `GET /auth/me/access` reports them: **manage** (can cancel, amend or d
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | Sales Manager | manage | none | manage | none | manage | view | none | none | view | none | manage |
 | Sales User | enter | none | enter | none | enter | view | none | none | none | none | enter |
-| Purchase Manager | none | manage | manage | none | manage | view | none | none | view | none | lookup |
-| Purchase User | none | enter | enter | none | enter | view | none | none | none | none | lookup |
+| Purchase Manager | manage | manage | manage | none | manage | view | none | none | view | none | manage |
+| Purchase User | enter | enter | enter | none | enter | view | none | none | none | none | enter |
 | Stock Manager | lookup | manage | manage | none | none | enter | none | none | view | none | lookup |
 | Stock User | lookup | enter | enter | none | none | lookup | none | none | none | none | lookup |
 | Manufacturing Manager | none | lookup | manage | manage | lookup | none | none | none | none | none | lookup |
 | Manufacturing User | none | none | enter | enter | lookup | none | none | none | none | none | lookup |
-| Accounts Manager | enter | enter | view | none | manage | manage | manage | manage | manage | enter | lookup |
-| Accounts User | view | view | view | none | enter | view | enter | none | view | view | lookup |
+| Accounts Manager | manage | enter | view | none | manage | manage | manage | manage | manage | enter | manage |
+| Accounts User | enter | view | view | none | enter | view | enter | none | view | view | enter |
 | Company Secretary | none | none | none | none | none | none | none | manage | none | enter | manage |
 | CS Associate | none | none | none | none | none | none | none | enter | none | none | enter |
 | CS Trainee | none | none | none | none | none | none | none | view | none | none | view |
@@ -72,6 +72,7 @@ Column keys: **SM** Sales Manager, **SU** Sales User, **PM** Purchase Manager, *
 | Sales Person | RCWDQ | RQ | · | · | · | · | · | · | · | · | · | · | · | · | RQ |
 | Sales Partner | RCWDQ | RQ | · | · | · | · | · | · | · | · | · | · | · | · | RQ |
 | Campaign | RCWDQ | RQ | · | · | · | · | · | · | · | · | · | · | · | · | RQ |
+| Business Contact | RCWD | RCW | RCWD | RCW | · | · | · | · | RCWD | RCW | · | · | · | · | RQ |
 | UTM Source | RCWDQ | RQ | · | · | · | · | · | · | · | · | · | · | · | · | RQ |
 | Coupon Code | RCWDQ | RQ | · | · | · | · | · | · | · | · | · | · | · | · | RQ |
 | Pricing Rule | RCWDQ | RQ | · | · | · | · | · | · | · | · | · | · | · | · | RQ |
@@ -230,6 +231,7 @@ Column keys: **SM** Sales Manager, **SU** Sales User, **PM** Purchase Manager, *
 | Address | RCWDQ | RCWQ | R | R | R | R | · | · | R | R | · | · | · | · | R |
 | Contact | RCWDQ | RCWQ | R | R | R | R | · | · | R | R | · | · | · | · | R |
 | Attachment (doc) | · | · | · | · | · | · | · | · | · | · | RCWDSXPEQLO | RCWPQL | RQ | RQ | · |
+| Document Capture | RCWD | RCW | RCWD | RCW | · | · | · | · | RCWD | RCW | · | · | · | · | · |
 
 ## 3. Practice roles × document types
 
@@ -314,6 +316,7 @@ Column keys: **PAc** Practice Accountant, **PPr** Practice Preparer, **PVw** Pra
 | Sales Person | RCWDQ | RCWQ | RQ | RCWQ | RCWQ | · | · | · | · | · | · | · | · | · |
 | Sales Partner | RCWDQ | RCWQ | RQ | RCWQ | RCWQ | · | · | · | · | · | · | · | · | · |
 | Campaign | RCWDQ | RCWQ | RQ | RCWQ | RCWQ | · | · | · | · | · | · | · | · | · |
+| Business Contact | RCWD | RCW | R | RCW | RCW | · | · | · | · | · | · | · | · | · |
 | UTM Source | RCWDQ | RCWQ | RQ | RCWQ | RCWQ | · | · | · | · | · | · | · | · | · |
 | Coupon Code | RCWDQ | RCWQ | RQ | RCWQ | RCWQ | · | · | · | · | · | · | · | · | · |
 | Pricing Rule | RCWDQ | RCWQ | RQ | RCWQ | RCWQ | · | · | · | · | · | · | · | · | · |
@@ -463,3 +466,4 @@ Column keys: **PAc** Practice Accountant, **PPr** Practice Preparer, **PVw** Pra
 | Address | RCWDQ | RCWQ | RQ | RCWQ | RCWQ | · | · | · | · | · | · | · | · | · |
 | Contact | RCWDQ | RCWQ | RQ | RCWQ | RCWQ | · | · | · | · | · | · | · | · | · |
 | Attachment (doc) | · | · | · | · | · | · | · | · | RCWPQ | RQ | · | · | · | · |
+| Document Capture | RCWD | RCW | R | RCW | RCW | · | · | · | · | · | · | · | · | · |

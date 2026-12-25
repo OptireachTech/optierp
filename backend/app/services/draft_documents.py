@@ -31,6 +31,25 @@ def draftable() -> dict[str, tuple[str, type]]:
     return {s.doctype: (s.path, s.model) for s in _specs()}
 
 
+async def load_editable_draft(db: AsyncSession, model: type, doctype: str, doc_id: uuid.UUID, user: CurrentUser):
+    """The draft to rewrite: same rules as delete_draft but for the ``write`` action. Not found
+    (also what RLS gives for someone else's draft under "own documents only"), no ``write``
+    permission (an ``if_owner`` grant covers only their own), or not a draft (409)."""
+    if user.company_id is None:
+        raise ValidationError("An active company is required")
+    doc = await db.scalar(select(model).where(model.id == doc_id, model.company_id == user.company_id))
+    if doc is None:
+        raise NotFoundError(f"{doctype} not found")
+    if not await has_permission(db, user, doctype, "write", doc_owner=doc.owner):
+        raise PermissionDeniedError(f"Insufficient permissions: requires 'write' on {doctype}")
+    if doc.docstatus != 0:
+        raise DocstatusError(
+            f"Only a draft can be edited. {doc.name} is "
+            f"{'submitted: cancel it instead' if doc.docstatus == 1 else 'cancelled'}."
+        )
+    return doc
+
+
 async def delete_draft(db: AsyncSession, doctype: str, doc_id: uuid.UUID, user: CurrentUser) -> None:
     if user.company_id is None:
         raise ValidationError("An active company is required")

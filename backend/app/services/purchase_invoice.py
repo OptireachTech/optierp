@@ -184,9 +184,11 @@ def _bill_without_gst(payload: PurchaseInvoiceCreate, company, supplier) -> bool
     )
 
 
-async def create_purchase_invoice(
+async def _prepare_purchase_invoice(
     db: AsyncSession, payload: PurchaseInvoiceCreate, user: CurrentUser
-) -> PurchaseInvoice:
+):
+    """Validations, tax resolution, totals, header fields and row values shared by create
+    and update. Returns (company, header, item_rows, tax_rows)."""
     company = await get_company(db, user.company_id)
     supplier = await get_supplier(db, payload.supplier_id, company.id)
     credit_to_id = payload.credit_to_id or get_payable_account(company, supplier)
@@ -287,11 +289,7 @@ async def create_purchase_invoice(
         )
 
     sign = Decimal("-1") if payload.is_return else Decimal("1")
-    name = await get_next_name(db, NAMING_SERIES["Purchase Invoice"], company.id)
-    invoice = PurchaseInvoice(
-        id=uuid.uuid4(),
-        company_id=company.id,
-        name=name,
+    header = dict(
         supplier_id=supplier.id,
         credit_to_id=credit_to_id,
         posting_date=payload.posting_date,
@@ -333,12 +331,9 @@ async def create_purchase_invoice(
         outstanding_amount=ZERO,
         tax_withholding_category_id=payload.tax_withholding_category_id,
         tax_withholding_amount=tax_withholding_amount * sign,
-        owner=user.id,
-        modified_by=user.id,
     )
-    db.add(invoice)
-    await db.flush()
-
+    item_rows: list[dict] = []
+    tax_rows: list[dict] = []
     default_expense = company.default_expense_account_id
     for idx, (item_in, engine_item) in enumerate(zip(payload.items, engine_items), start=1):
         from app.models.stock import Item
@@ -373,9 +368,8 @@ async def create_purchase_invoice(
             resolve_conversion_factor(item_master, item_in.uom, strict=False)
             if item_master else Decimal("1")
         )
-        db.add(
-            PurchaseInvoiceItem(
-                invoice_id=invoice.id,
+        item_rows.append(
+            dict(
                 idx=idx,
                 item_code=item_in.item_code,
                 item_name=item_in.item_name,
@@ -403,9 +397,8 @@ async def create_purchase_invoice(
             )
         )
     for idx, (tax_in, engine_tax) in enumerate(zip(tax_rows_in, engine_taxes), start=1):
-        db.add(
-            PurchaseInvoiceTax(
-                invoice_id=invoice.id,
+        tax_rows.append(
+            dict(
                 idx=idx,
                 charge_type=engine_tax.charge_type,
                 row_id=engine_tax.row_id,
@@ -422,6 +415,24 @@ async def create_purchase_invoice(
                 base_total=engine_tax.base_total * sign,
             )
         )
+    return company, header, item_rows, tax_rows
+
+
+async def create_purchase_invoice(
+    db: AsyncSession, payload: PurchaseInvoiceCreate, user: CurrentUser
+) -> PurchaseInvoice:
+    company, header, item_rows, tax_rows = await _prepare_purchase_invoice(db, payload, user)
+    name = await get_next_name(db, NAMING_SERIES["Purchase Invoice"], company.id)
+    invoice = PurchaseInvoice(
+        id=uuid.uuid4(), company_id=company.id, name=name,
+        owner=user.id, modified_by=user.id, **header,
+    )
+    db.add(invoice)
+    await db.flush()
+    for row in item_rows:
+        db.add(PurchaseInvoiceItem(invoice_id=invoice.id, **row))
+    for row in tax_rows:
+        db.add(PurchaseInvoiceTax(invoice_id=invoice.id, **row))
     set_invoice_status(invoice)
     await db.flush()
     await log_audit(
@@ -430,6 +441,39 @@ async def create_purchase_invoice(
     )
     await db.commit()
     return await get_purchase_invoice(db, invoice.id, company.id)
+
+
+async def update_purchase_invoice(
+    db: AsyncSession, invoice_id: uuid.UUID, payload: PurchaseInvoiceCreate, user: CurrentUser
+) -> PurchaseInvoice:
+    """Rewrite a DRAFT in place: same id, number, attachments and audit trail."""
+    from sqlalchemy import delete
+
+    from app.services.draft_documents import load_editable_draft
+
+    invoice = await load_editable_draft(db, PurchaseInvoice, "Purchase Invoice", invoice_id, user)
+    _company, header, item_rows, tax_rows = await _prepare_purchase_invoice(db, payload, user)
+    before = {"grand_total": str(invoice.grand_total), "supplier_id": str(invoice.supplier_id)}
+    for key, value in header.items():
+        setattr(invoice, key, value)
+    invoice.modified_by = user.id
+    await db.execute(delete(PurchaseInvoiceItem).where(PurchaseInvoiceItem.invoice_id == invoice.id))
+    await db.execute(delete(PurchaseInvoiceTax).where(PurchaseInvoiceTax.invoice_id == invoice.id))
+    for row in item_rows:
+        db.add(PurchaseInvoiceItem(invoice_id=invoice.id, **row))
+    for row in tax_rows:
+        db.add(PurchaseInvoiceTax(invoice_id=invoice.id, **row))
+    await db.flush()
+    db.expire(invoice, ["items", "taxes"])
+    set_invoice_status(invoice)
+    await db.flush()
+    await log_audit(
+        db, doctype="Purchase Invoice", document_id=invoice.id, action="UPDATE",
+        user_id=user.id, company_id=user.company_id, data_before=before,
+        data_after={"grand_total": str(invoice.grand_total), "supplier_id": str(invoice.supplier_id)},
+    )
+    await db.commit()
+    return await get_purchase_invoice(db, invoice.id, user.company_id)
 
 
 async def get_purchase_invoice(
