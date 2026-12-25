@@ -9,9 +9,9 @@ piece of work with its own design decisions; instructions for each are in sectio
 | # | Item | Before | Now | Remaining |
 |---|---|---|---|---|
 | 1 | Mobile-number login (OTP or password) | Email + password only. `users` has no phone column | Unchanged | **Major** (M-C): phone column, OTP table, SMS provider, rate limits |
-| 2 | Visiting card: upload, read, save as contact, contacts list | Nothing. `/ocr/extract` reads invoice line items only. `contacts` exist, but only as children of customers/suppliers | Unchanged | **Major** (M-A); save target and Clairic decided |
+| 2 | Visiting card: upload, read, save as contact, contacts list | Nothing. `/ocr/extract` reads invoice line items only. `contacts` exist, but only as children of customers/suppliers | **Built** (M-A): `/captures` with a card kind (both sides in one capture), save as customer or supplier contact, lead or business contact, `/business-contacts` list | Real-photo test; not tried with the mobile app |
 | 3 | Reminders on WhatsApp, SMS, email | Email only (dunning, tax and secretarial reminder jobs) | Unchanged | **Major** (M-C): WhatsApp Business and SMS providers, templates, consent, opt-out |
-| 4 | Document capture: upload, status, extracted data, edit, validate, approve | Only `POST /ocr/extract` (synchronous, saves nothing) and `/attachments`. Plan exists: `DOCUMENT_CAPTURE_AND_EXTRACTION_PLAN.md` | Unchanged | **Major** (M-A) |
+| 4 | Document capture: upload, status, extracted data, edit, validate, approve | Only `POST /ocr/extract` (synchronous, saves nothing) and `/attachments`. Plan exists: `DOCUMENT_CAPTURE_AND_EXTRACTION_PLAN.md` | **Built** (M-A): upload (several pages per capture), inbox, edit, validate, approve into a draft invoice, retry; web screens under Capture | Real-photo test; retention period |
 | 5 | Push notifications and in-app alerts list | Nothing (email only) | **Built**: device registration, alerts list, unread count, mark read | Sending the push itself needs a provider decision (see 2.5); nothing creates alerts yet (needs the event list) |
 | 6 | Mobile-friendly session | Refresh token only in an httpOnly cookie | **Built**: refresh token in the body, per-device rate limit | None |
 | 7 | Edit and delete drafts | Create only | **Delete built** for 12 document types | **Edit** is its own piece (M-D) |
@@ -114,11 +114,11 @@ Each block is meant to be pasted into a fresh session on this repository. Read
 `docs/MOBILE_APP_DEVELOPER_GUIDE.md` first, and follow the repo's rules: new tables get
 `company_isolation` and `FORCE ROW LEVEL SECURITY` in the migration, new routes need
 `require_permission` (or an entry in `tests/unit/test_route_gating.py`), integration tests go in
-`backend/tests/integration`. The next free migration is `0136`.
+`backend/tests/integration`. The next free migration is `0141` (0136 to 0140 are taken).
 
 ### M-A. Document capture and visiting cards (items 2 and 4)
 
-> **Built 2026-12-23, uncommitted** (migration `0137`): see [DOCUMENT_CAPTURE_API.md](DOCUMENT_CAPTURE_API.md). Open: the real-photo bake-off, `CLAIRIC_VENDOR_APPROVED` (legal sign-off), card-image retention and the India-region question. The brief below is kept as written.
+> **Built 2026-12-23, uncommitted** (migrations `0137` and `0140`): see [DOCUMENT_CAPTURE_API.md](DOCUMENT_CAPTURE_API.md). Also built: the web screens (Capture, Business contacts), several pages or both sides of a card in one capture, a per-company on/off switch, a monthly cap, and an image-retention job (off until a period is set). Owner decisions: Cloudflare approved and images may leave India (2026-12-23). **Open:** the real-photo bake-off (Hindi cards, real invoices), the retention period, and a test with the mobile app. The brief below is kept as written.
 
 > Build the backend for document capture and visiting-card capture. Start from
 > `docs/DOCUMENT_CAPTURE_AND_EXTRACTION_PLAN.md` and `docs/OCR.md`; reuse `app/services/ocr.py`

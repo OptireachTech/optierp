@@ -11,11 +11,11 @@ import uuid
 from datetime import date, datetime, timezone
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings, get_settings
-from app.core.exceptions import ConflictError, NotFoundError, ValidationError
+from app.core.exceptions import ConflictError, NotFoundError, PermissionDeniedError, RateLimitedError, ValidationError
 from app.core.logging import get_logger
 from app.core.security import CurrentUser
 from app.models.attachments import Attachment
@@ -49,8 +49,25 @@ def _now() -> datetime:
 # --------------------------------------------------------------------------- upload
 
 
+async def _check_allowed(db: AsyncSession, company_id: uuid.UUID) -> None:
+    """The company's own switch, then its monthly allowance."""
+    from app.services.module_flags import get_module_flags  # noqa: PLC0415
+
+    if not (await get_module_flags(db, company_id)).get("document_capture", True):
+        raise PermissionDeniedError("Document capture is switched off for this company. An administrator can turn it on in Settings.")
+    limit = get_settings().capture_monthly_limit
+    if limit > 0:
+        now = _now()
+        month_start = datetime(now.year, now.month, 1, tzinfo=timezone.utc)
+        used = await db.scalar(select(func.count()).select_from(DocumentCapture).where(
+            DocumentCapture.company_id == company_id, DocumentCapture.creation >= month_start)) or 0
+        if used >= limit:
+            raise RateLimitedError(f"This company has used its {limit} captures for this month. It resets on the 1st.")
+
+
 async def create_capture(db: AsyncSession, payload: CaptureCreate, user: CurrentUser) -> DocumentCapture:
     assert user.company_id is not None
+    await _check_allowed(db, user.company_id)
     raw, mime = ocr.decode_upload(
         payload.content_base64, max_bytes=attachment_service.MAX_UPLOAD_BYTES,
         file_name=payload.file_name, mime_type=payload.content_type,
@@ -67,9 +84,27 @@ async def create_capture(db: AsyncSession, payload: CaptureCreate, user: Current
         ),
         user,
     )
+    extra_ids: list[str] = []
+    for page in payload.extra_pages:
+        _, page_mime = ocr.decode_upload(
+            page.content_base64, max_bytes=attachment_service.MAX_UPLOAD_BYTES,
+            file_name=page.file_name, mime_type=page.content_type,
+        )
+        if page_mime not in _ACCEPTED:
+            raise ValidationError("Every page must be a JPEG, PNG or WebP photo, or a PDF.", field="extra_pages",
+                                  code="capture_unsupported_type")
+        extra = await attachment_service.upload(
+            db,
+            AttachmentUploadIn(
+                file_name=page.file_name, content_base64=page.content_base64, content_type=page_mime,
+                reference_doctype=DOCTYPE, reference_id=capture_id, category=ATTACHMENT_CATEGORY,
+            ),
+            user,
+        )
+        extra_ids.append(str(extra.id))
     cap = DocumentCapture(
         id=capture_id, company_id=user.company_id, owner=user.id, modified_by=user.id,
-        attachment_id=att.id, kind=payload.kind, status="uploaded", file_name=payload.file_name,
+        attachment_id=att.id, extra_attachment_ids=extra_ids, kind=payload.kind, status="uploaded", file_name=payload.file_name,
         content_type=mime, file_sha256=att.sha256, reference_date=date.today(),
     )
     db.add(cap)
@@ -120,6 +155,11 @@ async def process_capture(
         if att is None:
             raise ValidationError("The stored file is missing.", code="capture_file_missing")
         doc = Document(await _load_bytes(att), cap.content_type, cap.file_name)
+        for extra_id in cap.extra_attachment_ids or []:
+            extra_att = await db.get(Attachment, uuid.UUID(extra_id))
+            if extra_att is None:
+                raise ValidationError("A stored page is missing.", code="capture_file_missing")
+            doc.extra.append(Document(await _load_bytes(extra_att), extra_att.content_type, extra_att.file_name))
     except ValidationError as exc:
         cap.status, cap.error, cap.finished_at = "failed", exc.detail, _now()
         await db.commit()
@@ -217,7 +257,8 @@ async def to_response(db: AsyncSession, cap: DocumentCapture, *, settings: Setti
     validation = ValidationOut.model_validate(cap.validation) if cap.validation else None
     return CaptureResponse(
         id=cap.id, kind=cap.kind, status=cap.status, file_name=cap.file_name, content_type=cap.content_type,
-        attachment_id=cap.attachment_id, reference_date=cap.reference_date, uploaded_by=cap.owner,
+        attachment_id=cap.attachment_id, page_count=1 + len(cap.extra_attachment_ids or []),
+        reference_date=cap.reference_date, uploaded_by=cap.owner,
         creation=cap.creation, modified=cap.modified, provider=cap.provider, error=cap.error, fields=fields,
         lines=list(data.get("lines") or []), uncertain_fields=[n for n, f in fields.items() if f.uncertain],
         warnings=list(data.get("warnings") or []), attempts=list(cap.attempts or []), validation=validation,

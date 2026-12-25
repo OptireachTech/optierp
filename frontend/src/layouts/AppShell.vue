@@ -84,6 +84,7 @@ const GLOBAL_NAV: WsNavGroup[] = [
       { label: "Accounting", to: "/accounting", icon: "📊" },
       { label: "Taxation", to: "/taxation", icon: "🧾" },
       { label: "Secretarial", to: "/secretarial", icon: "⚖" },
+      { label: "Capture", to: "/captures", icon: "📷" },
     ],
   },
   {
@@ -130,6 +131,7 @@ const filteredGlobalNav = computed<WsNavGroup[]>(() => {
       if (i.to === "/advisors" && o?.is_practice) return false;
       if (i.to === "/manufacturing" && !flags.flags.manufacturing) return false;
       if (i.to === "/taxation" && !flags.flags.taxation) return false;
+      if (i.to === "/captures" && flags.flags.document_capture === false) return false;
       // Module 13 is opt-in — most tenants keeping books here do not run their
       // own secretarial function, and an unused module in the nav is noise.
       if (i.to === "/secretarial" && !flags.flags.secretarial) return false;
@@ -140,7 +142,7 @@ const filteredGlobalNav = computed<WsNavGroup[]>(() => {
 
 const MODULE_KEYS = Object.keys(WORKSPACES);
 const GLOBAL_PREFIXES = [
-  "/companies", "/attachments", "/users", "/roles", "/settings", "/team", "/advisors", "/getting-started",
+  "/companies", "/attachments", "/captures", "/business-contacts", "/users", "/roles", "/settings", "/team", "/advisors", "/getting-started",
   "/platform",
 ];
 

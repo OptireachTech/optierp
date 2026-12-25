@@ -82,6 +82,52 @@ async def test_clairic_extractor_sends_images_reference_date_and_pdfs(monkeypatc
 
 
 @pytest.mark.asyncio
+async def test_both_sides_of_a_card_go_in_one_request_and_fill_each_others_blanks(monkeypatch):
+    seen = []
+
+    async def fake_run(body, settings):
+        seen.append(body)
+        # One reader pass over both photos: the answer is for the whole card.
+        return {"model": "clairic-27b", "answers": {
+            "name": {"type": "text", "value": "Asha Rao", "confidence": 0.97},
+            "address": {"type": "text", "value": "12 MG Road, Pune", "confidence": 0.9}}}
+
+    cfg = get_settings().model_copy(update={"clairic_account_id": "acc", "clairic_api_token": "tok", "clairic_vendor_approved": True})
+    monkeypatch.setattr(ai_gateway, "clairic_run", fake_run)
+    front = ex.Document(_png(), "image/png", "front.png", extra=[ex.Document(_png(), "image/png", "back.png")])
+    out = await ex.ClairicExtractor().extract(front, CARD, reference_date=REF, settings=cfg, ctx=CTX)
+    assert len(seen) == 1 and len(seen[0]["images"]) == 2
+    assert out.fields["address"].value == "12 MG Road, Pune"
+
+
+def test_photos_batch_up_to_the_cap_and_a_pdf_stands_alone():
+    class P:
+        def __init__(self, pdf=False):
+            self.is_pdf = pdf
+
+    pages = [P(), P(), P(), P(), P(), P(True), P()]
+    sizes = [len(b) for b in ex.request_batches(pages, 4)]
+    assert sizes == [4, 1, 1, 1]
+
+
+@pytest.mark.asyncio
+async def test_openai_reader_reads_each_file_and_merges(monkeypatch):
+    calls = []
+
+    async def one(self, doc, schema, **kw):
+        calls.append(doc.file_name)
+        value = "Asha Rao" if doc.file_name == "front.png" else None
+        address = None if doc.file_name == "front.png" else "12 MG Road"
+        return ex.Extraction({"name": ex.FieldResult(value, 0.9), "address": ex.FieldResult(address, 0.8)}, [], "openai")
+
+    monkeypatch.setattr(ex.OpenAIVisionExtractor, "_extract_one", one)
+    doc = ex.Document(b"x", "image/png", "front.png", extra=[ex.Document(b"y", "image/png", "back.png")])
+    out = await ex.OpenAIVisionExtractor().extract(doc, CARD, reference_date=REF, settings=get_settings(), ctx=CTX)
+    assert calls == ["front.png", "back.png"]
+    assert out.fields["name"].value == "Asha Rao" and out.fields["address"].value == "12 MG Road"
+
+
+@pytest.mark.asyncio
 async def test_clairic_is_refused_until_cloudflare_is_on_the_register(monkeypatch):
     cfg = get_settings().model_copy(update={"clairic_account_id": "acc", "clairic_api_token": "tok", "clairic_vendor_approved": False})
     extractor = ex.ClairicExtractor()

@@ -67,12 +67,18 @@ async def get_capture(capture_id: uuid.UUID, user: Read, db: Db) -> CaptureRespo
 
 
 @router.get("/{capture_id}/image", response_model=AttachmentDownloadResponse, summary="Short-lived link to the stored image")
-async def get_image(capture_id: uuid.UUID, user: Read, db: Db) -> AttachmentDownloadResponse:
+async def get_image(
+    capture_id: uuid.UUID, user: Read, db: Db,
+    page: Annotated[int, Query(ge=0, description="0 is the first file; 1, 2… are further pages (the back of a card)")] = 0,
+) -> AttachmentDownloadResponse:
     from app.models.attachments import Attachment  # noqa: PLC0415
 
     assert user.company_id is not None
     cap = await service.get_capture(db, capture_id, user.company_id)
-    att = await db.get(Attachment, cap.attachment_id) if cap.attachment_id else None
+    ids = [cap.attachment_id, *(uuid.UUID(i) for i in cap.extra_attachment_ids or [])]
+    if page >= len(ids):
+        raise NotFoundError("There is no such page")
+    att = await db.get(Attachment, ids[page]) if ids[page] else None
     if att is None or att.storage_backend != "s3" or not att.storage_ref:
         raise NotFoundError("The image is no longer stored")
     return AttachmentDownloadResponse(url=await storage.presigned_get_url(att.storage_ref, expires_in=_URL_TTL), expires_in=_URL_TTL)

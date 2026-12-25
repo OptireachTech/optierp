@@ -56,8 +56,10 @@ CARD = DocTypeSchema(
 )
 
 _INVOICE_FIELDS = (
-    FieldDef("party_name", "text", "Legal name of the OTHER party: the seller on a bill we received, "
-             "the buyer on an invoice we issued. Not the party printed as 'bill to' on a bill we received."),
+    FieldDef("party_name", "text", "Legal name of the OTHER party, never our own company. On a bill we received this is the "
+             "SELLER: the company that issued the document, whose name is in the letterhead at the top and who owns "
+             "the GSTIN printed beside it. It is never the company after 'Bill to', 'Buyer', 'Consignee' or 'Ship to'. "
+             "On an invoice we issued it is the buyer."),
     FieldDef("party_gstin", "text", "GSTIN of that other party (15 characters).", pattern=GSTIN_PATTERN),
     FieldDef("document_no", "text", "The invoice or bill number as printed."),
     FieldDef("document_date", "date", "The invoice or bill date."),

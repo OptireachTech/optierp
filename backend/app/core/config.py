@@ -156,12 +156,19 @@ class Settings(BaseSettings):
     clairic_max_image_bytes: int = 4 * 1024 * 1024  # per image, the provider's limit
     # Cloudflare as an AI vendor: approved by the owner on 2026-12-23 (plan section 5.1). Set false in an
     # environment to make the gateway refuse every Clairic call, so captures use the fallback reader.
-    # Still open: whether card images may leave India, and card-image retention.
+    # Sending card and document images outside India (Cloudflare chooses the region) was allowed by the
+    # owner on 2026-12-23. Retention is capture_unsaved_retention_days below.
     clairic_vendor_approved: bool = True
     capture_provider_order: str = "clairic,openai"  # tried in this order; unavailable ones are skipped
     capture_max_pdf_pages: int = 12
     # A field below this confidence is flagged "uncertain" so the app can highlight it.
     capture_low_confidence: float = 0.8
+    # Cost control: captures one company may upload per calendar month (UTC). 0 = no limit.
+    capture_monthly_limit: int = 0
+    # Privacy: a capture nobody saved (ready, failed or rejected) loses its stored images and what was read
+    # from them this many days after upload. 0 = keep them. A saved card or bill keeps its image on the
+    # contact or invoice, like any other attachment.
+    capture_unsaved_retention_days: int = 0
 
     @property
     def cors_origins(self) -> list[str]:

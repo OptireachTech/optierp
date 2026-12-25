@@ -37,9 +37,16 @@ class ExtractionFailed(Exception):
 
 @dataclass(slots=True)
 class Document:
+    """The main file, and any further pages of the same document (the back of a card, page 2 of a bill)."""
+
     raw: bytes
     content_type: str
     file_name: str
+    extra: list["Document"] = field(default_factory=list)
+
+    @property
+    def all_parts(self) -> list["Document"]:
+        return [self, *self.extra]
 
 
 @dataclass(slots=True)
@@ -194,6 +201,27 @@ def merge_extractions(parts: list[Extraction]) -> Extraction:
                       [w for p in parts for w in p.warnings])
 
 
+def request_batches(pages: list[Any], per_request: int) -> list[list[Any]]:
+    """Photos of one document go in one request, so the reader sees both sides of a card together
+    (up to the per-request cap); a PDF run is a request of its own."""
+    batches: list[list[Any]] = []
+    images: list[Any] = []
+    for pg in pages:
+        if pg.is_pdf:
+            if images:  # keep the pages in the order they were given
+                batches.append(images)
+                images = []
+            batches.append([pg])
+            continue
+        images.append(pg)
+        if len(images) >= max(1, per_request):
+            batches.append(images)
+            images = []
+    if images:
+        batches.append(images)
+    return batches
+
+
 class ClairicExtractor:
     name = "clairic"
 
@@ -212,18 +240,20 @@ class ClairicExtractor:
                 vendor="cloudflare", sensitivity=schema.sensitivity, doctype="Document Capture",
                 document_id=ctx.capture_id, user_id=ctx.user_id, company_id=ctx.company_id, settings=settings,
             )
-            pages = await asyncio.to_thread(
-                prepare_pages, doc.raw, doc.content_type,
-                pages_per_request=settings.clairic_max_pages_per_request,
-                max_pdf_pages=settings.capture_max_pdf_pages, max_bytes=settings.clairic_max_image_bytes,
-            )
+            pages = []
+            for part in doc.all_parts:
+                pages += await asyncio.to_thread(
+                    prepare_pages, part.raw, part.content_type,
+                    pages_per_request=settings.clairic_max_pages_per_request,
+                    max_pdf_pages=settings.capture_max_pdf_pages, max_bytes=settings.clairic_max_image_bytes,
+                )
             fields = clairic_fields(schema)
             parts: list[Extraction] = []
-            for page in pages:
-                media = {"content_type": page.content_type, "base64": base64.b64encode(page.data).decode("ascii")}
+            for batch in request_batches(pages, settings.clairic_max_pages_per_request):
+                media = [{"content_type": pg.content_type, "base64": base64.b64encode(pg.data).decode("ascii")} for pg in batch]
                 body: dict[str, Any] = {
                     "fields": fields, "reference_date": reference_date.isoformat(),
-                    "documents" if page.is_pdf else "images": [media],
+                    "documents" if batch[0].is_pdf else "images": media,
                 }
                 parts.append(parse_clairic(await ai_gateway.clairic_run(body, settings), schema))
         except (ai_gateway.AIGatewayRefusedError, ai_gateway.ClairicError) as exc:
@@ -262,6 +292,16 @@ class OpenAIVisionExtractor:
         return None if ocr.ocr_status(settings).configured else "OCR_API_KEY is not set"
 
     async def extract(
+        self, doc: Document, schema: DocTypeSchema, *, reference_date: date, settings: Settings, ctx: CallContext
+    ) -> Extraction:
+        """One call per file (the chat API takes one image here); the answers are merged like pages of a PDF."""
+        parts = [
+            await self._extract_one(part, schema, reference_date=reference_date, settings=settings, ctx=ctx)
+            for part in doc.all_parts
+        ]
+        return merge_extractions(parts)
+
+    async def _extract_one(
         self, doc: Document, schema: DocTypeSchema, *, reference_date: date, settings: Settings, ctx: CallContext
     ) -> Extraction:
         try:

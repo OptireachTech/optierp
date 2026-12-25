@@ -72,6 +72,8 @@ export const ROUTE_DOCTYPES: Record<string, [string, string]> = {
   "users": ["User", "read"],
   "roles": ["Role", "read"],
   "attachments": ["Attachment", "read"],
+  "captures": ["Document Capture", "read"],
+  "business-contacts": ["Business Contact", "read"],
 };
 
 // Some list segments differ from the API path they call (the frontend's /bom lists GET /boms).

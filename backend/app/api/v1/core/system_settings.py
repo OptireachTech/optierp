@@ -23,12 +23,14 @@ class ModuleFlags(BaseModel):
     # Module 13 is opt-in: most tenants keeping books here do not run their own
     # secretarial function, and an unused module in the nav is noise.
     secretarial: bool = False
+    document_capture: bool = True
 
 
 class ModuleFlagsUpdate(BaseModel):
     manufacturing: bool | None = None
     taxation: bool | None = None
     secretarial: bool | None = None
+    document_capture: bool | None = None
 
 
 @router.get(

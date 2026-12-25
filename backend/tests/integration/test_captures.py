@@ -124,6 +124,36 @@ async def test_upload_returns_at_once_and_reading_happens_in_the_background(ctx)
     assert img.status_code == 200 and img.json()["url"].startswith("http")
 
 
+async def test_both_sides_of_a_card_are_one_capture_with_two_stored_pages(ctx):
+    client, company, headers = ctx
+    Script.result = card()
+    r = await client.post(f"{API}/captures", json={
+        "kind": "card", "file_name": "front.png", "content_type": "image/png", "content_base64": _png(1),
+        "extra_pages": [{"file_name": "back.png", "content_type": "image/png", "content_base64": _png(2)}],
+    }, headers=headers)
+    assert r.status_code == 201 and r.json()["page_count"] == 2
+    await background.drain()
+    cap = await get(client, headers, r.json()["id"])
+    assert cap["status"] == "ready" and cap["page_count"] == 2
+    for page in (0, 1):
+        img = await client.get(f"{API}/captures/{cap['id']}/image", params={"page": page}, headers=headers)
+        assert img.status_code == 200
+    assert (await client.get(f"{API}/captures/{cap['id']}/image", params={"page": 2}, headers=headers)).status_code == 404
+    bad = await client.post(f"{API}/captures", json={
+        "kind": "card", "file_name": "front.png", "content_type": "image/png", "content_base64": _png(3),
+        "extra_pages": [{"file_name": "x.txt", "content_type": "text/plain", "content_base64": base64.b64encode(b"hi").decode()}],
+    }, headers=headers)
+    assert bad.status_code == 422
+    # saving the card moves both pages to the contact
+    saved = await client.post(f"{API}/captures/{cap['id']}/save-contact", json={"save_as": "lead"},
+                              headers={**headers, "Idempotency-Key": str(uuid.uuid4())})
+    assert saved.status_code == 200, saved.text
+    async with tenant_session(company["id"]) as db:
+        rows = (await db.execute(select(Attachment.reference_doctype).where(
+            Attachment.reference_id == uuid.UUID(saved.json()["contact_id"])))).scalars().all()
+    assert len(rows) == 2
+
+
 async def test_unsupported_file_and_empty_upload_are_refused(ctx):
     client, _, headers = ctx
     r = await client.post(f"{API}/captures", json={"kind": "card", "file_name": "a.txt", "content_type": "text/plain",
@@ -395,3 +425,79 @@ async def test_a_user_without_capture_rights_is_refused(ctx):
     assert (await client.get(f"{API}/business-contacts", headers=h)).status_code == 403
     assert (await client.post(f"{API}/captures", json={"kind": "card", "file_name": "a.png", "content_base64": _png()}, headers=h)).status_code == 403
     _ = Attachment
+
+
+# ------------------------------------------------------------------------------ switches, limits, retention
+
+
+async def test_a_company_can_switch_capture_off_and_cap_its_month(ctx, monkeypatch):
+    from app.core.config import get_settings
+
+    client, _, headers = ctx
+    Script.result = card()
+    body = {"kind": "card", "file_name": "c.png", "content_type": "image/png", "content_base64": _png()}
+    off = await client.put(f"{API}/settings/module-flags", json={"document_capture": False}, headers=headers)
+    assert off.status_code == 200 and off.json()["document_capture"] is False
+    refused = await client.post(f"{API}/captures", json=body, headers=headers)
+    assert refused.status_code == 403 and "switched off" in refused.json()["detail"]
+    await client.put(f"{API}/settings/module-flags", json={"document_capture": True}, headers=headers)
+
+    monkeypatch.setattr(get_settings(), "capture_monthly_limit", 2)
+    for tag in (1, 2):
+        ok = await client.post(f"{API}/captures", json={**body, "content_base64": _png(tag)}, headers=headers)
+        assert ok.status_code == 201
+    over = await client.post(f"{API}/captures", json={**body, "content_base64": _png(3)}, headers=headers)
+    assert over.status_code == 429 and "this month" in over.json()["detail"]
+
+
+async def test_an_interrupted_approval_is_finished_not_repeated(ctx):
+    client, company, headers = ctx
+    sup = await supplier(client, headers, "Recover Traders", tax_id="27AAPFU0939F1ZV")
+    Script.result = bill(party="Recover Traders", gstin="27AAPFU0939F1ZV", no="R-1")
+    cap = await upload(client, headers, "purchase_invoice")
+    first = await client.post(f"{API}/captures/{cap['id']}/approve", json={}, headers=headers)
+    assert first.status_code == 200, first.text
+    doc_id = first.json()["document_id"]
+    # What a crash after the draft was committed, but before the capture was marked, leaves behind.
+    from app.models.capture import DocumentCapture
+
+    async with tenant_session(company["id"]) as db:
+        row = await db.get(DocumentCapture, uuid.UUID(cap["id"]))
+        row.status, row.target_doctype, row.target_id, row.approved_at = "ready", None, None, None
+        await db.commit()
+    again = await client.post(f"{API}/captures/{cap['id']}/approve", json={}, headers=headers)
+    assert again.status_code == 200, again.text
+    assert again.json()["document_id"] == doc_id and again.json()["capture"]["status"] == "approved"
+    invoices = (await client.get(f"{API}/purchase-invoices", params={"page_size": 100}, headers=headers)).json()
+    assert sum(1 for i in invoices["items"] if i.get("supplier_name") == sup["supplier_name"]) == 1
+
+
+async def test_unsaved_captures_lose_their_images_after_the_retention_period(ctx, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    from app.core.config import get_settings
+    from app.models.capture import DocumentCapture
+    from app.services.capture import retention
+
+    client, company, headers = ctx
+    Script.result = card()
+    stale = await upload(client, headers, "card", tag=1)
+    saved = await upload(client, headers, "card", tag=2)
+    kept = await client.post(f"{API}/captures/{saved['id']}/save-contact", json={"save_as": "lead"},
+                             headers={**headers, "Idempotency-Key": str(uuid.uuid4())})
+    assert kept.status_code == 200, kept.text
+    fresh = await upload(client, headers, "card", tag=3)
+    async with tenant_session(company["id"]) as db:
+        for cid in (stale["id"], saved["id"]):
+            (await db.get(DocumentCapture, uuid.UUID(cid))).creation = datetime.now(timezone.utc) - timedelta(days=40)
+        await db.commit()
+    settings = get_settings()
+    monkeypatch.setattr(settings, "capture_unsaved_retention_days", 0)
+    assert await retention.purge_unsaved_captures(settings=settings) == 0  # off by default
+    monkeypatch.setattr(settings, "capture_unsaved_retention_days", 30)
+    assert await retention.purge_unsaved_captures(settings=settings) == 1
+    gone = await get(client, headers, stale["id"])
+    assert gone["status"] == "rejected" and gone["fields"] == {} and gone["attachment_id"] is None
+    assert (await client.get(f"{API}/captures/{stale['id']}/image", headers=headers)).status_code == 404
+    assert (await get(client, headers, saved["id"]))["status"] == "approved"  # saved: untouched
+    assert (await get(client, headers, fresh["id"]))["status"] == "ready"  # recent: untouched

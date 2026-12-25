@@ -7,11 +7,12 @@ export interface ModuleFlags {
   manufacturing: boolean;
   taxation: boolean;
   secretarial: boolean;
+  document_capture: boolean;
 }
 
 export const useModuleFlagsStore = defineStore("moduleFlags", {
   state: (): { flags: ModuleFlags; loaded: boolean } => ({
-    flags: { manufacturing: true, taxation: true, secretarial: false },
+    flags: { manufacturing: true, taxation: true, secretarial: false, document_capture: true },
     loaded: false,
   }),
   actions: {
@@ -19,7 +20,7 @@ export const useModuleFlagsStore = defineStore("moduleFlags", {
       try {
         this.flags = (await api.get<ModuleFlags>("/settings/module-flags")).data;
       } catch {
-        this.flags = { manufacturing: true, taxation: true, secretarial: false };
+        this.flags = { manufacturing: true, taxation: true, secretarial: false, document_capture: true };
       } finally {
         this.loaded = true;
       }
@@ -32,6 +33,11 @@ export const useModuleFlagsStore = defineStore("moduleFlags", {
     async setTaxation(enabled: boolean): Promise<void> {
       this.flags = (
         await api.put<ModuleFlags>("/settings/module-flags", { taxation: enabled })
+      ).data;
+    },
+    async setDocumentCapture(enabled: boolean): Promise<void> {
+      this.flags = (
+        await api.put<ModuleFlags>("/settings/module-flags", { document_capture: enabled })
       ).data;
     },
     async setSecretarial(enabled: boolean): Promise<void> {

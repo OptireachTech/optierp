@@ -188,6 +188,9 @@ async def save_contact(db: AsyncSession, cap: DocumentCapture, body: ContactSave
     cap.party_id, cap.approved_at, cap.modified_by = party_id, datetime.now(timezone.utc), user.id
     if cap.attachment_id and (att := await db.get(Attachment, cap.attachment_id)) is not None:
         att.reference_doctype, att.reference_id = doctype, row.id  # the card image opens from the contact
+    for extra_id in cap.extra_attachment_ids or []:
+        if (extra_att := await db.get(Attachment, uuid.UUID(extra_id))) is not None:
+            extra_att.reference_doctype, extra_att.reference_id = doctype, row.id
     await log_audit(db, doctype=service.DOCTYPE, document_id=cap.id, action="UPDATE", user_id=user.id, company_id=user.company_id,
                     data_after={"status": "approved", "saved_as": body.save_as, "target_id": str(row.id)})
     await db.commit()

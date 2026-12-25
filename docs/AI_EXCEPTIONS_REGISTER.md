@@ -27,3 +27,5 @@ vendor paperwork, not the technical control. Fill in once confirmed.
 §5) — still needed, still the smallest exception that does the job.
 
 **2026-12-23:** the owner approved Cloudflare Workers AI (Clairic) as an AI vendor for document capture and visiting cards. It is recorded by the `CLAIRIC_VENDOR_APPROVED` setting (default true), not by `APPROVED_AI_VENDORS`. The Clairic call lives in `ai_gateway.py`, so it needs no exception here. Open: card images leaving India, and card-image retention.
+
+**2026-12-23 (later):** the owner also allowed card and document images to leave India for Cloudflare's reading service (Cloudflare chooses the region). Each company can switch Document Capture off in Settings; `CAPTURE_MONTHLY_LIMIT` and `CAPTURE_UNSAVED_RETENTION_DAYS` are the cost and retention controls (both default to off). The retention period is still to be set by the owner.

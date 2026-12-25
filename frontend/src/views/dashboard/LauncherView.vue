@@ -34,6 +34,7 @@ const ALL_TILES: Tile[] = [
   { label: "Assets", to: "/assets", icon: "🏗", module: "assets" },
   { label: "Secretarial", to: "/secretarial", icon: "⚖", flag: "secretarial", module: "secretarial" },
   { label: "Data Migration", to: "/data-migration", icon: "⇥", module: "data_migration" },
+  { label: "Capture", to: "/captures", icon: "📷", flag: "document_capture" },
   { label: "Setup", to: "/companies", icon: "⚙" },
   { label: "Reports", to: "/reports", icon: "📈" },
 ];
@@ -45,6 +46,7 @@ const BUSINESS_MODULES = ["selling", "buying", "stock", "manufacturing", "accoun
 function allowed(t: Tile): boolean {
   if (t.module) return access.showsModule(t.module);
   if (t.to === "/companies") return access.isOwner || ["/users", "/roles", "/attachments"].some((p) => access.canOpen(p));
+  if (t.to === "/captures") return access.canOpen("/captures");
   if (t.to === "/reports") return BUSINESS_MODULES.some((m) => access.showsModule(m));
   return true;
 }

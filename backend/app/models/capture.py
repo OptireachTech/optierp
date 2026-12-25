@@ -35,6 +35,8 @@ class DocumentCapture(Base, DocumentMixin, CompanyScopedMixin):
     attachment_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("attachments.id", ondelete="SET NULL")
     )
+    # Further pages of the same document (the back of a card, page 2 of a bill), as attachment ids in order.
+    extra_attachment_ids: Mapped[list] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
     kind: Mapped[str] = mapped_column(String(30), nullable=False)
     status: Mapped[str] = mapped_column(String(20), nullable=False, server_default=text("'uploaded'"))
     file_name: Mapped[str] = mapped_column(String(255), nullable=False)

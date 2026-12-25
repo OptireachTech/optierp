@@ -20,6 +20,9 @@ MODULE_FLAGS_DEFAULTS: dict[str, bool] = {
     # Module 13 is opt-in: most tenants keeping books here do not run their own
     # secretarial function, and an unused module in the nav is noise.
     "secretarial": False,
+    # Document capture (photographed cards and bills, read by an outside AI service). On by default;
+    # a company that does not want its documents leaving the system turns it off in Settings.
+    "document_capture": True,
 }
 
 

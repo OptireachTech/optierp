@@ -11,6 +11,7 @@ const { nextName, loading, error, preview } = useNamingSeries();
 
 const flags = useModuleFlagsStore();
 const secretarialOn = ref(false);
+const captureOn = ref(true);
 const flagsNotice = ref<string | null>(null);
 const flagsError = ref<ErrorEnvelope | null>(null);
 const flagsSaving = ref(false);
@@ -18,6 +19,7 @@ const flagsSaving = ref(false);
 onMounted(async () => {
   await flags.load();
   secretarialOn.value = flags.flags.secretarial === true;
+  captureOn.value = flags.flags.document_capture !== false;
 });
 
 async function saveSecretarialFlag(): Promise<void> {
@@ -26,9 +28,8 @@ async function saveSecretarialFlag(): Promise<void> {
   flagsError.value = null;
   try {
     await flags.setSecretarial(secretarialOn.value);
-    flagsNotice.value = secretarialOn.value
-      ? "Secretarial is on. It now appears on Home and in the sidebar."
-      : "Secretarial is off. It is hidden from Home and the sidebar.";
+    await flags.setDocumentCapture(captureOn.value);
+    flagsNotice.value = "Saved. Home and the sidebar follow these switches.";
   } catch (e) {
     flagsError.value = e as ErrorEnvelope;
   } finally {
@@ -55,6 +56,16 @@ async function saveSecretarialFlag(): Promise<void> {
       <label class="mt-3 flex items-center gap-3 text-sm text-gray-800">
         <input v-model="secretarialOn" type="checkbox" class="rounded border-gray-300" />
         Enable Secretarial &amp; Compliance
+      </label>
+      <label class="mt-3 flex items-start gap-3 text-sm text-gray-800">
+        <input v-model="captureOn" type="checkbox" class="mt-0.5 rounded border-gray-300" data-testid="capture-flag" />
+        <span>
+          Enable Document Capture
+          <span class="block text-xs text-gray-500">
+            Photographed visiting cards and bills are sent to an outside AI reading service. Turn this off if
+            this company does not want that.
+          </span>
+        </span>
       </label>
       <div class="mt-4 flex justify-end">
         <button type="button" class="btn-primary" :disabled="flagsSaving" @click="saveSecretarialFlag">

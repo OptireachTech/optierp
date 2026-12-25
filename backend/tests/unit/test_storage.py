@@ -45,6 +45,10 @@ def _no_real_object_storage_configured():
     for k in keys:
         os.environ.pop(k, None)
     get_settings.cache_clear()
+    # A developer who runs MinIO keeps the endpoint in a local .env, which the settings read as well.
+    fresh = get_settings()
+    fresh.object_storage_endpoint_url = None
+    fresh.object_storage_public_endpoint_url = None
     try:
         yield
     finally:

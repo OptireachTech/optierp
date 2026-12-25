@@ -19,10 +19,11 @@ from app.core.exceptions import ConflictError, PermissionDeniedError, Validation
 from app.core.gst_states import gstin_problem
 from app.core.permissions import has_permission
 from app.core.security import CurrentUser
-from app.models.accounts.invoicing import PurchaseInvoice
+from app.models.accounts.invoicing import PurchaseInvoice, SalesInvoice
 from app.models.attachments import Attachment
 from app.models.buying import Supplier
 from app.models.capture import DocumentCapture
+from app.models.core import Company
 from app.models.selling import Customer
 from app.schemas.accounts.common import InvoiceItemIn
 from app.schemas.accounts.invoicing import PurchaseInvoiceCreate, SalesInvoiceCreate
@@ -99,10 +100,22 @@ async def after_extraction(db: AsyncSession, cap: DocumentCapture, extracted: di
 
 # --------------------------------------------------------------------------- review
 
+def _norm(name: str | None) -> str:
+    return re.sub(r"[^a-z0-9]", "", (name or "").lower())
+
+
+async def _is_own_company(db: AsyncSession, cap: DocumentCapture, name: str | None) -> bool:
+    """The other party on a bill can never be our own company. Readers sometimes pick the 'bill to' name."""
+    own = await db.scalar(select(Company.company_name).where(Company.id == cap.company_id))
+    return bool(name) and _norm(own) == _norm(name)
+
+
 
 async def review(db: AsyncSession, cap: DocumentCapture) -> InvoiceReview:
     party_type = "supplier" if cap.kind == "purchase_invoice" else "customer"
     name = _fv(cap, "party_name")
+    if await _is_own_company(db, cap, name):
+        name = None  # never offer to create our own company as the supplier or customer
     hints = await parties.candidates(db, cap.company_id, party_type, name=name, gstin=_fv(cap, "party_gstin"))
     twin = None
     if cap.file_sha256:
@@ -128,6 +141,11 @@ async def run_checks(db: AsyncSession, cap: DocumentCapture) -> list[CheckOut]:
     lines = (cap.extracted or {}).get("lines") or []
 
     # Party
+    if await _is_own_company(db, cap, _fv(cap, "party_name")):
+        who = "seller" if party_type == "supplier" else "buyer"
+        checks.append(_check(
+            "party_is_us", "fail",
+            f"The name read as the {who} is your own company. Correct the party to the {who}'s name.", "party_name"))
     party = None
     if cap.party_id:
         party = await db.get(Supplier if party_type == "supplier" else Customer, cap.party_id)
@@ -281,8 +299,12 @@ async def approve(db: AsyncSession, cap: DocumentCapture, body: CaptureApprove, 
     elif body.create_party and cap.party_id is None:
         cap.party_id = await _create_party(db, cap, schema.party, user)
         party_created = True
-    result = await validate(db, cap)
-    if not result.ok:
+    marker = f"[capture {cap.id}]"  # lets a crashed approval be recognised and finished, never repeated
+    model = PurchaseInvoice if cap.kind == "purchase_invoice" else SalesInvoice
+    doc = await db.scalar(select(model).where(model.company_id == user.company_id, model.remarks.like(f"%{marker}"))
+                          .order_by(model.creation).limit(1))
+    result = await validate(db, cap) if doc is None else None  # a draft already made would trip its own duplicate check
+    if result is not None and not result.ok:
         await db.rollback()  # drops a party created a moment ago: nothing is half done
         raise ValidationError("; ".join(c.message for c in result.checks if c.status == "fail"),
                               code="ERR_CAPTURE_INVALID")
@@ -296,9 +318,11 @@ async def approve(db: AsyncSession, cap: DocumentCapture, body: CaptureApprove, 
         pass
     posting = body.posting_date or doc_date or cap.reference_date
     number = (_fv(cap, "document_no") or "").strip() or None
-    remarks = f"Captured from {cap.file_name}" + (f" (document no. {number})" if number else "")
+    remarks = f"Captured from {cap.file_name}" + (f" (document no. {number})" if number else "") + f" {marker}"
     try:
-        if cap.kind == "purchase_invoice":
+        if doc is not None:
+            pass  # the draft was made by an approval that died before it could mark the capture
+        elif cap.kind == "purchase_invoice":
             doc = await create_purchase_invoice(db, PurchaseInvoiceCreate(
                 supplier_id=cap.party_id, posting_date=posting, bill_no=number, bill_date=doc_date,
                 remarks=remarks, items=_items(cap, item_ids)), user)
@@ -314,6 +338,9 @@ async def approve(db: AsyncSession, cap: DocumentCapture, body: CaptureApprove, 
     cap.approved_at, cap.modified_by = datetime.now(timezone.utc), user.id
     if cap.attachment_id and (att := await db.get(Attachment, cap.attachment_id)) is not None:
         att.reference_doctype, att.reference_id = schema.target_doctype, doc.id  # the scan opens from the invoice
+    for extra_id in cap.extra_attachment_ids or []:
+        if (extra_att := await db.get(Attachment, uuid.UUID(extra_id))) is not None:
+            extra_att.reference_doctype, extra_att.reference_id = schema.target_doctype, doc.id
     await log_audit(db, doctype=DOCTYPE, document_id=cap.id, action="UPDATE", user_id=user.id, company_id=user.company_id,
                     data_after={"status": "approved", "target_doctype": schema.target_doctype, "target_id": str(doc.id)})
     await db.commit()

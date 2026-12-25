@@ -38,6 +38,8 @@ SCHEDULED_JOBS: list[dict[str, Any]] = [
     {"func": "app.jobs.migration_reaper.run_reaper", "trigger": "interval", "minutes": 10},
     # Same for document captures stuck in uploaded / processing.
     {"func": "app.jobs.capture_reaper.run_reaper", "trigger": "interval", "minutes": 10},
+    # Remove the images of captures nobody saved, once CAPTURE_UNSAVED_RETENTION_DAYS is set (0 = keep).
+    {"func": "app.jobs.capture_retention.run_retention", "trigger": "cron", "hour": 3, "minute": 30},
 ]
 
 scheduler = AsyncIOScheduler()

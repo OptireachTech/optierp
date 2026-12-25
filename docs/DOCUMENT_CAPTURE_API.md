@@ -48,6 +48,8 @@ zero retention off.
 | `CAPTURE_PROVIDER_ORDER` | `clairic,openai` | |
 | `CAPTURE_MAX_PDF_PAGES` | `12` | Longer PDFs are refused; shorter ones are sent in runs of at most N pages and merged |
 | `CAPTURE_LOW_CONFIDENCE` | `0.8` | Below this a value is flagged `uncertain` |
+| `CAPTURE_MONTHLY_LIMIT` | `0` | Captures one company may upload per calendar month (UTC); the next upload gets 429. `0` = no limit |
+| `CAPTURE_UNSAVED_RETENTION_DAYS` | `0` | A capture nobody saved (ready, failed or rejected) loses its stored images and what was read this many days after upload, via the daily 03:30 job. `0` = keep. Saved cards and bills are not touched |
 
 ## 3. Endpoints
 
@@ -149,14 +151,32 @@ phone or email already exists; resend with `allow_duplicate: true` to keep both.
   unverified and Clairic's results should be checked by eye. The fallback reader works without it.
 - **Response envelope.** The model page does not show whether the REST reply is wrapped in
   `{"result": ...}`; the client accepts both. Confirm with one real call.
-- **Owner decisions still open (vendor approval is given):** whether card images may leave India (Cloudflare picks the region;
-  not selectable), and how long the stored card image is kept. No retention job exists yet.
-- **Per-tenant opt-in and monthly call cap** (plan section 5.3) are not built; the gate is the
-  environment-wide `CLAIRIC_VENDOR_APPROVED`.
+- **Decided by the owner, 2026-12-23:** Cloudflare is an approved vendor and card and document images may leave India
+  (Cloudflare picks the region). **Still to decide:** the retention period. The mechanism is built and off
+  (`CAPTURE_UNSAVED_RETENTION_DAYS`); the period for an image that has been saved to a contact or invoice is the
+  attachment's, kept until that record is deleted.
+- **Per-company switch and monthly cap are built.** Settings has an "Enable Document Capture" switch per company
+  (`PUT /settings/module-flags {"document_capture": false}`; default on; uploads then get 403 and the menu entry and
+  Home tile disappear). `CAPTURE_MONTHLY_LIMIT` caps uploads per company. Access to the screens is still granted by role.
 - **No classify step:** the uploader names the kind.
 - Cheques, quotations, POs, expense receipts and KYC documents are later kinds (one entry each in
   `app/services/capture/schemas.py`).
-- If the server dies between creating a draft and marking the capture approved, the capture stays
-  `ready`; approving again is stopped by the duplicate-bill check (purchases). Sales invoice copies have
-  no such check.
-- `azure` as `OCR_PROVIDER` is refused by the gateway for captures (it is not on the vendor register).
+- **A crash between creating the draft and marking the capture approved is recovered.** Every draft carries
+  `[capture <id>]` in its remarks; approving again finds that draft, links it and marks the capture approved, and
+  never creates a second one (purchase bills and sales invoice copies alike).
+- `azure` as `OCR_PROVIDER` is refused by the gateway for captures: Azure is not on the vendor register, and approving it is a vendor decision like Cloudflare's was.
+
+## Trying it by hand
+
+1. `docker compose up -d minio` (S3 for the stored images) and the `OBJECT_STORAGE_*` lines in `backend/.env`
+   (see `.env.example`). Alembic must be at 0137 or later. Restart the backend after editing `.env`.
+2. `CLAIRIC_ACCOUNT_ID` and `CLAIRIC_API_TOKEN` in `backend/.env`.
+3. From `backend/`: `python -m scripts.capture_try card.jpg --email <user> --password <pw>`. It uploads, waits,
+   prints each field with its confidence (`<-- check` marks the uncertain ones) and the review choices. Add
+   `--save-as business_contact` to confirm the save, or `--kind purchase_invoice --approve` for a bill.
+4. The same calls are in Swagger at `/docs`: log in, press Authorize, then use `/captures`.
+   `provider: clairic` in the result means Clairic read it; `openai` means it fell back.
+
+## The screens
+
+Sidebar **Capture** (/captures): upload, inbox, review at /captures/:id; **Business contacts** at /business-contacts. Source in rontend/src/views/capture/.

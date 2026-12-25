@@ -182,6 +182,9 @@ const routes: RouteRecordRaw[] = [
         component: () => import("@/views/core/CompanyFormView.vue"),
         props: true,
       },
+      { path: "captures", name: "captures", component: () => import("@/views/capture/CaptureInboxView.vue") },
+      { path: "captures/:id", name: "capture-review", component: () => import("@/views/capture/CaptureReviewView.vue") },
+      { path: "business-contacts", name: "business-contacts", component: () => import("@/views/capture/BusinessContactsView.vue") },
       {
         path: "attachments",
         name: "attachments",

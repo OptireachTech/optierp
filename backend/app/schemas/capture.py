@@ -101,11 +101,21 @@ class ContactListItem(BaseModel):
 # --- captures ----------------------------------------------------------------------------------
 
 
+class CapturePage(BaseModel):
+    """A further page of the same document: the back of a card, page 2 of a bill."""
+
+    file_name: str = Field(min_length=1, max_length=255)
+    content_base64: str
+    content_type: str = Field(default="application/octet-stream", max_length=120)
+
+
 class CaptureCreate(BaseModel):
     kind: CaptureKind
     file_name: str = Field(min_length=1, max_length=255)
     content_base64: str
     content_type: str = Field(default="application/octet-stream", max_length=120)
+    # Other photos of the SAME document, read together with the first (a card printed on both sides).
+    extra_pages: list[CapturePage] = Field(default_factory=list, max_length=5)
 
 
 class CapturePatch(BaseModel):
@@ -180,6 +190,7 @@ class CaptureResponse(BaseModel):
     file_name: str
     content_type: str
     attachment_id: uuid.UUID | None
+    page_count: int = 1  # the first file plus any further pages; GET /captures/{id}/image?page=N
     reference_date: date
     uploaded_by: uuid.UUID | None
     creation: datetime
