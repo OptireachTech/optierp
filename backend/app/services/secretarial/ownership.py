@@ -97,6 +97,16 @@ _NEVER_MOVE: dict[str, str] = {
     # its onboarding checklist and tie-outs. After hand-over its entity link points at a
     # row the firm can no longer read, which is accurate: the firm no longer holds it.
     "practice_clients": "the firm's onboarding record about the client",
+    # Client request lists (workbench plan 2.5): the firm's working papers, like its tasks. What
+    # was accepted has already landed in the entity's records (its files and figures) and moves
+    # with them.
+    "secretarial_client_requests": "the firm's request lists to the client",
+    # Secretarial audit (workbench plan 3.1): the auditor's working papers. The signed report is a
+    # document of the entity and moves with it.
+    "secretarial_audits": "the auditor's working papers",
+    # Fees (workbench plan 3.3): what the firm charges the client, invoiced in the firm's own books.
+    # Time entries hang off tasks, which already stay.
+    "secretarial_fees": "the firm's charges to the client",
 }
 
 # Not walked as part of the graph, but handled explicitly below.

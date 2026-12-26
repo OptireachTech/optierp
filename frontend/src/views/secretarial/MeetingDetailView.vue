@@ -10,11 +10,16 @@ import { RouterLink } from "vue-router";
 import { api, downloadFile, openPdf } from "@/api/client";
 import type { ErrorEnvelope, ListResponse } from "@/types/core";
 import type {
+  AgendaDissent,
+  AgendaInterest,
   AgendaItem,
+  AgendaVotes,
   Appointment,
   Attendance,
   CirculationComment,
   CirculationRecipient,
+  LibraryEntry,
+  LibraryListing,
   Meeting,
   SecretarialDocument,
 } from "@/types/secretarial";
@@ -36,8 +41,99 @@ const loading = ref(true);
 const error = ref<ErrorEnvelope | null>(null);
 const busy = ref("");
 
-// Draft rows the user is editing; only written back when they press Save.
-const draftAgenda = ref<{ title: string; body: string; resolution_text: string; source: string; circular_id: string | null }[]>([]);
+// Draft rows the user is editing; only written back when they press Save. Every field the server
+// keeps is carried, because saving replaces the whole agenda: a field left out here is lost.
+interface DraftRow {
+  title: string;
+  body: string;
+  resolution_text: string;
+  resolution_kind: string;
+  business: string;
+  explanatory_statement: string;
+  source: string;
+  pack_code: string | null;
+  circular_id: string | null;
+  is_passed: boolean | null;
+  outcome: string;
+  interests: AgendaInterest[];
+  dissents: AgendaDissent[];
+  votes: AgendaVotes | null;
+}
+const draftAgenda = ref<DraftRow[]>([]);
+const VOTING_METHODS: { value: AgendaVotes["method"]; label: string }[] = [
+  { value: "show_of_hands", label: "Show of hands" },
+  { value: "poll", label: "Poll" },
+  { value: "e_voting", label: "Remote e-voting" },
+  { value: "e_voting_and_poll", label: "E-voting and voting at the meeting" },
+  { value: "postal_ballot", label: "Postal ballot" },
+];
+
+function toggleVotes(row: DraftRow): void {
+  row.votes = row.votes ? null : { method: "show_of_hands", votes_for: 0, votes_against: 0, invalid: 0 };
+}
+
+// The papers a general meeting's template (version 3) adds to the notice, minutes and attendance.
+const PAPERS: { value: string; label: string }[] = [
+  { value: "proxy_form", label: "Proxy form (MGT-11)" },
+  { value: "attendance_slip", label: "Attendance slip" },
+  { value: "route_map", label: "Route map" },
+  { value: "evoting_notes", label: "E-voting notes (r.20)" },
+  { value: "vc_notes", label: "Video-conference notes" },
+  { value: "scrutinizer_report", label: "Scrutinizer's report" },
+  { value: "voting_results", label: "Voting results" },
+];
+const PAPER_FIELDS: { key: string; label: string }[] = [
+  { key: "landmark", label: "Prominent landmark near the venue" },
+  { key: "evoting_agency", label: "E-voting agency and website" },
+  { key: "evoting_start", label: "E-voting opens on" },
+  { key: "cutoff_date", label: "Cut-off date (not earlier than 7 days before)" },
+  { key: "scrutinizer_name", label: "Scrutinizer" },
+  { key: "mca_circular", label: "MCA circular permitting a VC meeting" },
+];
+const paperPick = ref<string[]>(["proxy_form", "attendance_slip", "route_map"]);
+const paperValues = ref<Record<string, string>>({});
+// Board and committee minutes name interested and dissenting directors; a general meeting's do not.
+const isBoardLike = computed(() => ["board", "committee"].includes(meeting.value?.meeting_type ?? ""));
+const OUTCOMES: { value: string; label: string; resolution: boolean }[] = [
+  { value: "passed", label: "Passed", resolution: true },
+  { value: "not_passed", label: "Not passed", resolution: true },
+  { value: "noted", label: "Noted", resolution: false },
+  { value: "deferred", label: "Deferred", resolution: false },
+  { value: "withdrawn", label: "Withdrawn", resolution: false },
+];
+
+function interestOf(row: DraftRow, personId: string): AgendaInterest | undefined {
+  return row.interests.find((r) => r.person_id === personId);
+}
+
+function toggleInterest(row: DraftRow, personId: string): void {
+  if (interestOf(row, personId)) {
+    row.interests = row.interests.filter((r) => r.person_id !== personId);
+  } else {
+    // A director who withdrew takes no part in the vote, so cannot also dissent.
+    row.dissents = row.dissents.filter((d) => d.person_id !== personId);
+    row.interests.push({ person_id: personId, withdrew: true, nature: "" });
+  }
+}
+
+function voteOf(row: DraftRow, personId: string): string {
+  return row.dissents.find((d) => d.person_id === personId)?.kind ?? "";
+}
+
+function setVote(row: DraftRow, personId: string, kind: string): void {
+  row.dissents = row.dissents.filter((d) => d.person_id !== personId);
+  if (kind === "dissent" || kind === "abstain") row.dissents.push({ person_id: personId, kind });
+}
+
+function itemCheck(seq: number): { warnings: string[]; quorum_met: boolean } | undefined {
+  return (panel.value?.items ?? []).find((i: { seq: number }) => i.seq === seq);
+}
+// A hand-typed board item that reads as a s.179(3) or Rule 8 matter: kept to a meeting, and MGT-14 unless private.
+function powerCheck(seq: number): { note: string; mgt14: string | null } | undefined {
+  return (panel.value?.board_powers ?? []).find((i: { seq: number }) => i.seq === seq);
+}
+const isGeneral = computed(() => ["agm", "egm"].includes(meeting.value?.meeting_type ?? ""));
+const isHeld = computed(() => ["held", "minutes_draft"].includes(meeting.value?.status ?? ""));
 const draftAttendance = ref<Record<string, { status: string; is_chairperson: boolean }>>({});
 
 const FLOW = ["draft", "scheduled", "circulated", "held", "minutes_draft", "minutes_signed", "closed"];
@@ -87,21 +183,23 @@ async function loadAll(): Promise<void> {
     agenda.value = (await api.get<AgendaItem[]>(`/secretarial/meetings/${props.id}/agenda`)).data;
     attendance.value = (await api.get<Attendance[]>(`/secretarial/meetings/${props.id}/attendance`)).data;
 
-    // The endpoint returns a page ({ items }), not a bare array; reading it as an array left
-    // the attendance panel permanently empty.
-    appointments.value = (
-      await api.get<ListResponse<Appointment>>(
-        `/secretarial/entities/${meeting.value.entity_id}/appointments`,
-        { params: { page_size: 200 } },
-      )
-    ).data.items;
-
     documents.value = (
       await api.get<ListResponse<SecretarialDocument>>("/secretarial/documents", {
         params: { source_doctype: "Secretarial Meeting", source_id: props.id, page_size: 50 },
       })
     ).data.items;
 
+    // The endpoint returns a page ({ items }), not a bare array; reading it as an array left
+    // the attendance panel permanently empty.
+    const people = (
+      await api.get<ListResponse<Appointment>>(
+        `/secretarial/entities/${meeting.value.entity_id}/appointments`,
+        { params: { page_size: 200 } },
+      )
+    ).data.items;
+    // Set the attendees and their drafts in one tick: a render in between reads
+    // draftAttendance[person_id] before it exists and throws.
+    appointments.value = people;
     syncDrafts();
   } catch (e) {
     fail(e);
@@ -115,8 +213,17 @@ function syncDrafts(): void {
     title: a.title,
     body: a.body ?? "",
     resolution_text: a.resolution_text ?? "",
+    resolution_kind: a.resolution_kind ?? "",
+    business: a.business ?? "",
+    explanatory_statement: a.explanatory_statement ?? "",
     source: a.source,
+    pack_code: a.pack_code ?? null,
     circular_id: a.circular_id,
+    is_passed: a.is_passed,
+    outcome: a.outcome ?? (a.is_passed === true ? "passed" : a.is_passed === false ? "not_passed" : ""),
+    interests: (a.interests ?? []).map((r) => ({ ...r, nature: r.nature ?? "" })),
+    dissents: [...(a.dissents ?? [])],
+    votes: a.votes ? { ...a.votes, invalid: a.votes.invalid ?? 0 } : null,
   }));
   const map: Record<string, { status: string; is_chairperson: boolean }> = {};
   for (const person of eligibleAttendees.value) {
@@ -149,7 +256,12 @@ async function transition(target: string): Promise<void> {
 }
 
 function addAgendaRow(): void {
-  draftAgenda.value.push({ title: "", body: "", resolution_text: "", source: "manual", circular_id: null });
+  draftAgenda.value.push({
+    title: "", body: "", resolution_text: "", resolution_kind: isGeneral.value ? "ordinary" : "board",
+    business: meeting.value?.meeting_type === "agm" ? "" : "special", explanatory_statement: "",
+    source: "manual", pack_code: null, circular_id: null, is_passed: null,
+    outcome: "", interests: [], dissents: [], votes: null,
+  });
 }
 
 async function saveAgenda(): Promise<void> {
@@ -164,7 +276,26 @@ async function saveAgenda(): Promise<void> {
         title: r.title,
         body: r.body || null,
         resolution_text: r.resolution_text || null,
+        resolution_kind: r.resolution_kind || null,
+        business: isGeneral.value ? r.business || null : null,
+        explanatory_statement: isGeneral.value ? r.explanatory_statement || null : null,
         source: r.source,
+        pack_code: r.pack_code,
+        // The outcome carries the result; is_passed is derived from it on the server.
+        outcome: r.outcome || null,
+        is_passed: null,
+        interests: isBoardLike.value
+          ? r.interests.map((x) => ({ person_id: x.person_id, withdrew: x.withdrew, nature: x.nature || null }))
+          : [],
+        // A dissent stands against a resolution passed, an abstention against any result; a stale
+        // one left from an earlier outcome is dropped rather than refused by the server.
+        dissents: isBoardLike.value
+          ? r.dissents.filter((d) =>
+              d.kind === "dissent" ? r.outcome === "passed" : ["passed", "not_passed"].includes(r.outcome),
+            )
+          : [],
+        // With votes and no outcome chosen, the server reads the result from the votes (s.114).
+        votes: isGeneral.value && r.votes ? r.votes : null,
       }));
     agenda.value = (await api.put<AgendaItem[]>(`/secretarial/meetings/${props.id}/agenda`, payload)).data;
     syncDrafts();
@@ -198,6 +329,68 @@ async function saveAttendance(): Promise<void> {
 
 const letterhead = ref("company");
 const suggestedNote = ref("");
+
+// --- The resolution library ---------------------------------------------------------
+const libraryOpen = ref(false);
+const library = ref<LibraryListing | null>(null);
+const libraryCategory = ref("");
+const libraryQuery = ref("");
+const libraryPick = ref<LibraryEntry | null>(null);
+const libraryValues = ref<Record<string, string>>({});
+const shownLibrary = computed(() => {
+  const items = library.value?.items ?? [];
+  const q = libraryQuery.value.trim().toLowerCase();
+  return items.filter(
+    (i) =>
+      (!libraryCategory.value || i.category === libraryCategory.value) &&
+      (!q || i.title.toLowerCase().includes(q) || i.act_sections.some((s) => s.toLowerCase().includes(q))),
+  );
+});
+
+async function openLibrary(): Promise<void> {
+  libraryOpen.value = !libraryOpen.value;
+  if (!libraryOpen.value || !meeting.value) return;
+  error.value = null;
+  try {
+    library.value = (
+      await api.get<LibraryListing>("/secretarial/library", {
+        params: { meeting_type: meeting.value.meeting_type, entity_id: meeting.value.entity_id },
+      })
+    ).data;
+  } catch (e) {
+    fail(e);
+  }
+}
+
+function pickEntry(entry: LibraryEntry): void {
+  libraryPick.value = entry;
+  libraryValues.value = Object.fromEntries(entry.variables.map((v) => [v.name, ""]));
+}
+
+async function insertEntry(): Promise<void> {
+  const entry = libraryPick.value;
+  if (!entry) return;
+  busy.value = "library";
+  error.value = null;
+  try {
+    // Save the rows on screen first, so typed edits are not lost when the server rewrites the agenda.
+    await saveAgenda();
+    if (error.value) return;
+    agenda.value = (
+      await api.post<AgendaItem[]>(`/secretarial/meetings/${props.id}/agenda/library`, {
+        pack_code: entry.code,
+        values: libraryValues.value,
+      })
+    ).data;
+    syncDrafts();
+    libraryPick.value = null;
+    suggestedNote.value = `Added "${entry.title}" from the library. Check the filled text before the notice goes out.`;
+  } catch (e) {
+    fail(e);
+  } finally {
+    busy.value = "";
+  }
+}
 
 async function suggestItems(): Promise<void> {
   busy.value = "suggest";
@@ -252,6 +445,25 @@ async function generatePack(): Promise<void> {
     documents.value = (
       await api.post<SecretarialDocument[]>(`/secretarial/meetings/${props.id}/generate-pack`, {})
     ).data;
+  } catch (e) {
+    fail(e);
+  } finally {
+    busy.value = "";
+  }
+}
+
+async function generatePapers(): Promise<void> {
+  busy.value = "papers";
+  error.value = null;
+  try {
+    const values = Object.fromEntries(Object.entries(paperValues.value).filter(([, v]) => v.trim()));
+    const made = (
+      await api.post<SecretarialDocument[]>(`/secretarial/meetings/${props.id}/generate-pack`, {
+        fragments: paperPick.value,
+        values,
+      })
+    ).data;
+    documents.value = [...documents.value, ...made];
   } catch (e) {
     fail(e);
   } finally {
@@ -426,6 +638,9 @@ watch(() => props.id, loadAll, { immediate: true });
             >
               {{ busy === "suggest" ? "Adding…" : "Add the usual items" }}
             </button>
+            <button class="text-xs text-blue-600 hover:underline" @click="openLibrary">
+              {{ libraryOpen ? "Close library" : "From the library" }}
+            </button>
             <button class="text-xs text-blue-600 hover:underline" @click="addAgendaRow">+ Add item</button>
             <button
               class="rounded bg-gray-900 px-2 py-1 text-xs text-white disabled:opacity-50"
@@ -438,6 +653,65 @@ watch(() => props.id, loadAll, { immediate: true });
         </div>
 
         <p v-if="suggestedNote" class="mb-2 rounded bg-blue-50 px-2 py-1 text-xs text-blue-800">{{ suggestedNote }}</p>
+
+        <div v-if="libraryOpen" class="mb-3 rounded border border-blue-100 bg-blue-50/40 p-3">
+          <div class="flex flex-wrap items-center gap-2">
+            <select v-model="libraryCategory" class="rounded border border-gray-300 px-2 py-1 text-xs">
+              <option value="">All categories</option>
+              <option v-for="c in library?.categories ?? []" :key="c" :value="c">{{ c }}</option>
+            </select>
+            <input v-model="libraryQuery" placeholder="Search title or section" class="flex-1 rounded border border-gray-300 px-2 py-1 text-xs" />
+          </div>
+          <p v-if="library && library.awaiting_review" class="mt-2 text-[11px] text-amber-700">
+            {{ library.awaiting_review }} library entr{{ library.awaiting_review === 1 ? "y awaits" : "ies await" }} review by a Company Secretary
+            and cannot be used yet (<RouterLink to="/secretarial/rules" class="underline">review</RouterLink>).
+          </p>
+          <p v-if="library && !library.items.length" class="mt-2 text-xs text-gray-500">
+            No published entries yet. Entries are drafts until a named CS reviews and publishes them.
+          </p>
+          <ul v-if="!libraryPick" class="mt-2 max-h-64 overflow-y-auto text-xs">
+            <li v-for="e in shownLibrary" :key="e.code" class="flex items-start justify-between gap-2 border-b border-gray-100 py-1">
+              <div class="min-w-0">
+                <p :class="e.does_not_fit ? 'text-gray-400' : 'text-gray-900'">{{ e.title }}</p>
+                <p class="text-[11px] text-gray-500">
+                  {{ e.category }} · {{ e.resolution_kind }} resolution
+                  <span v-if="e.act_sections.length"> · s.{{ e.act_sections.join(", s.") }}</span>
+                  <span v-if="e.triggered_filings.length"> · files {{ e.triggered_filings.join(", ") }}</span>
+                  <span v-if="e.circulation === false"> · at a meeting only</span>
+                </p>
+                <p v-if="e.does_not_fit" class="text-[11px] text-amber-700">Not here: {{ e.does_not_fit }}</p>
+              </div>
+              <button
+                class="shrink-0 text-blue-600 hover:underline disabled:text-gray-300 disabled:no-underline"
+                :disabled="!!e.does_not_fit"
+                @click="pickEntry(e)"
+              >
+                Use
+              </button>
+            </li>
+          </ul>
+          <div v-else class="mt-2 text-xs">
+            <p class="font-semibold text-gray-900">{{ libraryPick.title }}</p>
+            <p class="text-[11px] text-gray-500">
+              {{ libraryPick.source_ref }}<span v-if="libraryPick.law_as_at"> · law as at {{ libraryPick.law_as_at }}</span>
+              <span v-if="libraryPick.reviewer_name"> · reviewed by {{ libraryPick.reviewer_name }}</span>
+            </p>
+            <label v-for="v in libraryPick.variables" :key="v.name" class="mt-1 block">
+              <span class="text-gray-600">{{ v.label }}{{ v.required ? "" : " (optional)" }}</span>
+              <input v-model="libraryValues[v.name]" class="mt-0.5 w-full rounded border border-gray-300 px-2 py-1" />
+            </label>
+            <div class="mt-2 flex gap-2">
+              <button
+                class="rounded bg-gray-900 px-2 py-1 text-white disabled:opacity-50"
+                :disabled="busy !== ''"
+                @click="insertEntry"
+              >
+                {{ busy === "library" ? "Adding…" : "Add to the agenda" }}
+              </button>
+              <button class="text-gray-500 hover:underline" @click="libraryPick = null">Back</button>
+            </div>
+          </div>
+        </div>
         <p v-if="!draftAgenda.length" class="py-6 text-center text-sm text-gray-400">
           No items yet. The notice, minutes and attendance sheet all render from this list.
         </p>
@@ -452,12 +726,133 @@ watch(() => props.id, loadAll, { immediate: true });
                 class="w-full rounded border border-gray-300 px-2 py-1 text-sm"
                 :readonly="row.source === 'ratification'"
               />
+              <div class="mt-1 flex flex-wrap gap-2 text-[11px] text-gray-600">
+                <label>
+                  Kind
+                  <select v-model="row.resolution_kind" class="ml-1 rounded border border-gray-200 px-1 py-0.5">
+                    <option value="">No resolution</option>
+                    <option v-if="!isGeneral" value="board">Board</option>
+                    <option v-if="isGeneral" value="ordinary">Ordinary</option>
+                    <option v-if="isGeneral" value="special">Special (files MGT-14)</option>
+                  </select>
+                </label>
+                <label v-if="meeting?.meeting_type === 'agm'" title="Ordinary business at an AGM is only the accounts, a dividend, directors retiring and the auditors (s.102(2)(a))">
+                  Business
+                  <select v-model="row.business" class="ml-1 rounded border border-gray-200 px-1 py-0.5">
+                    <option value="">Not set (taken as special)</option>
+                    <option value="ordinary">Ordinary</option>
+                    <option value="special">Special</option>
+                  </select>
+                </label>
+                <label v-if="isHeld" title="What became of the item. A resolution that was deferred or withdrawn is not quoted in the minutes and raises no MGT-14.">
+                  Outcome
+                  <select v-model="row.outcome" class="ml-1 rounded border border-gray-200 px-1 py-0.5" data-testid="agenda-outcome">
+                    <option value="">Not recorded</option>
+                    <option
+                      v-for="o in OUTCOMES.filter((x) => !x.resolution || row.resolution_kind || row.resolution_text)"
+                      :key="o.value"
+                      :value="o.value"
+                    >
+                      {{ o.label }}
+                    </option>
+                  </select>
+                </label>
+                <template v-if="isGeneral && isHeld && (row.resolution_kind || row.resolution_text)">
+                  <label title="Record the votes; with no outcome chosen the result is read from them (s.114)">
+                    <input type="checkbox" :checked="!!row.votes" data-testid="agenda-votes" @change="toggleVotes(row)" />
+                    Votes
+                  </label>
+                  <template v-if="row.votes">
+                    <select v-model="row.votes.method" class="rounded border border-gray-200 px-1 py-0.5">
+                      <option v-for="m in VOTING_METHODS" :key="m.value" :value="m.value">{{ m.label }}</option>
+                    </select>
+                    <label>For <input v-model.number="row.votes.votes_for" type="number" min="0" class="w-20 rounded border border-gray-200 px-1 py-0.5" /></label>
+                    <label>Against <input v-model.number="row.votes.votes_against" type="number" min="0" class="w-20 rounded border border-gray-200 px-1 py-0.5" /></label>
+                    <label>Invalid <input v-model.number="row.votes.invalid" type="number" min="0" class="w-16 rounded border border-gray-200 px-1 py-0.5" /></label>
+                  </template>
+                </template>
+                <span v-if="row.source === 'library'" class="text-blue-700">From the library</span>
+              </div>
               <textarea
                 v-model="row.resolution_text"
                 rows="2"
                 placeholder="Resolution text (optional)"
                 class="mt-1 w-full rounded border border-gray-200 px-2 py-1 text-xs"
               ></textarea>
+              <textarea
+                v-model="row.body"
+                rows="2"
+                :placeholder="isGeneral ? 'Note (shown in the minutes, optional)' : 'Note on agenda (sent with the notice and shown in the minutes, optional)'"
+                class="mt-1 w-full rounded border border-gray-200 px-2 py-1 text-xs"
+              ></textarea>
+              <textarea
+                v-if="isGeneral && row.business !== 'ordinary'"
+                v-model="row.explanatory_statement"
+                rows="3"
+                placeholder="Explanatory statement under s.102: material facts and the interest of directors, KMP and their relatives (required for special business)"
+                class="mt-1 w-full rounded border px-2 py-1 text-xs"
+                :class="row.explanatory_statement ? 'border-gray-200' : 'border-amber-300'"
+              ></textarea>
+              <details
+                v-if="isBoardLike && eligibleAttendees.length"
+                class="mt-1 text-[11px] text-gray-600"
+                :open="row.interests.length > 0 || row.dissents.length > 0"
+                data-testid="agenda-people"
+              >
+                <summary class="cursor-pointer select-none">
+                  Interested and dissenting directors
+                  <span v-if="row.interests.length" class="text-amber-700">· {{ row.interests.length }} interested</span>
+                  <span v-if="row.dissents.length" class="text-gray-500">· {{ row.dissents.length }} dissent or abstention</span>
+                </summary>
+                <table class="mt-1 w-full">
+                  <tbody>
+                    <tr v-for="a in eligibleAttendees" :key="a.person_id" class="align-top">
+                      <td class="py-0.5 pr-2">{{ a.person_name }}</td>
+                      <td class="py-0.5 pr-2">
+                        <label title="Interested in this item (s.184(2)): recorded in the minutes, and not counted for the item's quorum if they withdrew">
+                          <input type="checkbox" :checked="!!interestOf(row, a.person_id)" @change="toggleInterest(row, a.person_id)" />
+                          Interested
+                        </label>
+                        <template v-if="interestOf(row, a.person_id)">
+                          <label class="ml-2" title="Left the meeting for the discussion and the vote. A private company may let an interested director take part after disclosure (G.S.R. 464(E)).">
+                            <input v-model="interestOf(row, a.person_id)!.withdrew" type="checkbox" />
+                            Withdrew
+                          </label>
+                          <input
+                            v-model="interestOf(row, a.person_id)!.nature"
+                            placeholder="Nature of interest (optional)"
+                            class="ml-2 w-48 rounded border border-gray-200 px-1 py-0.5"
+                          />
+                        </template>
+                      </td>
+                      <td class="py-0.5">
+                        <select
+                          v-if="isHeld && ['passed', 'not_passed'].includes(row.outcome) && !interestOf(row, a.person_id)?.withdrew"
+                          :value="voteOf(row, a.person_id)"
+                          class="rounded border border-gray-200 px-1 py-0.5"
+                          title="Board minutes name the directors who dissented from a resolution passed (s.118(4)(b))"
+                          @change="setVote(row, a.person_id, ($event.target as HTMLSelectElement).value)"
+                        >
+                          <option value="">Voted with the majority</option>
+                          <option v-if="row.outcome === 'passed'" value="dissent">Dissented</option>
+                          <option value="abstain">Abstained</option>
+                        </select>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </details>
+              <p
+                v-for="w in itemCheck(i + 1)?.warnings ?? []"
+                :key="w"
+                class="mt-1 text-[11px]"
+                :class="itemCheck(i + 1)?.quorum_met === false ? 'text-red-700' : 'text-amber-700'"
+              >
+                {{ w }}
+              </p>
+              <p v-if="powerCheck(i + 1)" class="mt-1 text-[11px] text-amber-700">
+                {{ powerCheck(i + 1)?.note }}
+              </p>
               <p v-if="row.source === 'ratification'" class="mt-1 text-[11px] text-indigo-600">
                 Added automatically to ratify a circular resolution — kept even if you rewrite the agenda.
               </p>
@@ -585,6 +980,32 @@ watch(() => props.id, loadAll, { immediate: true });
         </div>
       </div>
 
+      <details v-if="isGeneral" class="mb-3 rounded border border-gray-100 p-3 text-xs text-gray-600" data-testid="general-papers">
+        <summary class="cursor-pointer select-none text-sm text-gray-800">General meeting papers</summary>
+        <p class="mt-1 text-gray-500">
+          Rendered from the same agenda as the notice. Blanks left empty show on the paper as a visible gap.
+          The template must be published (version 3 for an AGM, 2 for an EGM).
+        </p>
+        <div class="mt-2 flex flex-wrap gap-3">
+          <label v-for="p in PAPERS" :key="p.value">
+            <input v-model="paperPick" type="checkbox" :value="p.value" />
+            {{ p.label }}
+          </label>
+        </div>
+        <div class="mt-2 grid gap-2 sm:grid-cols-2">
+          <label v-for="f in PAPER_FIELDS" :key="f.key" class="flex flex-col">
+            {{ f.label }}
+            <input v-model="paperValues[f.key]" class="mt-0.5 rounded border border-gray-200 px-2 py-1" />
+          </label>
+        </div>
+        <button
+          class="mt-2 rounded bg-gray-900 px-3 py-1.5 text-sm text-white disabled:opacity-50"
+          :disabled="busy !== '' || !paperPick.length"
+          @click="generatePapers"
+        >
+          {{ busy === "papers" ? "Generating…" : "Generate the selected papers" }}
+        </button>
+      </details>
       <ul v-if="documents.length" class="divide-y divide-gray-100">
         <li v-for="d in documents" :key="d.id" class="flex items-center justify-between py-2">
           <div>

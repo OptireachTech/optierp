@@ -6,7 +6,14 @@ make Generate look broken.
 
 Idempotent. Safe to re-run.
 
-    python -m scripts.seed_secretarial_scenario
+The calendar and the director-appointment resolution need published rules and templates. This
+seed no longer signs them off by itself: a statutory rule reaches a calendar only under a reviewer
+someone named. If drafts remain, either publish them first with
+``scripts.publish_secretarial_content`` or pass the reviewer here; for a throw-away demo, name the
+placeholder yourself so the choice is visible:
+
+    python -m scripts.seed_secretarial_scenario \
+        --reviewer-name "Demo Reviewer - NOT a real sign-off" --reviewer-credential "ACS 00000"
 """
 
 from __future__ import annotations
@@ -30,6 +37,12 @@ def _parse_args() -> argparse.Namespace:
         or os.environ.get("MIGRATIONS_DATABASE_URL")
         or os.environ.get("DATABASE_URL"),
     )
+    parser.add_argument(
+        "--reviewer-name",
+        help="Publish the remaining draft rules and templates under this reviewer. No default: "
+        "without it the seed stops if anything it needs is still a draft.",
+    )
+    parser.add_argument("--reviewer-credential", help="The reviewer's membership number, e.g. ACS 12345.")
     return parser.parse_args()
 
 
@@ -89,8 +102,6 @@ from app.services.secretarial import registers as register_service  # noqa: E402
 from app.services.secretarial import roster as roster_service  # noqa: E402
 
 FY = "2025-26"
-REVIEWER = "Demo Reviewer (placeholder — NOT a real sign-off)"
-REVIEWER_CRED = "ACS 00000"
 
 
 def _actor(user: User, company_id) -> CurrentUser:
@@ -119,12 +130,13 @@ async def _user(db, email: str) -> User:
 
 
 async def _publish_catalogues(db) -> None:
-    """Sign off the seeded draft rules and packs so calendars and PDFs actually run."""
+    """Sign off the seeded draft rules and packs so calendars and PDFs actually run, under the
+    reviewer the caller named. With no name and drafts left, stop: publishing statutory content
+    under a reviewer nobody chose is exactly what the review gate exists to prevent."""
     now = datetime.now(UTC)
     today = date.today()
-    published = 0
-    for model in (SecretarialComplianceRule, SecretarialContentPack):
-        rows = list(
+    drafts = {
+        model: list(
             (
                 await db.execute(
                     select(model).where(
@@ -135,17 +147,35 @@ async def _publish_catalogues(db) -> None:
             .scalars()
             .all()
         )
+        for model in (SecretarialComplianceRule, SecretarialContentPack)
+    }
+    waiting = sum(len(rows) for rows in drafts.values())
+    if not waiting:
+        print("  every statutory rule and template is already published")
+        return
+    if not ARGS.reviewer_name:
+        raise SystemExit(
+            f"{waiting} statutory rules and templates are still drafts, and this seed needs them "
+            "published (the calendar, the director-appointment resolution).\n"
+            "Publish them under a named reviewer first:\n"
+            "  python -m scripts.publish_secretarial_content --reviewer-name \"...\" "
+            "--reviewer-credential \"ACS ...\"\n"
+            "or pass --reviewer-name and --reviewer-credential to this seed. For a throw-away demo, "
+            "name the placeholder yourself, e.g. --reviewer-name \"Demo Reviewer - NOT a real sign-off\"."
+        )
+    published = 0
+    for rows in drafts.values():
         for row in rows:
             row.review_status = "published"
-            row.reviewer_name = REVIEWER
-            row.reviewer_credential = REVIEWER_CRED
+            row.reviewer_name = ARGS.reviewer_name
+            row.reviewer_credential = ARGS.reviewer_credential
             row.reviewed_on = today
             row.published_at = now
             if getattr(row, "effective_from", None) is None:
                 row.effective_from = date(2014, 4, 1)
             published += 1
     await db.commit()
-    print(f"  published {published} statutory artefacts (placeholder reviewer)")
+    print(f"  published {published} statutory artefacts under {ARGS.reviewer_name}")
 
 
 async def _person(db, actor, *, din: str | None, full_name: str, **extra) -> SecretarialPerson:
@@ -582,7 +612,7 @@ async def main() -> None:
         demo = await db.scalar(select(User).where(User.email == "demo@optireach.in"))
         practice_user = demo or admin
 
-        print("Publishing statutory catalogues (placeholder sign-off)…")
+        print("Statutory catalogues:")
         await _publish_catalogues(db)
 
         print("Mango Appliances Demo (business):")

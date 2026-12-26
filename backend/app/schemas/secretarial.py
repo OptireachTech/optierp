@@ -121,6 +121,12 @@ class EntityResponse(DocumentMeta, EntityBase):
 # --- Persons & appointments -------------------------------------------------------
 
 
+def _not_future(v: date | None, what: str) -> date | None:
+    if v is not None and v > date.today():
+        raise ValueError(f"{what} cannot be in the future")
+    return v
+
+
 class PersonBase(BaseModel):
     full_name: str = Field(min_length=1, max_length=200)
     din: str | None = restricted_field(default=None, max_length=8)
@@ -138,6 +144,7 @@ class PersonBase(BaseModel):
     kyc_status: Literal["pending", "submitted", "verified", "expired"] = restricted_field(default="pending")
     kyc_verified_on: date | None = restricted_field(default=None)
     kyc: dict[str, Any] | None = restricted_field(default=None)
+    din_allotted_on: date | None = restricted_field(default=None)
     is_disqualified: bool = False
     disqualification_note: str | None = None
     notes: str | None = None
@@ -146,6 +153,11 @@ class PersonBase(BaseModel):
     @classmethod
     def _upper(cls, v: str | None) -> str | None:
         return v.strip().upper() if isinstance(v, str) and v.strip() else None
+
+    @field_validator("din_allotted_on")
+    @classmethod
+    def _allotted_not_future(cls, v: date | None) -> date | None:
+        return _not_future(v, "The DIN-allotment date")
 
 
 class PersonCreate(PersonBase):
@@ -169,9 +181,29 @@ class PersonUpdate(BaseModel):
     kyc_status: Literal["pending", "submitted", "verified", "expired"] | None = restricted_field(default=None)
     kyc_verified_on: date | None = restricted_field(default=None)
     kyc: dict[str, Any] | None = restricted_field(default=None)
+    din_allotted_on: date | None = restricted_field(default=None)
     is_disqualified: bool | None = None
     disqualification_note: str | None = None
     notes: str | None = None
+
+    @field_validator("din_allotted_on")
+    @classmethod
+    def _allotted_not_future(cls, v: date | None) -> date | None:
+        return _not_future(v, "The DIN-allotment date")
+
+
+class KycChangeIn(BaseModel):
+    """A change in a DIN holder's personal mobile number, email address or residential address, which
+    Rule 12A(2) asks to be filed in DIR-3 KYC Web within thirty days. Dated by when it happened."""
+
+    changed_on: date
+    particulars: list[Literal["mobile", "email", "residential_address"]] = Field(min_length=1)
+    notes: str | None = Field(default=None, max_length=2000)
+
+
+class KycChangeFiledIn(BaseModel):
+    filed_on: date
+    srn: str | None = Field(default=None, max_length=20)
 
 
 class PersonListItem(ORMModel):
@@ -244,6 +276,61 @@ class CeaseAppointmentIn(BaseModel):
 # --- Settings -------------------------------------------------------------------
 
 
+class ReminderRecipients(BaseModel):
+    """Who the nightly job tells about a deadline. Kept in ``secretarial_settings.settings``.
+
+    The people who do the work hear about it by default; the client's own address can be turned
+    off for a practice that would rather speak to its clients itself."""
+
+    client: bool = Field(default=True, description="The company's own reminder address (Company details).")
+    assignee: bool = Field(default=True, description="The person the calendar row is assigned to.")
+    task_assignee: bool = Field(default=True, description="Whoever holds the open task for the row.")
+    reviewer: bool = Field(
+        default=True, description="The person responsible for the client on the practice roster."
+    )
+    extra_emails: list[str] = Field(default_factory=list, max_length=10)
+    overdue_chase_days: int = Field(
+        default=7, ge=0, le=90, description="Remind staff again every so many days while a row is overdue; 0 stops it."
+    )
+
+    @field_validator("extra_emails")
+    @classmethod
+    def _emails(cls, value: list[str]) -> list[str]:
+        out: list[str] = []
+        for raw in value:
+            email = raw.strip()
+            if not email:
+                continue
+            if "@" not in email or " " in email or len(email) > 140:
+                raise ValueError(f"'{email}' is not an email address")
+            if email.lower() not in {e.lower() for e in out}:
+                out.append(email)
+        return out
+
+
+class DematIsin(BaseModel):
+    share_class: str = Field(min_length=1, max_length=60)
+    isin: str = Field(pattern=r"^IN[A-Z0-9]{9}[0-9]$", description="12 characters, starting IN")
+    activated_on: date | None = None
+
+
+class DematSetup(BaseModel):
+    """The company's side of Rule 9A / 9B, kept on ``secretarial_entities.demat``."""
+
+    rta_name: str | None = Field(default=None, max_length=200)
+    rta_sebi_registration_no: str | None = Field(default=None, max_length=40)
+    depositories: list[Literal["NSDL", "CDSL"]] = Field(default_factory=list)
+    isins: list[DematIsin] = Field(default_factory=list)
+    # r.9B: fees to the depositories and the RTA paid, and the security deposit maintained. While
+    # either is in default the company may not make an offer, buy-back, bonus or rights issue.
+    fees_paid_up: bool | None = None
+    security_deposit_maintained: bool | None = None
+    government_company: bool = False
+    # r.9A(11)(c): an unlisted public company that is a wholly owned subsidiary is outside Rule 9A.
+    wholly_owned_subsidiary: bool = False
+    notes: str | None = Field(default=None, max_length=2000)
+
+
 class SettingsResponse(ORMModel):
     id: uuid.UUID
     company_id: uuid.UUID
@@ -252,6 +339,7 @@ class SettingsResponse(ORMModel):
     practice_registration_no: str | None
     default_financial_access: str
     reminder_offsets: list[int] | None
+    reminder_recipients: ReminderRecipients = Field(default_factory=ReminderRecipients)
 
 
 class SettingsUpdate(BaseModel):
@@ -260,6 +348,7 @@ class SettingsUpdate(BaseModel):
     practice_registration_no: str | None = Field(default=None, max_length=40)
     default_financial_access: FinancialAccess | None = None
     reminder_offsets: list[int] | None = None
+    reminder_recipients: ReminderRecipients | None = None
 
 
 # --- Engagements (delegation) ------------------------------------------------------
@@ -472,10 +561,22 @@ class MemberBase(BaseModel):
     ceased_on: date | None = None
     is_beneficial_owner: bool = False
     notes: str | None = None
+    # Demat (0143). ``demat_shares`` null = not recorded; the rest of the holding is physical.
+    demat_shares: Decimal | None = Field(default=None, ge=0)
+    depository: Literal["NSDL", "CDSL"] | None = None
+    dp_id: str | None = pii_field(default=None, max_length=20)
+    client_id: str | None = pii_field(default=None, max_length=20)
+    is_promoter: bool = False
 
 
 class MemberCreate(MemberBase):
-    pass
+    @field_validator("demat_shares")
+    @classmethod
+    def _demat_within_holding(cls, value: Decimal | None, info) -> Decimal | None:
+        held = info.data.get("shares_held")
+        if value is not None and held is not None and value > held:
+            raise ValueError("shares in demat cannot exceed the shares held")
+        return value
 
 
 class MemberResponse(DocumentMeta, MemberBase):
@@ -680,6 +781,11 @@ class ComplianceRuleResponse(ORMModel):
     reviewed_on: date | None
     is_active: bool
     is_system: bool
+    # When this version may be used, the day its law was last checked, and the version that
+    # replaced it after an amendment (0142).
+    effective_from: date | None = None
+    law_as_at: date | None = None
+    superseded_by_id: uuid.UUID | None = None
 
 
 class ComplianceRuleReviewIn(BaseModel):

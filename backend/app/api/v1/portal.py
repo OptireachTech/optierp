@@ -32,6 +32,7 @@ from app.models.secretarial import (
     SecretarialEntity,
     SecretarialPerson,
 )
+from app.schemas.secretarial_requests import PortalRequestFigureIn, PortalRequestFileIn, PortalRequestNoteIn
 from app.schemas.secretarial_governance import (
     PortalCirculationOut,
     PortalCommentIn,
@@ -44,6 +45,7 @@ from app.schemas.secretarial_governance import (
 )
 from app.services.secretarial import circulation as circulation_service
 from app.services.secretarial import client_portal as client_portal_service
+from app.services.secretarial import client_requests as client_request_service
 from app.services.secretarial import circular as circular_service
 from app.services.secretarial import documents as document_service
 
@@ -372,3 +374,69 @@ async def client_document_download(
             "X-Content-Type-Options": "nosniff",
         },
     )
+
+
+# --- Client request lists (workbench plan 2.5) ---------------------------------------------------
+#
+# The one place a client writes, and it is narrow on purpose: a ``client_upload`` link answers one
+# request list, item by item, and what it sends waits on the item until the firm accepts it. The
+# read-only ``client_view`` link above cannot reach these routes, and this link cannot reach those.
+
+
+@router.get(
+    "/u/{token}",
+    summary="What the firm has asked you for",
+    description="The list, item by item, with what you have sent and anything sent back with a reason.",
+)
+async def client_request_view(
+    session: Annotated[PortalSession, Depends(portal_session("client_upload"))],
+) -> dict:
+    data = await client_request_service.portal_view(session.db, session.token, session.request)
+    await session.db.commit()
+    return data
+
+
+@router.post("/u/{token}/items/{item_id}/file", summary="Send a file for one item")
+async def client_request_file(
+    item_id: uuid.UUID,
+    payload: PortalRequestFileIn,
+    session: Annotated[PortalSession, Depends(portal_session("client_upload"))],
+) -> dict:
+    out = await client_request_service.portal_file(
+        session.db,
+        session.token,
+        item_id,
+        file_name=payload.file_name,
+        content_type=payload.content_type,
+        content_base64=payload.content_base64,
+        note=payload.note,
+        http_request=session.request,
+    )
+    await session.db.commit()
+    return out
+
+
+@router.post("/u/{token}/items/{item_id}/figure", summary="Send a figure for one item")
+async def client_request_figure(
+    item_id: uuid.UUID,
+    payload: PortalRequestFigureIn,
+    session: Annotated[PortalSession, Depends(portal_session("client_upload"))],
+) -> dict:
+    out = await client_request_service.portal_figure(
+        session.db, session.token, item_id, value=payload.value, note=payload.note, http_request=session.request
+    )
+    await session.db.commit()
+    return out
+
+
+@router.post("/u/{token}/items/{item_id}/note", summary="Leave a note on one item without answering it")
+async def client_request_note(
+    item_id: uuid.UUID,
+    payload: PortalRequestNoteIn,
+    session: Annotated[PortalSession, Depends(portal_session("client_upload"))],
+) -> dict:
+    out = await client_request_service.portal_note(
+        session.db, session.token, item_id, note=payload.note, http_request=session.request
+    )
+    await session.db.commit()
+    return out

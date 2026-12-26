@@ -102,8 +102,18 @@ async def test_the_portal_has_no_way_to_change_anything(ctx):
     fails this test rather than shipping quietly."""
     from app.main import app
 
+    def walk(routes):
+        # FastAPI 0.139 keeps an included router as a wrapper in ``app.routes``; its own routes are
+        # behind ``original_router`` (tests/unit/test_route_gating.py walks them the same way).
+        for route in routes:
+            inner = getattr(route, "original_router", None)
+            if inner is not None:
+                yield from walk(inner.routes)
+            else:
+                yield route
+
     client_routes = [
-        r for r in app.routes if getattr(r, "path", "").startswith("/api/v1/portal/v/")
+        r for r in walk(app.routes) if "/portal/v/" in getattr(r, "path", "")
     ]
     assert client_routes, "the client portal routes should be mounted"
     for route in client_routes:

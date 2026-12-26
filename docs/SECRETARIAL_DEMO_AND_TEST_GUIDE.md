@@ -142,8 +142,9 @@ Steps below name whichever one they mean.
 * Lived-in secretarial records: 5 meetings (board, EGM and AGM signed into the minute book with
   consecutive entry and page numbers), 2 circular resolutions (one passed and ratified, one
   blocked by Rule 5), 2 certified true copies, 3 filings (one with a complete evidence chain,
-  one deliberately missing its challan), 6 share certificates, a posted share transfer, a rights
-  issue, an ESOP grant, a dividend, and the s.186 register with a ceiling a resolution lifted.
+  one deliberately missing its challan), 3 share certificates dematerialised in June 2025 (Rule 9B),
+  a posted transfer and a rights issue both made in demat, an ESOP grant, a dividend, and the s.186
+  register with a ceiling a resolution lifted.
 * One active **engagement** to the practice: statutory records read/write, accounts read-only.
 
 ### The three client accounts
@@ -513,11 +514,21 @@ edited, only replaced).
 
 Sign in as Priya → **Share capital** (uses Mango's records) and **Loans & investments**.
 
-**T-H1 — Split, transfer, revert.** On **Certificates** find a live certificate → **Split** it
-(say 100 of 1,000). Lodge a transfer of those 100, approve it against a *held* board meeting, then
-**Move the shares** choosing the 100-share certificate.
-*Expect:* the transferee's certificate carries the **same distinctive numbers**; the old one is
-cancelled. **Revert** without a reason is refused; with one it realigns and **nothing is deleted**.
+**T-H1 — Transfer in demat, revert.** Mango is under Rule 9B, so its shares are in demat:
+**Certificates** shows no live certificate (the three 2019 ones are cancelled as *Dematerialised*),
+and the cap table banner says it comes from the register of members. **Record a transfer in demat**
+of 100 shares, approve it against a *held* board meeting, then **Move the shares**.
+*Expect:* labelled **Demat/2**, no certificate cancelled or issued, and both holdings on **Members**
+move with their demat figures. **Revert** without a reason is refused; with one it realigns and
+**nothing is deleted**. **Issue a certificate** dated today is refused (Rule 9B, r.9B(1)(a)); one
+dated before 1 July 2025 is accepted, to record an old certificate.
+
+**T-H1b — Split and SH-4 on paper.** As the practice, on **Sunrise Textiles** (shares still on
+certificates) → **Certificates** → **Split** a live certificate (say 100 of 70,000).
+*Expect:* two certificates over the original distinctive range, the old one cancelled. (Sunrise's
+holders are not on its register of members, so the transfer form has no one to pick: the SH-4 path,
+where the surrendered certificate's distinctive numbers move to the transferee, is covered by the
+integration tests.)
 
 **T-H2 — A meeting that hasn't happened cannot approve a transfer.** Try to approve against a
 meeting that is still scheduled.
@@ -535,9 +546,12 @@ naming what it does **not** cover (transfer to reserves, the interim-dividend ce
 unpaid-dividend account).
 
 **T-H5 — ESOP and PAS-3.** *Events:* an **ESOP grant** exists and is approved but correctly **not
-allotted**. Use **Exercise options**: options become shares at the grant price and **PAS-3**
-appears on **Filings** as *prepared*, due thirty days later. The rights issue already shows the
-same.
+allotted**. Use **Exercise options** for someone who is on **Members** (add them with 0 shares
+first): options become shares at the grant price, **no certificate is cut** (Rule 9B), and
+**PAS-3** appears on **Filings** as *prepared*, due thirty days later. The rights issue already
+shows the same. *Also expect:* an exercise for a name not on **Members** is refused, because in
+demat there is no certificate to hold the shares; and **Members** shows Priya Sharma 66,000 and
+Rahul Mehta 54,000 after the rights issue, all in demat.
 
 ### I. Importing from the MCA
 
@@ -691,7 +705,9 @@ python -m scripts.seed_demo --company-name "Mango Appliances Demo" --abbr MAD --
 
 # 5. the secretarial seeds, in order
 python -m scripts.seed_secretarial_demo        # logins + module flag
-python -m scripts.seed_secretarial_scenario    # publishes rules/packs (placeholder reviewer), registers, calendar
+python -m scripts.seed_secretarial_scenario --reviewer-name "Demo Reviewer - NOT a real sign-off" --reviewer-credential "ACS 00000"
+                                               # publishes rules/packs under the reviewer you name, registers, calendar;
+                                               # with drafts left and no --reviewer-name it stops and says how to publish
 python -m scripts.seed_secretarial_deep        # drives meetings, circulars, capital to real states
 python -m scripts.seed_secretarial_practice    # practice staff, client accounts, tasks, approvals, invitations, samples
 python -m scripts.check_secretarial_demo       # expect 32 of 32

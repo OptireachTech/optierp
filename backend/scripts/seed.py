@@ -12,6 +12,7 @@ import json
 import os
 import sys
 import uuid
+from datetime import date
 from pathlib import Path
 
 from sqlalchemy import select
@@ -474,6 +475,60 @@ async def seed_masters(db: AsyncSession) -> None:
     await _seed_secretarial_packs(db)
 
 
+def _statutory_seed_row(row: dict) -> tuple[int, date | None, dict]:
+    """Split a catalogue row into (version, law_as_at, the model's other fields).
+
+    An amendment arrives as a new ``version`` of a code in the JSON; ``law_as_at`` is the day its
+    wording was last checked against the law."""
+    fields = dict(row)
+    version = int(fields.pop("version", 1))
+    law = fields.pop("law_as_at", None)
+    return version, (date.fromisoformat(law) if law else None), fields
+
+
+async def _seed_statutory_catalogue(db: AsyncSession, model, filename: str, validate=None) -> tuple[int, int]:
+    """Insert each (code, version) of a statutory catalogue that is missing, as a **draft**.
+
+    An existing row is never rewritten: published wording stays exactly as it was reviewed. A newer
+    version is added beside it, waiting for a named reviewer, and publishing it supersedes the old one
+    (services/secretarial/content.py). The one thing filled in on an existing row is a missing
+    ``law_as_at``, and only on the very same (code, version), whose wording the date describes.
+    Returns (added, dated)."""
+    existing = {
+        (r.code, r.version): r
+        for r in (
+            await db.execute(select(model).where(model.company_id.is_(None)))
+        ).scalars().all()
+    }
+    added = dated = 0
+    for raw in _load(filename):
+        version, law_as_at, fields = _statutory_seed_row(raw)
+        current = existing.get((fields["code"], version))
+        if current is not None:
+            if current.law_as_at is None and law_as_at is not None:
+                current.law_as_at = law_as_at
+                dated += 1
+            continue
+        if validate:
+            validate(fields)
+        extra = {"is_active": True, "authority": "MCA"} if hasattr(model, "authority") else {}
+        db.add(
+            model(
+                company_id=None,
+                version=version,
+                law_as_at=law_as_at,
+                is_system=True,
+                review_status="draft",
+                **extra,
+                **fields,
+            )
+        )
+        added += 1
+    if added or dated:
+        await db.flush()
+    return added, dated
+
+
 async def _seed_secretarial_packs(db: AsyncSession) -> None:
     """Load the document content packs as **draft**, same gate as the rules.
 
@@ -484,34 +539,25 @@ async def _seed_secretarial_packs(db: AsyncSession) -> None:
     from app.models.secretarial import SecretarialContentPack
     from app.services.secretarial import blocks as block_lib
 
-    existing = set(
-        (
-            await db.execute(
-                select(SecretarialContentPack.code, SecretarialContentPack.version).where(
-                    SecretarialContentPack.company_id.is_(None)
-                )
-            )
-        ).all()
+    def validate(fields: dict) -> None:
+        for name, tree in (fields.get("fragments") or {}).items():
+            block_lib.validate_tree(tree, where=f"{fields['code']}.{name}")
+
+    added, dated = await _seed_statutory_catalogue(
+        db, SecretarialContentPack, "secretarial_content_packs.json", validate
     )
-    added = 0
-    for row in _load("secretarial_content_packs.json"):
-        if (row["code"], 1) in existing:
-            continue
-        for name, tree in (row.get("fragments") or {}).items():
-            block_lib.validate_tree(tree, where=f"{row['code']}.{name}")
-        db.add(
-            SecretarialContentPack(
-                company_id=None,
-                version=1,
-                is_system=True,
-                review_status="draft",
-                **row,
-            )
-        )
-        added += 1
     if added:
-        await db.flush()
         print(f"Seeded {added} secretarial content packs (draft — awaiting legal review)")
+    if dated:
+        print(f"Recorded the law-as-at date on {dated} secretarial content packs")
+    # The resolution and agenda library: the same packs, the same gate (resolution_library.py).
+    added, dated = await _seed_statutory_catalogue(
+        db, SecretarialContentPack, "secretarial_resolution_library.json", validate
+    )
+    if added:
+        print(f"Seeded {added} resolution library entries (draft — awaiting legal review)")
+    if dated:
+        print(f"Recorded the law-as-at date on {dated} resolution library entries")
 
 
 async def _seed_secretarial_rules(db: AsyncSession) -> None:
@@ -528,34 +574,13 @@ async def _seed_secretarial_rules(db: AsyncSession) -> None:
     """
     from app.models.secretarial import SecretarialComplianceRule
 
-    existing = set(
-        (
-            await db.execute(
-                select(SecretarialComplianceRule.code, SecretarialComplianceRule.version).where(
-                    SecretarialComplianceRule.company_id.is_(None)
-                )
-            )
-        ).all()
+    added, dated = await _seed_statutory_catalogue(
+        db, SecretarialComplianceRule, "secretarial_compliance_rules.json"
     )
-    added = 0
-    for row in _load("secretarial_compliance_rules.json"):
-        if (row["code"], 1) in existing:
-            continue
-        db.add(
-            SecretarialComplianceRule(
-                company_id=None,
-                version=1,
-                is_system=True,
-                is_active=True,
-                review_status="draft",
-                authority="MCA",
-                **row,
-            )
-        )
-        added += 1
     if added:
-        await db.flush()
         print(f"Seeded {added} secretarial compliance rules (draft — awaiting legal review)")
+    if dated:
+        print(f"Recorded the law-as-at date on {dated} secretarial compliance rules")
 
 
 async def _seed_hsn_codes(db: AsyncSession) -> None:

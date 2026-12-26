@@ -156,7 +156,11 @@ FINAL_STEPS: list[tuple[str, str, list[str], set[str]]] = [
     (
         "secretarial_scenario",
         "Publish rules/packs and seed directors, registers, calendar, meetings, filings",
-        ["scripts.seed_secretarial_scenario"],
+        # A demo instance only (the seed refuses production). The placeholder reviewer is
+        # named here, where it is visible, rather than chosen silently inside the seed.
+        ["scripts.seed_secretarial_scenario",
+         "--reviewer-name", "Demo Reviewer (placeholder - NOT a real sign-off)",
+         "--reviewer-credential", "ACS 00000"],
         {DB_URL_ARG},
     ),
 ]

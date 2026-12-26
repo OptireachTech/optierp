@@ -34,8 +34,10 @@ from app.core.exceptions import NotFoundError, ValidationError
 from app.core.security import CurrentUser
 from app.models.accounts import ShareTransfer
 from app.models.secretarial import (
+    SecretarialAgendaItem,
     SecretarialCapitalEvent,
     SecretarialCircular,
+    SecretarialComplianceItem,
     SecretarialDistinctiveSequence,
     SecretarialEntity,
     SecretarialFiling,
@@ -47,7 +49,13 @@ from app.models.secretarial import (
 from app.services.audit import log_audit
 from app.services.pagination import paginate
 from app.services.secretarial import approvals
-from app.services.secretarial.common import current_fy, enforce_entity_access, get_entity, scope_entities
+from app.services.secretarial.common import (
+    current_fy,
+    enforce_entity_access,
+    get_entity,
+    india_time,
+    scope_entities,
+)
 
 TRANSFER_DOCTYPE = "Secretarial Share Transfer"
 CERTIFICATE_DOCTYPE = "Secretarial Share Certificate"
@@ -299,6 +307,23 @@ async def issue_certificate(
     return certificate
 
 
+async def issue_manual_certificate(
+    db: AsyncSession, user: CurrentUser, *, entity_id: uuid.UUID, **fields: Any
+) -> SecretarialShareCertificate:
+    """A certificate issued by hand, not by an allotment, transfer, split or replacement.
+
+    Refused while Rule 9A or 9B is in force on its issue date (``demat.assert_certificate_allowed``):
+    the company then issues shares only in demat. ``issue_certificate`` itself is not checked, because
+    the flows that call it either cut no paper in demat already or replace paper that exists.
+    """
+    from app.services.secretarial import demat as demat_service
+
+    assert user.company_id is not None
+    entity = await get_entity(db, entity_id, user.company_id)
+    await demat_service.assert_certificate_allowed(db, entity, on=fields.get("issued_on") or date.today())
+    return await issue_certificate(db, user, entity_id=entity_id, **fields)
+
+
 async def cancel_certificate(
     db: AsyncSession,
     user: CurrentUser,
@@ -371,6 +396,72 @@ async def cancel_certificate(
         },
     )
     return certificate, replacement
+
+
+async def dematerialise_certificate(
+    db: AsyncSession,
+    user: CurrentUser,
+    certificate_id: uuid.UUID,
+    *,
+    dematerialised_on: date | None = None,
+    reference: str | None = None,
+) -> tuple[SecretarialShareCertificate, SecretarialMember]:
+    """The depository has confirmed a demat request: the certificate is cancelled and its shares
+    are credited to the holder's demat holding on the register of members, in one step.
+
+    Dematerialisation is how a physical holding ends: the holder surrenders the certificate through
+    their depository participant, the company (or its RTA) confirms and cancels it, and from then on
+    the shares exist only in the demat account. Recording the demat holding without cancelling the
+    certificate leaves the same shares on paper and in demat at once.
+    """
+    assert user.company_id is not None
+    certificate = await get_certificate(db, certificate_id, user.company_id)
+    if certificate.status != "issued":
+        raise ValidationError(f"Certificate {certificate.certificate_no} is already {certificate.status}")
+    member = await db.get(SecretarialMember, certificate.member_id) if certificate.member_id else None
+    if member is None or member.entity_id != certificate.entity_id:
+        raise ValidationError(
+            f"Certificate {certificate.certificate_no} is held by {certificate.holder_name}, who is not on "
+            "the register of members. Add them under Members first: the demat holding is recorded there.",
+            field="member_id",
+        )
+    entity = await get_entity(db, certificate.entity_id, user.company_id)
+    depositories = (entity.demat or {}).get("depositories") or []
+    depository = member.depository or (depositories[0] if depositories else None)
+    when = dematerialised_on or date.today()
+
+    certificate.status = "cancelled"
+    certificate.cancelled_on = when
+    certificate.cancelled_reason = (
+        "Dematerialised"
+        + (f" ({reference.strip()})" if reference and reference.strip() else "")
+        + (f": the shares are credited to the holder's demat account with {depository}" if depository else "")
+    )
+    certificate.modified_by = user.id
+
+    held = Decimal(member.shares_held or 0)
+    member.demat_shares = min(Decimal(member.demat_shares or 0) + Decimal(certificate.no_of_shares), held)
+    if depository and not member.depository:
+        member.depository = depository
+    member.modified_by = user.id
+    await db.flush()
+
+    await log_audit(
+        db,
+        doctype=CERTIFICATE_DOCTYPE,
+        document_id=certificate.id,
+        action="dematerialise",
+        user_id=user.id,
+        company_id=user.company_id,
+        data_after={
+            "certificate_no": certificate.certificate_no,
+            "shares": str(certificate.no_of_shares),
+            "member": member.member_name,
+            "demat_shares": str(member.demat_shares),
+            "reference": reference,
+        },
+    )
+    return certificate, member
 
 
 async def split_certificate(
@@ -569,11 +660,21 @@ async def create_transfer(
     consideration: Decimal = Decimal("0"),
     stamp_duty: Decimal | None = None,
     lodged_on: date | None = None,
+    depository_ref: str | None = None,
     notes: str | None = None,
 ) -> SecretarialShareTransferDetail:
-    """Record the SH-4 as lodged. Nothing moves yet — the board has not approved it."""
+    """Record the SH-4 as lodged, or a transfer in demat. Nothing moves yet — the board has not
+    approved it.
+
+    While Rule 9A or 9B is in force on the date of transfer the shares can only move between demat
+    accounts (the holder dematerialises first), so the row is a transfer in demat: no instrument is
+    lodged with the company (s.56(1) excepts a transfer between beneficial owners in a depository's
+    records) and the stamp duty, if any, is collected by the depository. The mode is settled again
+    when the board approves it, on the date of approval.
+    """
     assert user.company_id is not None
     await get_entity(db, entity_id, user.company_id)
+    mode = "demat" if await _demat_in_force(db, user, entity_id, executed_on) else "physical"
 
     _, from_name, from_folio = await _resolve_party(
         db, entity_id, transferor_member_id, transferor_name
@@ -610,7 +711,9 @@ async def create_transfer(
         consideration=consideration,
         stamp_duty=stamp_duty,
         executed_on=executed_on,
-        lodged_on=lodged_on,
+        lodged_on=lodged_on if mode == "physical" else None,
+        mode=mode,
+        depository_ref=depository_ref,
         status="draft",
         notes=notes,
         owner=user.id,
@@ -628,6 +731,7 @@ async def create_transfer(
         company_id=user.company_id,
         data_after={
             "instrument_no": next_no,
+            "mode": mode,
             "from": from_name,
             "to": to_name,
             "shares": str(no_of_shares),
@@ -646,8 +750,11 @@ async def update_transfer(
             "Only a draft instrument can be edited. Approve, post or revert it instead."
         )
     for field, value in changes.items():
-        if value is not None and hasattr(transfer, field):
+        if value is not None and hasattr(transfer, field) and field != "mode":
             setattr(transfer, field, value)
+    if changes.get("executed_on"):
+        in_demat = await _demat_in_force(db, user, transfer.entity_id, transfer.executed_on)
+        transfer.mode = "demat" if in_demat else "physical"
     transfer.modified_by = user.id
     await db.flush()
     return transfer
@@ -684,7 +791,7 @@ async def approve_transfer(
             )
         transfer.board_meeting_id = board_meeting_id
         transfer.board_agenda_item_id = board_agenda_item_id
-        approved_on = approved_on or (meeting.held_at.date() if meeting.held_at else None)
+        approved_on = approved_on or (india_time(meeting.held_at).date() if meeting.held_at else None)
     elif circular_id:
         circular = await db.get(SecretarialCircular, circular_id)
         if circular is None or circular.company_id != user.company_id:
@@ -700,6 +807,24 @@ async def approve_transfer(
             "A transfer is approved by a board meeting or a passed circular resolution"
         )
 
+    # Rule 9A / 9B: once in force, a holder must dematerialise before transferring, so the company
+    # may not register a transfer of shares still in physical form.
+    from app.services.secretarial import demat as demat_service
+
+    await demat_service.assert_transfer_allowed(
+        db,
+        await get_entity(db, transfer.entity_id, user.company_id),
+        transferor_member_id=transfer.transferor_member_id,
+        no_of_shares=transfer.no_of_shares,
+        on=approved_on or date.today(),
+    )
+    # Approval is where the mode is settled: the check above has just refused physical shares if
+    # the rule is in force, so what the board approves then is a transfer in demat.
+    in_demat = await _demat_in_force(db, user, transfer.entity_id, approved_on or date.today())
+    transfer.mode = "demat" if in_demat else "physical"
+    if in_demat:
+        transfer.lodged_on = None
+
     transfer.status = "board_approved"
     transfer.approved_on = approved_on or date.today()
     transfer.modified_by = user.id
@@ -712,7 +837,7 @@ async def approve_transfer(
         action="approve",
         user_id=user.id,
         company_id=user.company_id,
-        data_after={"approved_on": str(transfer.approved_on)},
+        data_after={"approved_on": str(transfer.approved_on), "mode": transfer.mode},
     )
     return transfer
 
@@ -732,6 +857,10 @@ async def post_transfer(
     created and submitted, so the derived balances change there and nowhere else. Where
     they are not, the certificates alone carry the register, and ``share_transfer_id``
     stays null to say which mode this row is in.
+
+    A transfer in demat (``mode == "demat"``) moves no certificate: the shares went from one
+    demat account to the other through the depository, and a share held in a depository has
+    no distinctive number (s.45 proviso). Only the register of members and the ledger move.
     """
     assert user.company_id is not None
     transfer = await get_transfer(db, transfer_id, user.company_id)
@@ -740,7 +869,15 @@ async def post_transfer(
     entity = await get_entity(db, transfer.entity_id, user.company_id)
     shares = int(Decimal(transfer.no_of_shares))
     if Decimal(shares) != Decimal(transfer.no_of_shares):
-        raise ValidationError("Distinctive numbers only exist for whole shares")
+        raise ValidationError("Shares are transferred in whole numbers")
+    in_demat = transfer.mode == "demat"
+    if in_demat and surrender_certificate_id:
+        raise ValidationError(
+            f"{transfer.instrument_label} is a transfer in demat: the shares moved between demat accounts, "
+            "so there is no certificate to surrender. If a certificate is still live for shares that "
+            "were dematerialised, mark it Dematerialised under Certificates.",
+            field="surrender_certificate_id",
+        )
 
     # 1. The certificate being given up decides the distinctive range that travels.
     surrendered = None
@@ -766,7 +903,7 @@ async def post_transfer(
         surrendered.cancelled_on = posted_on or date.today()
         surrendered.cancelled_reason = (
             f"Transferred to {transfer.transferee_name} under instrument "
-            f"SH-4/{transfer.instrument_no}"
+            f"{transfer.instrument_label}"
         )
         surrendered.modified_by = user.id
         await db.flush()  # leave the exclusion predicate before the replacement lands
@@ -778,8 +915,8 @@ async def post_transfer(
     if entity.linked_company_id:
         transfer.share_transfer_id = await _post_accounts_transfer(db, user, transfer, entity)
 
-    # 3. The transferee's certificate, over the same numbers where they travelled.
-    if issue_certificate_to_transferee:
+    # 3. The transferee's certificate, over the same numbers where they travelled. None in demat.
+    if issue_certificate_to_transferee and not in_demat:
         issued = await issue_certificate(
             db,
             user,
@@ -796,7 +933,7 @@ async def post_transfer(
             distinctive=(
                 (surrendered.distinctive_from, surrendered.distinctive_to) if surrendered else None
             ),
-            notes=f"Issued on transfer under instrument SH-4/{transfer.instrument_no}",
+            notes=f"Issued on transfer under instrument {transfer.instrument_label}",
         )
         transfer.issued_certificate_id = issued.id
         if not surrendered:
@@ -805,7 +942,9 @@ async def post_transfer(
 
     # 4. Realign the Phase-1 declared holdings so the members register does not contradict
     #    the certificates sitting next to it on screen.
-    await _shift_declared_holdings(db, transfer, sign=1)
+    await _shift_declared_holdings(
+        db, transfer, sign=1, in_demat=in_demat or await _moved_in_demat(db, user, transfer)
+    )
 
     transfer.status = "issued_posted"
     transfer.posted_on = posted_on or date.today()
@@ -821,6 +960,7 @@ async def post_transfer(
         company_id=user.company_id,
         data_after={
             "posted_on": str(transfer.posted_on),
+            "mode": transfer.mode,
             "surrendered_certificate": surrendered.certificate_no if surrendered else None,
             "issued_certificate": transfer.issued_certificate_id and str(transfer.issued_certificate_id),
             "cap_table_row": transfer.share_transfer_id and str(transfer.share_transfer_id),
@@ -869,7 +1009,7 @@ async def _post_accounts_transfer(
     )
     row = ShareTransfer(
         company_id=entity.linked_company_id,
-        name=f"SH-4/{transfer.instrument_no}",
+        name=transfer.instrument_label,
         transfer_type="Transfer",
         from_shareholder_id=from_member.shareholder_id,
         to_shareholder_id=to_member.shareholder_id,
@@ -880,7 +1020,12 @@ async def _post_accounts_transfer(
         transfer_date=transfer.posted_on or transfer.executed_on,
         status="Submitted",
         docstatus=1,
-        remarks=f"Registered under instrument SH-4/{transfer.instrument_no}",
+        remarks=(
+            f"Transfer in demat {transfer.instrument_label}"
+            + (f" ({transfer.depository_ref})" if transfer.depository_ref else "")
+            if transfer.mode == "demat"
+            else f"Registered under instrument {transfer.instrument_label}"
+        ),
         owner=user.id,
         modified_by=user.id,
     )
@@ -889,8 +1034,67 @@ async def _post_accounts_transfer(
     return row.id
 
 
+async def _demat_in_force(db: AsyncSession, user: CurrentUser, entity_id: uuid.UUID, on: date) -> bool:
+    """Is Rule 9A or 9B in force for the entity on ``on``? Then its securities move and are issued
+    only in dematerialised form."""
+    from app.services.secretarial import demat as demat_service
+
+    entity = await get_entity(db, entity_id, user.company_id)
+    result = await demat_service.scope(db, entity, on=on)
+    return result["status"] == "in_force" and result["regime"] in ("rule_9a", "rule_9b")
+
+
+async def _moved_in_demat(db: AsyncSession, user: CurrentUser, transfer: SecretarialShareTransferDetail) -> bool:
+    """Was Rule 9A or 9B in force when the transfer was approved? Then the approval refused anything
+    but dematerialised shares (``demat.assert_transfer_allowed``), so what moved was in demat."""
+    return await _demat_in_force(db, user, transfer.entity_id, transfer.approved_on or date.today())
+
+
+async def _shift_allotted_holdings(
+    db: AsyncSession, event: SecretarialCapitalEvent, *, in_demat: bool
+) -> list[str]:
+    """Bring the register of members in line with an allotment, or with a completed buy-back.
+
+    The certificates were cut, but each member's ``shares_held`` stayed where it was: after a
+    rights issue the register of members showed the holdings from before it, while the
+    certificates showed the shares as allotted. A buy-back takes the shares off instead.
+
+    Under Rule 9A or 9B in force on the allotment date the company issues securities only in
+    demat (r.9A(1)(a), r.9B(1)(a)), so the shares are credited to the holder's demat holding by
+    the same rule as a transfer: a holder with no shares before starts at the shares allotted,
+    one whose earlier holding was never recorded stays "not recorded".
+
+    Returns the names of allottees with no member on the register: their shares are on a
+    certificate but someone has to enter them as a member (s.88)."""
+    sign = -1 if event.event_type == "buyback" else 1
+    not_on_register: list[str] = []
+    for allottee in event.allottees or []:
+        shares = Decimal(str(allottee.get("shares") or 0))
+        if shares <= 0:
+            continue
+        member = (
+            await db.get(SecretarialMember, uuid.UUID(str(allottee["member_id"])))
+            if allottee.get("member_id")
+            else None
+        )
+        if member is None or member.entity_id != event.entity_id:
+            not_on_register.append(str(allottee.get("name") or "an allottee with no name"))
+            continue
+        before = member.shares_held or Decimal(0)
+        member.shares_held = max(before + shares * sign, Decimal(0))
+        if in_demat:
+            if member.demat_shares is not None or before == 0:
+                member.demat_shares = max((member.demat_shares or Decimal(0)) + shares * sign, Decimal(0))
+        elif member.demat_shares is not None and member.demat_shares > member.shares_held:
+            member.demat_shares = member.shares_held
+        if member.share_class is None:
+            member.share_class = event.share_class
+    await db.flush()
+    return not_on_register
+
+
 async def _shift_declared_holdings(
-    db: AsyncSession, transfer: SecretarialShareTransferDetail, *, sign: int
+    db: AsyncSession, transfer: SecretarialShareTransferDetail, *, sign: int, in_demat: bool = False
 ) -> None:
     """Move the Phase-1 ``shares_held`` snapshot by the transferred amount.
 
@@ -898,6 +1102,11 @@ async def _shift_declared_holdings(
     position for an entity that has a transfer ledger — keeping them aligned is a
     display concern, not a source of truth, which is why nothing is validated against
     them here.
+
+    ``in_demat``: the shares moved were dematerialised (Rule 9A/9B in force at approval), so the demat
+    holdings move with them; a transferee with no shares before starts at the shares received, one whose
+    earlier holding was never recorded stays "not recorded". Otherwise the shares moved were physical and
+    a holder's demat figure is only kept from ending above what they hold.
     """
     delta = Decimal(transfer.no_of_shares) * sign
     for member_id, direction in (
@@ -909,7 +1118,13 @@ async def _shift_declared_holdings(
         member = await db.get(SecretarialMember, member_id)
         if member is None:
             continue
-        member.shares_held = (member.shares_held or Decimal(0)) + delta * direction
+        before = member.shares_held or Decimal(0)
+        member.shares_held = before + delta * direction
+        if in_demat:
+            if member.demat_shares is not None or before == 0:
+                member.demat_shares = max((member.demat_shares or Decimal(0)) + delta * direction, Decimal(0))
+        elif member.demat_shares is not None and member.demat_shares > member.shares_held:
+            member.demat_shares = max(member.shares_held, Decimal(0))
         if member.share_class is None:
             member.share_class = transfer.share_class
     await db.flush()
@@ -948,7 +1163,7 @@ async def revert_transfer(
         document_id=transfer.id,
         entity_id=transfer.entity_id,
         user=user,
-        summary=f"Revert SH-4/{transfer.instrument_no}: {reason.strip()[:120]}",
+        summary=f"Revert {transfer.instrument_label}: {reason.strip()[:120]}",
     )
 
     when = reverted_on or date.today()
@@ -958,7 +1173,7 @@ async def revert_transfer(
         if issued.status == "issued":
             issued.status = "cancelled"
             issued.cancelled_on = when
-            issued.cancelled_reason = f"Transfer SH-4/{transfer.instrument_no} reverted: {reason.strip()}"
+            issued.cancelled_reason = f"Transfer {transfer.instrument_label} reverted: {reason.strip()}"
             issued.modified_by = user.id
             await db.flush()
 
@@ -980,8 +1195,8 @@ async def revert_transfer(
             supersedes_id=original.id,
             distinctive=(original.distinctive_from, original.distinctive_to),
             notes=(
-                f"Reissued to {original.holder_name} on reversal of SH-4/"
-                f"{transfer.instrument_no}: {reason.strip()}"
+                f"Reissued to {original.holder_name} on reversal of "
+                f"{transfer.instrument_label}: {reason.strip()}"
             ),
         )
 
@@ -994,7 +1209,10 @@ async def revert_transfer(
             row.modified_by = user.id
             await db.flush()
 
-    await _shift_declared_holdings(db, transfer, sign=-1)
+    await _shift_declared_holdings(
+        db, transfer, sign=-1,
+        in_demat=transfer.mode == "demat" or await _moved_in_demat(db, user, transfer),
+    )
 
     transfer.status = "reverted"
     transfer.reverted_on = when
@@ -1049,12 +1267,35 @@ async def get_event(
     return row
 
 
+async def _assert_event_authority(db: AsyncSession, entity_id: uuid.UUID, links: dict[str, Any]) -> None:
+    """The meetings and circular an event rests on are this entity's, and each is the kind it is filed
+    as: the general meeting's date is what MGT-14 for a special resolution counts from (s.117(1))."""
+    # A committee of the board (an allotment committee, say) acts for the board.
+    kinds = {"board_meeting_id": ("board", "committee"), "general_meeting_id": ("agm", "egm")}
+    for field, allowed in kinds.items():
+        if not links.get(field):
+            continue
+        meeting = await db.get(SecretarialMeeting, links[field])
+        if meeting is None or meeting.entity_id != entity_id:
+            raise ValidationError("That meeting is not one of this company's", field=field)
+        if meeting.meeting_type not in allowed:
+            what = "a board or committee meeting" if field == "board_meeting_id" else "an AGM or EGM"
+            raise ValidationError(
+                f"The {meeting.meeting_type.upper()} cannot be linked here: this needs {what}", field=field
+            )
+    if links.get("circular_id"):
+        circular = await db.get(SecretarialCircular, links["circular_id"])
+        if circular is None or circular.entity_id != entity_id:
+            raise ValidationError("That circular resolution is not one of this company's", field="circular_id")
+
+
 async def create_event(
     db: AsyncSession, user: CurrentUser, payload: dict[str, Any]
 ) -> SecretarialCapitalEvent:
     assert user.company_id is not None
     entity_id = payload["entity_id"]
     await get_entity(db, entity_id, user.company_id)
+    await _assert_event_authority(db, entity_id, payload)
 
     if payload.get("event_type") == "esop_exercise":
         # An exercise only exists in relation to the grant it is taken up under: it
@@ -1094,6 +1335,7 @@ async def update_event(
     event = await get_event(db, event_id, user.company_id)
     if event.status in ("allotted", "cancelled"):
         raise ValidationError(f"An event that is {event.status} is closed to editing")
+    await _assert_event_authority(db, event.entity_id, changes)
     for field, value in changes.items():
         if hasattr(event, field):
             setattr(event, field, value)
@@ -1121,6 +1363,15 @@ async def approve_event(
             "Name the meeting or circular resolution that authorised this — an offer "
             "with no resolution behind it is not an offer"
         )
+
+    # Rule 9A / 9B: before an offer, buy-back, bonus or rights issue the promoters, directors and
+    # KMP must hold everything in demat, and the company must not be in default of the depository
+    # fees or deposit. Checked before the maker-checker step for the same reason as the resolution.
+    from app.services.secretarial import demat as demat_service
+
+    await demat_service.assert_offer_allowed(
+        db, await get_entity(db, event.entity_id, user.company_id), event.event_type, on=date.today()
+    )
 
     # Allotments and dividends follow from this, so it is gated like the other actions
     # whose consequences are hard to walk back. Placed after the resolution check so a
@@ -1171,31 +1422,296 @@ async def approve_event(
 #   buyback          -> SH-9 (declaration of solvency) and SH-8 (letter of offer), both to be filed
 #                       with the Registrar *before* the letter of offer is sent (s.68(6); Rule 17),
 #                       so they fall due on the offer date, not a number of days after anything.
+# MGT-14 for the special resolution behind an event is not in this table: see _SPECIAL_RESOLUTION_EVENTS.
 _APPROVAL_FILINGS: dict[str, tuple[str, ...]] = {
     "capital_increase": ("SH-7",),
     "buyback": ("SH-9", "SH-8"),
 }
+
+# --- MGT-14 for the special resolution behind a capital event ---------------------------------------
+# Every special resolution is filed in MGT-14 (s.117(3)(a)) "within thirty days of the passing" of it
+# (s.117(1)). These events rest on one, passed by the general meeting before the shares move:
+#   preferential_allotment -> s.62(1)(c).
+#   private_placement      -> rule 14(1) of the Prospectus and Allotment Rules: a special resolution for
+#                             each offer.
+#   esop_grant             -> s.62(1)(b) and rule 12(1) of the Share Capital Rules, for the scheme. A
+#                             private company may pass it as an ordinary resolution (G.S.R. 464(E), 5 June
+#                             2015), which is not filed, so there MGT-14 follows only an item recorded as
+#                             special. One resolution covers every grant under the scheme, so one MGT-14
+#                             per meeting. A grant with no general meeting linked raises none: it is often
+#                             a later grant under a scheme approved long ago.
+#   buyback                -> s.68(2)(b), above ten per cent of paid-up equity capital and free reserves.
+#                             Up to that the board authorises it (the proviso), so only a buy-back with a
+#                             general meeting linked raises it.
+# An exercise of options rests on the scheme's resolution and raises nothing of its own.
+#
+# Signing the general meeting's minutes also puts each special resolution on the calendar as an MGT-14
+# row (``events.on_minutes_signed``). The filing prepared here is linked to that row, so filing it closes
+# the row; whichever comes first, the other finds it (``link_mgt14_to_minutes``).
+_SPECIAL_RESOLUTION_EVENTS: dict[str, str] = {
+    "preferential_allotment": "s.62(1)(c)",
+    "private_placement": "rule 14(1) of the Prospectus and Allotment Rules",
+    "esop_grant": "s.62(1)(b) and rule 12(1) of the Share Capital Rules",
+    "buyback": "s.68(2)(b)",
+}
+# The words that tie an agenda item to the event, when its meeting passed more than one resolution.
+_RESOLUTION_WORDS: dict[str, tuple[str, ...]] = {
+    "preferential_allotment": ("preferential",),
+    "private_placement": ("private placement",),
+    "esop_grant": ("stock option", "esop", "option scheme", "option plan"),
+    "buyback": ("buy-back", "buyback", "buy back"),
+}
+_MGT14_DAYS = 30
+_NOT_HELD = ("draft", "scheduled", "circulated", "cancelled")
+# A calendar row in one of these needs nothing more filed.
+_ROW_SETTLED = ("filed", "completed", "waived", "not_applicable")
+
+
+async def _special_resolution_on(db: AsyncSession, event: SecretarialCapitalEvent) -> date | None:
+    """The day the event's general meeting was held (India time), if one is linked and has been held."""
+    if not event.general_meeting_id:
+        return None
+    meeting = await db.get(SecretarialMeeting, event.general_meeting_id)
+    if meeting is None or meeting.held_at is None or meeting.status in _NOT_HELD:
+        return None
+    return india_time(meeting.held_at).date()
+
+
+async def _resolution_item(
+    db: AsyncSession, event: SecretarialCapitalEvent, *, only_special_will_do: bool
+) -> tuple[SecretarialAgendaItem | None, int]:
+    """The agenda item of the event's general meeting that passed its resolution, and how many special
+    resolutions that meeting passed. An item whose words name the event is the one, preferring a special
+    one if several do; failing that, the meeting's only special resolution, when the event must rest on
+    one (``only_special_will_do``). None when it cannot be told."""
+    if not event.general_meeting_id:
+        return None, 0
+    rows = (
+        await db.execute(
+            select(SecretarialAgendaItem)
+            .where(
+                SecretarialAgendaItem.meeting_id == event.general_meeting_id,
+                SecretarialAgendaItem.resolution_kind.in_(("ordinary", "special")),
+            )
+            .order_by(SecretarialAgendaItem.seq)
+        )
+    ).scalars().all()
+    # A resolution that failed, or was never moved, passed nothing (as in events.on_minutes_signed).
+    moved = [r for r in rows if r.is_passed is not False and r.outcome not in ("noted", "deferred", "withdrawn")]
+    specials = [r for r in moved if r.resolution_kind == "special"]
+    words = _RESOLUTION_WORDS.get(event.event_type or "", ())
+    named = [
+        r for r in moved
+        if any(w in " ".join(filter(None, (r.title, r.resolution_text))).lower() for w in words)
+    ]
+    if len(named) > 1:
+        named = [r for r in named if r.resolution_kind == "special"]
+    if len(named) == 1:
+        return named[0], len(specials)
+    if not named and only_special_will_do and len(specials) == 1:
+        return specials[0], 1
+    return None, len(specials)
+
+
+async def _mgt14_row(
+    db: AsyncSession, event: SecretarialCapitalEvent, item: SecretarialAgendaItem
+) -> SecretarialComplianceItem | None:
+    """The MGT-14 calendar row signed minutes raised for the item: its rule code ends in the item's id
+    (``events.event_code``)."""
+    return await db.scalar(
+        select(SecretarialComplianceItem)
+        .where(
+            SecretarialComplianceItem.entity_id == event.entity_id,
+            SecretarialComplianceItem.rule_code.like(f"MGT-14:%-{item.id.hex[:8]}"),
+        )
+        .limit(1)
+    )
+
+
+def _mgt14_note(
+    event: SecretarialCapitalEvent,
+    resolved_on: date | None,
+    *,
+    item: SecretarialAgendaItem | None,
+    row: SecretarialComplianceItem | None,
+    specials: int,
+) -> tuple[date | None, str]:
+    """MGT-14's due date and note. With no held general meeting there is no date to count from, and a
+    date counted from the allotment instead would be later than the real deadline, so none is given."""
+    basis = _SPECIAL_RESOLUTION_EVENTS.get(event.event_type or "", "")
+    if resolved_on is None:
+        due = None
+        note = (
+            f"Prepared from {event.title}. Due within {_MGT14_DAYS} days of the special resolution "
+            f"({basis}; s.117(1)), but "
+            + (
+                "the linked general meeting is not marked held yet: the due date is set when its "
+                "minutes are signed."
+                if event.general_meeting_id
+                else "no held general meeting is linked to this event: link the meeting that passed "
+                "the resolution, and enter the due date here."
+            )
+        )
+    else:
+        due = resolved_on + timedelta(days=_MGT14_DAYS)
+        note = (
+            f"Prepared from {event.title}. Due within {_MGT14_DAYS} days of the special resolution "
+            f"({basis}) passed on {resolved_on.isoformat()} (s.117(1))."
+        )
+    if item is not None:
+        what = f"item {item.seq} ({item.title[:80]})"
+        note += (
+            f" Linked to the calendar row the signed minutes raised for {what}: filing this closes it."
+            if row is not None
+            else f" The resolution is {what}; signing the minutes links this to the calendar row they raise for it."
+        )
+    elif specials > 1:
+        note += (
+            f" The meeting passed {specials} special resolutions and none reads as this event's, so this "
+            "is not linked to a calendar row: when it is filed, mark the row for its resolution filed too."
+        )
+    return due, note
+
+
+async def _prepare_mgt14(
+    db: AsyncSession, user: CurrentUser, event: SecretarialCapitalEvent, *, at_allotment: bool
+) -> bool:
+    """Prepare MGT-14 for the special resolution the event rests on, or bring the one already prepared up
+    to date: link it to the calendar row the signed minutes raised, and give it the due date it lacked.
+
+    Until the resolution has been passed (its general meeting held) nothing is prepared, except at
+    allotment (``at_allotment``), the last chance for an issue: there it is prepared without a due date.
+    Never a second MGT-14 for one resolution: not when another filing is already linked to its calendar
+    row or the row is settled, and not when another event of the same kind on the same meeting prepared
+    one. Returns whether one was prepared."""
+    from app.services.secretarial import filings as filings_service
+    from app.services.secretarial.resolution_library import PRIVATE_CLASSES
+
+    if event.event_type not in _SPECIAL_RESOLUTION_EVENTS:
+        return False
+    if event.event_type in ("esop_grant", "buyback") and not event.general_meeting_id:
+        return False
+    entity = await db.get(SecretarialEntity, event.entity_id)
+    private_scheme = (
+        event.event_type == "esop_grant" and entity is not None and entity.entity_class in PRIVATE_CLASSES
+    )
+    item, specials = await _resolution_item(db, event, only_special_will_do=not private_scheme)
+    if private_scheme and (item is None or item.resolution_kind != "special"):
+        return False
+    row = await _mgt14_row(db, event, item) if item is not None else None
+    resolved_on = await _special_resolution_on(db, event)
+
+    async def linked_elsewhere(exclude: uuid.UUID | None) -> bool:
+        stmt = select(SecretarialFiling.id).where(
+            SecretarialFiling.compliance_item_id == row.id, SecretarialFiling.form_code == "MGT-14"
+        )
+        if exclude is not None:
+            stmt = stmt.where(SecretarialFiling.id != exclude)
+        return await db.scalar(stmt.limit(1)) is not None
+
+    filing = await db.scalar(
+        select(SecretarialFiling).where(
+            SecretarialFiling.entity_id == event.entity_id,
+            SecretarialFiling.form_code == "MGT-14",
+            SecretarialFiling.capital_event_id == event.id,
+        )
+    )
+    if filing is not None:
+        link = row is not None and filing.compliance_item_id is None and not await linked_elsewhere(filing.id)
+        dated = filing.due_on is None and resolved_on is not None
+        if link or dated:
+            if link:
+                filing.compliance_item_id = row.id
+            due, filing.notes = _mgt14_note(event, resolved_on, item=item, row=row, specials=specials)
+            if dated:
+                filing.due_on = due
+                filing.fy = current_fy(resolved_on)
+            filing.modified_by = user.id
+            await db.flush()
+        return False
+
+    if resolved_on is None and not at_allotment:
+        return False  # not passed yet: signing the minutes, or the allotment, prepares it
+    if row is not None:
+        if row.status in _ROW_SETTLED or await linked_elsewhere(None):
+            return False
+    elif event.general_meeting_id:
+        sibling = await db.scalar(
+            select(SecretarialFiling.id)
+            .join(SecretarialCapitalEvent, SecretarialCapitalEvent.id == SecretarialFiling.capital_event_id)
+            .where(
+                SecretarialFiling.entity_id == event.entity_id,
+                SecretarialFiling.form_code == "MGT-14",
+                SecretarialCapitalEvent.general_meeting_id == event.general_meeting_id,
+                SecretarialCapitalEvent.event_type == event.event_type,
+                SecretarialCapitalEvent.id != event.id,
+            )
+            .limit(1)
+        )
+        if sibling is not None:
+            return False
+
+    due, note = _mgt14_note(event, resolved_on, item=item, row=row, specials=specials)
+    await filings_service.record(
+        db,
+        user,
+        entity_id=event.entity_id,
+        form_code="MGT-14",
+        compliance_item_id=row.id if row is not None else None,
+        fy=current_fy(resolved_on or date.today()),
+        status="prepared",
+        due_on=due,
+        capital_event_id=event.id,
+        meeting_id=event.general_meeting_id or event.board_meeting_id,
+        circular_id=event.circular_id,
+        notes=note,
+        commit=False,
+    )
+    return True
+
+
+async def link_mgt14_to_minutes(db: AsyncSession, user: CurrentUser, meeting: SecretarialMeeting) -> int:
+    """Signing a general meeting's minutes: prepare MGT-14 for each approved capital event that rests on a
+    special resolution it passed, or link the one already prepared to the calendar row the minutes have
+    just raised. Called by ``events.on_minutes_signed`` once it has raised them. Returns how many were
+    prepared."""
+    events = (
+        await db.execute(
+            select(SecretarialCapitalEvent).where(
+                SecretarialCapitalEvent.general_meeting_id == meeting.id,
+                SecretarialCapitalEvent.status.in_(("approved", "allotted")),
+                SecretarialCapitalEvent.event_type.in_(tuple(_SPECIAL_RESOLUTION_EVENTS)),
+            ).order_by(SecretarialCapitalEvent.creation)
+        )
+    ).scalars().all()
+    prepared = 0
+    for event in events:
+        prepared += await _prepare_mgt14(db, user, event, at_allotment=False)
+    return prepared
 
 
 async def _prepare_approval_filings(
     db: AsyncSession, user: CurrentUser, event: SecretarialCapitalEvent
 ) -> list[str]:
     """Draft the returns an approved capital event makes due. Same rules as the allotment path:
-    prepared, never filed, never duplicated."""
+    prepared, never filed, never duplicated. MGT-14 for the special resolution behind the event comes
+    from ``_prepare_mgt14``, once its general meeting has been held."""
     from app.services.secretarial import filings as filings_service
 
     forms = _APPROVAL_FILINGS.get(event.event_type or "", ())
+    prepared: list[str] = []
+    if await _prepare_mgt14(db, user, event, at_allotment=False):
+        prepared.append("MGT-14")
     if not forms:
-        return []
+        return prepared
 
     meeting = event.general_meeting_id or event.board_meeting_id
     resolved_on = date.today()
     if meeting:
         row = await db.get(SecretarialMeeting, meeting)
         if row is not None and row.held_at is not None:
-            resolved_on = row.held_at.date()
+            resolved_on = india_time(row.held_at).date()
 
-    prepared: list[str] = []
     for form_code in forms:
         existing = await db.scalar(
             select(SecretarialFiling.id).where(
@@ -1245,9 +1761,10 @@ async def _prepare_approval_filings(
 _ALLOTMENT_FILINGS: dict[str, tuple[str, ...]] = {
     "right_issue": ("PAS-3",),
     "private_placement": ("PAS-3",),
-    # A preferential allotment is made on a special resolution, so the resolution
-    # itself is filable under s.117(3)(a) as well as the allotment under s.39(4).
-    "preferential_allotment": ("PAS-3", "MGT-14"),
+    # On the s.42(8) clock: see _PAS3_FIFTEEN_DAY_EVENTS. The special resolution behind a
+    # preferential allotment or a private placement is filed in MGT-14 as well, from its own
+    # date: see _SPECIAL_RESOLUTION_EVENTS.
+    "preferential_allotment": ("PAS-3",),
     "bonus_issue": ("PAS-3",),
     # The exercise, not the grant: s.62(1)(b) confers a right to subscribe, and no
     # shares exist until somebody takes it up.
@@ -1261,8 +1778,18 @@ _ALLOTMENT_FILINGS: dict[str, tuple[str, ...]] = {
     # resolution: raise it from the calendar's "event-driven filing" action.
 }
 
-# s.39(4): the return of allotment is due within thirty days of the allotment.
+# s.39(4) and rule 12(1): the return of allotment is due within thirty days of the allotment.
 _PAS3_DAYS = 30
+# s.42(8), as substituted by the Companies (Amendment) Act, 2017: an allotment on private placement
+# files its return of allotment "within fifteen days from the date of the allotment". A preferential
+# issue must "also comply with conditions laid down in section 42" (rule 13(1) of the Companies (Share
+# Capital and Debentures) Rules, 2014), so it is on the same clock. The 2015 proviso (G.S.R. 210(E))
+# relaxes only rule 14(1) and the proviso to rule 14(3), for an offer to existing members.
+_PAS3_PRIVATE_PLACEMENT_DAYS = 15
+_PAS3_FIFTEEN_DAY_EVENTS = {
+    "private_placement": "s.42(8): a private placement",
+    "preferential_allotment": "s.42(8), applied to a preferential issue by rule 13(1) of the Share Capital Rules",
+}
 # s.64(1): notice of alteration of share capital, within thirty days of the
 # resolution.
 _SH7_DAYS = 30
@@ -1295,9 +1822,6 @@ async def _prepare_triggered_filings(
     from app.services.secretarial import filings as filings_service
 
     forms = _ALLOTMENT_FILINGS.get(event.event_type or "", ())
-    if not forms:
-        return []
-
     fy = current_fy(on)
     prepared: list[str] = []
     for form_code in forms:
@@ -1311,6 +1835,9 @@ async def _prepare_triggered_filings(
         if existing is not None:
             continue
         days = _FILING_DAYS.get(form_code, _PAS3_DAYS)
+        fifteen_days = _PAS3_FIFTEEN_DAY_EVENTS.get(event.event_type) if form_code == "PAS-3" else None
+        if fifteen_days:
+            days = _PAS3_PRIVATE_PLACEMENT_DAYS
         await filings_service.record(
             db,
             user,
@@ -1328,11 +1855,18 @@ async def _prepare_triggered_filings(
             notes=(
                 f"Prepared automatically from {event.title}. "
                 f"Due within {days} days of "
-                f"{'completion' if event.event_type == 'buyback' else 'allotment'} on {on.isoformat()}."
+                f"{'completion' if event.event_type == 'buyback' else 'allotment'} on {on.isoformat()}"
+                + (f" ({fifteen_days})." if fifteen_days else ".")
             ),
             commit=False,
         )
         prepared.append(form_code)
+    # The special resolution's MGT-14, if approval did not prepare it (its general meeting was not held
+    # yet, or none was linked): counted from the resolution, never from the allotment, which would put
+    # the deadline after the real one. An ESOP grant is never allotted, and its exercise rests on the
+    # scheme's resolution, so neither comes here.
+    if event.event_type in _SPECIAL_RESOLUTION_EVENTS and await _prepare_mgt14(db, user, event, at_allotment=True):
+        prepared.append("MGT-14")
     return prepared
 
 
@@ -1344,8 +1878,13 @@ async def allot_event(
     allotted_on: date,
     shares_allotted: Decimal | None = None,
     issue_certificates: bool = True,
+    not_on_register: list[str] | None = None,
 ) -> tuple[SecretarialCapitalEvent, list[SecretarialShareCertificate]]:
     """Allot the shares and issue a certificate to each allottee.
+
+    The register of members moves with it (``_shift_allotted_holdings``). Pass a list as
+    ``not_on_register`` to be told which allottees have no member to move: their shares are on a
+    certificate but nobody holds them on the register until someone enters them.
 
     The allottee list on the event is the offer as made; the certificates are the shares
     as issued. Issuing them here rather than by hand afterwards is the point — an
@@ -1377,7 +1916,41 @@ async def allot_event(
     certificates: list[SecretarialShareCertificate] = []
     allottees = event.allottees or []
 
-    if issue_certificates and event.event_type != "dividend":
+    # Rule 9A(1)(a) / 9B(1)(a): once in force the company issues securities only in demat. The
+    # shares are credited to each allottee's demat account (s.56(4) proviso: the depository is told
+    # of the allotment at once), so no certificate is cut, and the register of members is the only
+    # place they show here. An allottee who is not on it would leave shares held by nobody.
+    in_demat = event.event_type != "dividend" and await _demat_in_force(
+        db, user, event.entity_id, allotted_on
+    )
+    if in_demat:
+        if not allottees:
+            raise ValidationError(
+                "No allottees on this event. Under Rule 9A/9B the shares are credited to each "
+                "allottee's demat account, so name them (from the register of members) before allotting."
+            )
+        missing = []
+        for allottee in allottees:
+            if Decimal(str(allottee.get("shares") or 0)) <= 0:
+                continue
+            member = (
+                await db.get(SecretarialMember, uuid.UUID(str(allottee["member_id"])))
+                if allottee.get("member_id")
+                else None
+            )
+            if member is None or member.entity_id != event.entity_id:
+                missing.append(str(allottee.get("name") or "an allottee with no name"))
+        if missing:
+            raise ValidationError(
+                "Rule 9A/9B is in force, so the shares are issued only in demat and no certificate is cut: "
+                "they show only on the register of members. Add "
+                + ", ".join(missing)
+                + " under Members, with their demat account, and name them on the allotment first.",
+                field="allottees",
+            )
+
+    # A buy-back takes shares in; cutting a certificate to each seller would have created them.
+    if issue_certificates and not in_demat and event.event_type not in ("dividend", "buyback"):
         if not allottees:
             raise ValidationError(
                 "No allottees on this event. Add them before allotting, or allot without "
@@ -1415,9 +1988,17 @@ async def allot_event(
     event.allotted_on = allotted_on
     event.status = "allotted"
     if event.paid_up_before is not None and total and event.face_value:
-        event.paid_up_after = Decimal(event.paid_up_before) + total * Decimal(event.face_value)
+        # A buy-back extinguishes the shares it takes in (s.68(7)), so paid-up capital falls.
+        sign = -1 if event.event_type == "buyback" else 1
+        event.paid_up_after = Decimal(event.paid_up_before) + sign * total * Decimal(event.face_value)
     event.modified_by = user.id
     await db.flush()
+
+    off_register: list[str] = []
+    if event.event_type != "dividend":
+        off_register = await _shift_allotted_holdings(db, event, in_demat=in_demat)
+    if not_on_register is not None:
+        not_on_register.extend(off_register)
 
     prepared = await _prepare_triggered_filings(db, user, event, on=allotted_on)
 
@@ -1433,6 +2014,8 @@ async def allot_event(
             "shares_allotted": str(total),
             "certificates": [c.certificate_no for c in certificates],
             "filings_prepared": prepared,
+            "not_on_register": off_register,
+            "in_demat": in_demat,
         },
     )
     return event, certificates
@@ -1446,6 +2029,7 @@ async def exercise_options(
     exercised_on: date,
     exercises: list[dict[str, Any]],
     issue_certificates_now: bool = True,
+    not_on_register: list[str] | None = None,
 ) -> tuple[SecretarialCapitalEvent, SecretarialCapitalEvent, list[SecretarialShareCertificate]]:
     """Turn granted options into shares (s.62(1)(b)).
 
@@ -1548,6 +2132,7 @@ async def exercise_options(
         allotted_on=exercised_on,
         shares_allotted=taken,
         issue_certificates=issue_certificates_now,
+        not_on_register=not_on_register,
     )
     return grant, exercise, certificates
 
@@ -1603,6 +2188,10 @@ async def cap_table(
     should agree with it; a disagreement is reported rather than silently reconciled,
     because a register that quietly matches itself to the ledger hides the very error
     worth knowing about.
+
+    Once any shares are held in demat the certificates cannot be the record: demat shares have
+    none (s.45 proviso), and an allotment or transfer in demat cuts none. The table is then built
+    from the register of members (``_cap_table_from_members``).
     """
     stmt = select(SecretarialShareCertificate).where(
         SecretarialShareCertificate.entity_id == entity.id,
@@ -1611,6 +2200,21 @@ async def cap_table(
     if share_class:
         stmt = stmt.where(SecretarialShareCertificate.share_class == share_class)
     certificates = list((await db.execute(stmt.order_by(SecretarialShareCertificate.distinctive_from))).scalars())
+
+    current = list(
+        (
+            await db.execute(
+                select(SecretarialMember).where(
+                    SecretarialMember.entity_id == entity.id,
+                    SecretarialMember.ceased_on.is_(None),
+                )
+            )
+        ).scalars()
+    )
+    if share_class:
+        current = [m for m in current if (m.share_class or "Equity") == share_class]
+    if any(m.demat_shares for m in current):
+        return await _cap_table_from_members(db, entity, current, certificates, share_class=share_class)
 
     notes: list[str] = []
     rows: dict[tuple[str, str], dict[str, Any]] = {}
@@ -1692,6 +2296,99 @@ async def cap_table(
         "unissued_from": await peek_distinctive(
             db, entity_id=entity.id, share_class=share_class or "Equity"
         ),
+        "notes": notes,
+    }
+
+
+async def _cap_table_from_members(
+    db: AsyncSession,
+    entity: SecretarialEntity,
+    members: list[SecretarialMember],
+    certificates: list[SecretarialShareCertificate],
+    *,
+    share_class: str | None,
+) -> dict[str, Any]:
+    """The cap table when shares are held in demat: the register of members, with the live
+    certificates shown against the physical part of each holding.
+
+    A certificate still live for shares the register shows in demat is the same shares counted
+    twice, so it is named in the notes rather than added in. A certificate held by someone not on
+    the register is a physical holding nobody else records, so it is added as its own row.
+    """
+    from app.services.secretarial.demat import physical
+
+    by_member: dict[uuid.UUID, list[SecretarialShareCertificate]] = {}
+    off_register: list[SecretarialShareCertificate] = []
+    member_ids = {m.id for m in members}
+    for certificate in certificates:
+        if certificate.member_id in member_ids:
+            by_member.setdefault(certificate.member_id, []).append(certificate)
+        else:
+            off_register.append(certificate)
+
+    notes = [
+        "Shares are held in demat, so the register of members, kept from the depository's records, is "
+        "the record of who holds what. Certificates cover only shares still in physical form; a share "
+        "held in a depository has no distinctive number (s.45 proviso)."
+    ]
+    rows: list[dict[str, Any]] = []
+    total = Decimal(0)
+    for member in members:
+        held = Decimal(member.shares_held or 0)
+        live = by_member.get(member.id, [])
+        if held <= 0 and not live:
+            continue
+        phys = physical(member)
+        on_paper = sum((Decimal(c.no_of_shares) for c in live), Decimal(0))
+        if phys is not None and on_paper > phys:
+            notes.append(
+                f"{member.member_name}: certificates for {on_paper:,.0f} shares are still live, but only "
+                f"{phys:,.0f} are held in physical form. If they were dematerialised, mark them "
+                "Dematerialised under Certificates."
+            )
+        rows.append({
+            "member_id": member.id,
+            "holder_name": member.member_name,
+            "folio_no": member.folio_no,
+            "share_class": member.share_class or "Equity",
+            "shares": held,
+            "certificates": len(live),
+            "distinctive_ranges": [f"{c.distinctive_from}–{c.distinctive_to}" for c in live],
+            "demat_shares": member.demat_shares,
+            "physical_shares": phys,
+        })
+        total += held
+    for certificate in off_register:
+        rows.append({
+            "member_id": None,
+            "holder_name": certificate.holder_name,
+            "folio_no": certificate.folio_no,
+            "share_class": certificate.share_class,
+            "shares": Decimal(certificate.no_of_shares),
+            "certificates": 1,
+            "distinctive_ranges": [f"{certificate.distinctive_from}–{certificate.distinctive_to}"],
+            "demat_shares": None,
+            "physical_shares": Decimal(certificate.no_of_shares),
+        })
+        total += Decimal(certificate.no_of_shares)
+    if off_register:
+        notes.append(
+            "Held on a certificate by someone not on the register of members: "
+            + ", ".join(sorted({c.holder_name for c in off_register}))
+            + ". Add them under Members."
+        )
+    if entity.linked_company_id:
+        notes.append("This company's books keep a share ledger too; it should agree with the register of members.")
+
+    for row in rows:
+        row["pct"] = (row["shares"] / total * 100).quantize(Decimal("0.01")) if total else None
+    rows.sort(key=lambda r: r["shares"], reverse=True)
+    return {
+        "entity_id": entity.id,
+        "source": "members",
+        "total_shares": total,
+        "rows": rows,
+        "unissued_from": await peek_distinctive(db, entity_id=entity.id, share_class=share_class or "Equity"),
         "notes": notes,
     }
 

@@ -206,12 +206,28 @@ async def reevaluate_applicability(
     number moving — an obligation that looked applicable, was worked, and now
     computes as exempt is a conversation to have, not a row to delete.
     """
+    from app.models.secretarial import SecretarialComplianceItem
     from app.schemas.secretarial import GenerateCalendarIn
     from app.services.secretarial import compliance as compliance_service
+    from app.services.secretarial.common import fy_label, parse_fy
 
+    entity_id = entity.id
     result = await compliance_service.generate_calendar(
-        db, GenerateCalendarIn(fy=fy, entity_id=entity.id), user
+        db, GenerateCalendarIn(fy=fy, entity_id=entity_id), user
     )
+    # CSR, the small company's turnover and internal audit read the *preceding* year, so this year's
+    # figures also decide next year's calendar. It is re-run only if it already exists: entering
+    # figures does not open a calendar for a year nobody has started.
+    next_fy = fy_label(parse_fy(fy) + 1)
+    if await db.scalar(
+        select(SecretarialComplianceItem.id).where(
+            SecretarialComplianceItem.entity_id == entity_id,
+            SecretarialComplianceItem.fy == next_fy,
+        ).limit(1)
+    ):
+        await compliance_service.generate_calendar(
+            db, GenerateCalendarIn(fy=next_fy, entity_id=entity_id), user
+        )
     return result.model_dump()
 
 

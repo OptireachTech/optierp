@@ -213,7 +213,7 @@ Asha's finance manager, Divya, switches the module on and sets Greenfield up.
 | 8 | **Compliance calendar** → year `2025-26` → **Generate** | About 14 obligations appear; the rest (CSR, listed-company forms) are not applicable | — |
 
 *What the calendar says:* AGM due **30 September 2026**; AOC-4 (financial statements) **30 October**;
-MGT-7 (annual return) **29 November**; DIR-3 KYC **30 September**; DPT-3 (deposits return)
+MGT-7 (annual return) **29 November**; DIR-3 KYC Web **30 June**, once every three financial years from FY 2025-26 (30 September before); DPT-3 (deposits return)
 **30 June**; MSME-1 due 31 October and 30 April. CSR-2 is **not** added because the figures are
 below every threshold.
 
@@ -391,7 +391,7 @@ must confirm them** (see [§6.4](#64-points-for-the-reviewing-company-secretary)
 | **ADT-1** | Notice of the auditor's appointment | 15 days after the AGM where appointed | Calendar row (added every year — see §6.4) |
 | **DPT-3** | Return of deposits and money received that is not a deposit | 30 June | Calendar row |
 | **MSME-1** | Half-yearly report of amounts owed to small suppliers for over 45 days | 31 October (Apr–Sep) and 30 April (Oct–Mar) | Two calendar rows |
-| **DIR-3 KYC** | Director's identity re-confirmation. A DIN not confirmed is deactivated | 30 September in the module — **may be out of date, see §6.4** | Calendar row |
+| **DIR-3 KYC** | Director's identity re-confirmation. A DIN not confirmed is deactivated | DIR-3 KYC Web by 30 June, once every three financial years (G.S.R. 943(E), from 31 March 2026); the KYC tracker shows each director's next due date from the last filing | Calendar row, KYC tracker |
 | **PAS-6** | Half-yearly reconciliation of share capital, for unlisted public companies | 60 days after each half-year | Two calendar rows |
 | **CSR-2** | Corporate social responsibility report — only for larger or more profitable companies | 31 March of the following year in the module | Calendar row **only if the figures say it applies** |
 | **MBP-1** | Each director's disclosure of their interests in other entities | At the first board meeting of the year | Calendar row; **kept internally, not filed** |
@@ -621,7 +621,7 @@ qualified CS*, not conclusions.
 
 | # | Point | Detail | Confidence |
 |---|---|---|---|
-| 1 | **DIR-3 KYC — possible change of rule** | The module says *every DIN holder, annually, by 30 September, by DIR-3 KYC*. Secondary sources (India Briefing, TaxGuru and others) report that the *Companies (Appointment and Qualification of Directors) Amendment Rules, 2025*, notified **31 December 2025** and effective **31 March 2026**, replace the annual KYC with a **once-every-three-financial-years** filing, on the **web form only**, by **30 June**, with a **transition** whose details differ between sources (30 September 2026 for the first cycle; or next filing in 2028 for those who filed in 2025-26). I could not read the official notification | PARTLY VERIFIED. **Check before real use.** Applies to the company rule and to the LLP rule |
+| 1 | **DIR-3 KYC — rule changed, module updated** | Rule 12A as amended by G.S.R. 943(E) (31 December 2025, in force 31 March 2026): DIR-3 KYC Web, once every three financial years, by 30 June. A director who filed in FY 2025-26 is next due by 30 June 2028. The module now follows this (rule version 2, a draft until a CS publishes it); the calendar closes the yearly rows that no longer apply. Not modelled: the first filing for a DIN allotted in FY 2025-26, and the filing within 30 days of a change of particulars | Read from secondary sources, not the Gazette text. **Confirm before publishing the rule** |
 | 2 | **"Rule 5" label** | The meeting-only list is labelled "Rule 5 / s.179(3)…". Public sources describe **Rule 5** of the Meetings of Board Rules as the *circulation procedure* and place the *meeting-only list* in **s.179(3) read with Rule 8**. The list itself looks substantially right | PARTLY VERIFIED |
 | 3 | **ADT-1 every year** | Added to the calendar each year. The appointment is for a five-year term and the form follows an appointment, so in most years a CS would waive it | My reading; **confirm** |
 | 4 | **AGM-linked dates** | See 6.2 | Verified in the code |

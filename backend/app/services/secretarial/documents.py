@@ -159,6 +159,19 @@ async def get_usable_pack(
 # --- Generation -------------------------------------------------------------------
 
 
+def _place(
+    resolved: list[dict[str, Any]], extra: list[dict[str, Any]], annex: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """The agenda where the pack marks ``"slot": "agenda"`` (after the last block if it marks
+    none), then anything annexed at the very end. The marker itself is dropped."""
+    slot = next((i for i, b in enumerate(resolved) if b.get("slot") == block_lib.AGENDA_SLOT), None)
+    if slot is None:
+        body = resolved + extra
+    else:
+        body = resolved[:slot] + extra + resolved[slot + 1:]
+    return body + annex
+
+
 async def generate(
     db: AsyncSession,
     user: CurrentUser,
@@ -168,13 +181,17 @@ async def generate(
     fragment: str,
     form_data: dict[str, Any] | None = None,
     extra_blocks: list[dict[str, Any]] | None = None,
+    annex_blocks: list[dict[str, Any]] | None = None,
     title: str | None = None,
     source_doctype: str | None = None,
     source_id: uuid.UUID | None = None,
     document_date: date | None = None,
     commit: bool = True,
 ) -> SecretarialDocument:
-    """Render one fragment of a pack into a new version-1 document."""
+    """Render one fragment of a pack into a new version-1 document.
+
+    ``extra_blocks`` (the agenda) go where the pack marks ``"slot": "agenda"``, or after its last
+    block if it marks none; ``annex_blocks`` (an explanatory statement) always go at the end."""
     assert user.company_id is not None
     entity = await get_entity(db, entity_id, user.company_id)
     pack = await get_usable_pack(db, user.company_id, pack_code)
@@ -195,9 +212,11 @@ async def generate(
 
     tree = block_lib.validate_tree(fragments[fragment], where=f"{pack_code}.{fragment}")
     context = await build_context(db, entity, form_data)
-    resolved = block_lib.resolve(tree, context)
-    if extra_blocks:
-        resolved = resolved + block_lib.validate_tree(extra_blocks, where="extra_blocks")
+    resolved = _place(
+        block_lib.resolve(tree, context),
+        block_lib.validate_tree(extra_blocks or [], where="extra_blocks"),
+        block_lib.validate_tree(annex_blocks or [], where="annex_blocks"),
+    )
 
     doc = SecretarialDocument(
         company_id=user.company_id,
@@ -208,7 +227,7 @@ async def generate(
         pack_code=pack.code,
         pack_version=pack.version,
         pack_id=pack.id,
-        generation_inputs={"form_data": form_data or {}, "extra_blocks": extra_blocks or []},
+        generation_inputs={"form_data": form_data or {}, "extra_blocks": extra_blocks or [], "annex_blocks": annex_blocks or []},
         resolved_blocks=resolved,
         compliance_meta=pack.compliance_meta,
         source_doctype=source_doctype,
@@ -284,10 +303,9 @@ async def regenerate(
 
     tree = block_lib.validate_tree(fragments[old.fragment], where=f"{pack.code}.{old.fragment}")
     context = await build_context(db, entity, merged_form)
-    resolved = block_lib.resolve(tree, context)
     extra = inputs.get("extra_blocks") or []
-    if extra:
-        resolved = resolved + extra
+    annex = inputs.get("annex_blocks") or []
+    resolved = _place(block_lib.resolve(tree, context), extra, annex)
 
     # Say what actually differs, so the version list is readable rather than a wall of
     # identical rows.
@@ -302,7 +320,7 @@ async def regenerate(
         pack_code=pack.code,
         pack_version=pack.version,
         pack_id=pack.id,
-        generation_inputs={"form_data": merged_form, "extra_blocks": extra},
+        generation_inputs={"form_data": merged_form, "extra_blocks": extra, "annex_blocks": annex},
         resolved_blocks=resolved,
         compliance_meta=pack.compliance_meta,
         source_doctype=old.source_doctype,

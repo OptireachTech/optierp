@@ -28,6 +28,8 @@ Archived Cursor `.plan.md` briefs → **[`plans/`](plans/README.md)**.
 | [migration/TALLY_FIELD_MAPPING.md](migration/TALLY_FIELD_MAPPING.md) | Data migration — every TallyPrime Excel template column and the OptiERP column it lands in (or why not), wizard settings for Tally's free-form layouts, and the 48-file end-to-end run (engineers, testers) |
 | [SECRETARIAL_GAP_AND_PLAN.md](SECRETARIAL_GAP_AND_PLAN.md) | Company Secretarial & Governance (Phases 0–4 built; 5–6 not started) |
 | [SECRETARIAL_VERIFY.md](SECRETARIAL_VERIFY.md) | Secretarial — hand verification + demo logins |
+| [SECRETARIAL_MARKET_AUDIT_2026-12.md](SECRETARIAL_MARKET_AUDIT_2026-12.md) | Secretarial — independent market audit against six Indian CS products: verified inventory, rule defects, gap analysis, prioritised roadmap (product owner) |
+| [SECRETARIAL_WORKBENCH_PLAN.md](SECRETARIAL_WORKBENCH_PLAN.md) | Secretarial — what was built against the audit (C1–C6), remaining gaps by phase with exit tests, owner decisions |
 | [OCR.md](OCR.md) | OCR line-item extraction (scanned invoice / PO → grid) |
 | [DOCUMENT_CAPTURE_AND_EXTRACTION_PLAN.md](DOCUMENT_CAPTURE_AND_EXTRACTION_PLAN.md) | Photo/upload of any business document → draft entry + scan linked to the record; Cloudflare Clairic evaluation, intake inbox, doc-type registry, privacy gates, phases (design only) |
 

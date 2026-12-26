@@ -50,6 +50,10 @@ const ADD_FIELDS: Record<string, FieldSpec[]> = {
     { key: "share_class", label: "Share class", type: "text" },
     { key: "joined_on", label: "Joined on", type: "date" },
     { key: "pan", label: "PAN", type: "text" },
+    // Demat (Rules 9A/9B): edited afterwards on the Demat screen.
+    { key: "demat_shares", label: "Shares in demat", type: "number" },
+    { key: "depository", label: "Depository", type: "select", options: ["NSDL", "CDSL"] },
+    { key: "is_promoter", label: "Promoter", type: "select", options: ["false", "true"] },
   ],
   committees: [
     { key: "committee_name", label: "Committee name", type: "text", required: true },

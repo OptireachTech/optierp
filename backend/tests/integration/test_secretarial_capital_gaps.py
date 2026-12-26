@@ -217,6 +217,117 @@ async def test_allotting_a_rights_issue_prepares_pas_3_with_its_own_deadline(ctx
         assert len(rows) == 1, [r.form_code for r in rows]
 
 
+@pytest.mark.parametrize(
+    ("event_type", "cited"),
+    [("private_placement", "s.42(8)"), ("preferential_allotment", "rule 13(1)"), ("right_issue", None)],
+)
+async def test_pas_3_is_due_in_fifteen_days_for_a_private_placement_or_preferential_issue(ctx, event_type, cited):
+    """s.42(8), as substituted in 2017: an allotment on private placement files its return of
+    allotment within fifteen days, and rule 13(1) of the Share Capital Rules puts a preferential issue
+    under s.42. Rule 12(1)'s thirty days is for every other allotment, such as a rights issue."""
+    from app.core.database import async_session_factory, set_company_context
+    from app.models.secretarial import SecretarialCapitalEvent, SecretarialMeeting
+
+    client, company, headers = ctx
+    entity_id = await _entity(client, headers)
+    async with async_session_factory() as db:
+        await set_company_context(db, company["id"])
+        meeting = SecretarialMeeting(
+            company_id=uuid.UUID(company["id"]), entity_id=uuid.UUID(entity_id), meeting_type="board",
+            title="Board meeting to allot shares", fy="2025-26", scheduled_at=date(2026, 6, 1), status="held",
+        )
+        db.add(meeting)
+        await db.flush()
+        event = SecretarialCapitalEvent(
+            company_id=uuid.UUID(company["id"]), entity_id=uuid.UUID(entity_id), event_type=event_type,
+            title="Allotment of 4,000 equity shares", share_class="Equity", face_value=Decimal("10"),
+            price_per_share=Decimal("50"), status="approved", board_meeting_id=meeting.id,
+            allottees=[{"name": "Seed Fund LLP", "shares": "4000", "amount": "200000"}],
+        )
+        db.add(event)
+        await db.commit()
+        event_id = str(event.id)
+
+    resp = await client.post(
+        f"{API}/secretarial/capital/events/{event_id}/allot", json={"allotted_on": "2026-06-24"}, headers=headers
+    )
+    assert resp.status_code == 200, resp.text
+    filings = (await client.get(f"{API}/secretarial/filings", params={"entity_id": entity_id}, headers=headers)).json()["items"]
+    pas3 = [f for f in filings if f["form_code"] == "PAS-3"]
+    assert len(pas3) == 1, pas3
+    if cited:
+        assert pas3[0]["due_on"] == "2026-07-09", pas3  # allotment + 15 days
+        assert cited in (pas3[0]["notes"] or "")
+    else:
+        assert pas3[0]["due_on"] == "2026-07-24", pas3  # allotment + 30 days
+
+
+async def test_mgt_14_for_a_preferential_issue_runs_from_the_special_resolution(ctx):
+    """s.117(1): MGT-14 within thirty days of passing the special resolution (s.62(1)(c)), which the
+    general meeting passes before the allotment. It used to be dated thirty days from the allotment,
+    after the real deadline. With no held general meeting linked there is no date to count from, so
+    none is given and the note says what to link."""
+    from datetime import UTC, datetime
+
+    from app.core.database import async_session_factory, set_company_context
+    from app.models.secretarial import SecretarialCapitalEvent, SecretarialMeeting
+
+    client, company, headers = ctx
+    entity_id = await _entity(client, headers)
+    async with async_session_factory() as db:
+        await set_company_context(db, company["id"])
+        board = SecretarialMeeting(
+            company_id=uuid.UUID(company["id"]), entity_id=uuid.UUID(entity_id), meeting_type="board",
+            title="Board meeting", fy="2026-27", scheduled_at=datetime(2026, 4, 20, 5, 30, tzinfo=UTC),
+            held_at=datetime(2026, 4, 20, 5, 30, tzinfo=UTC), status="held",
+        )
+        egm = SecretarialMeeting(
+            company_id=uuid.UUID(company["id"]), entity_id=uuid.UUID(entity_id), meeting_type="egm",
+            title="EGM for the preferential issue", fy="2026-27",
+            # 1 am in India on 10 May is still 9 May in UTC: the date counted from is India's.
+            scheduled_at=datetime(2026, 5, 9, 19, 30, tzinfo=UTC), held_at=datetime(2026, 5, 9, 19, 30, tzinfo=UTC),
+            status="held",
+        )
+        db.add_all([board, egm])
+        await db.flush()
+        ids = {}
+        for key, general in (("linked", egm.id), ("unlinked", None)):
+            event = SecretarialCapitalEvent(
+                company_id=uuid.UUID(company["id"]), entity_id=uuid.UUID(entity_id), event_type="preferential_allotment",
+                title=f"Preferential issue ({key})", share_class="Equity", face_value=Decimal("10"),
+                price_per_share=Decimal("50"), status="draft", board_meeting_id=board.id, general_meeting_id=general,
+                allottees=[{"name": "Seed Fund LLP", "shares": "4000", "amount": "200000"}],
+            )
+            db.add(event)
+            await db.flush()
+            ids[key] = str(event.id)
+        await db.commit()
+
+    async def returns(event_id):
+        items = (await client.get(f"{API}/secretarial/filings", params={"entity_id": entity_id}, headers=headers)).json()["items"]
+        return {f["form_code"]: f for f in items if f["capital_event_id"] == event_id}
+
+    for key in ids:
+        resp = await client.post(f"{API}/secretarial/capital/events/{ids[key]}/approve", json={}, headers=headers)
+        assert resp.status_code == 200, resp.text
+    # Approval: the special resolution has been passed, so MGT-14 is due now, before any allotment.
+    linked = await returns(ids["linked"])
+    assert set(linked) == {"MGT-14"} and linked["MGT-14"]["due_on"] == "2026-06-09", linked  # 10 May + 30
+    assert "2026-05-10" in linked["MGT-14"]["notes"] and "s.117(1)" in linked["MGT-14"]["notes"]
+    assert await returns(ids["unlinked"]) == {}
+
+    for key in ids:
+        resp = await client.post(
+            f"{API}/secretarial/capital/events/{ids[key]}/allot", json={"allotted_on": "2026-07-20"}, headers=headers
+        )
+        assert resp.status_code == 200, resp.text
+    linked = await returns(ids["linked"])
+    assert linked["MGT-14"]["due_on"] == "2026-06-09"  # not raised again, and not moved to the allotment
+    assert linked["PAS-3"]["due_on"] == "2026-08-04"  # 15 days from the allotment (rule 13(1), s.42(8))
+    unlinked = await returns(ids["unlinked"])
+    assert unlinked["MGT-14"]["due_on"] is None and "link the meeting" in unlinked["MGT-14"]["notes"], unlinked
+
+
 async def test_an_esop_grant_raises_no_return_of_allotment(ctx):
     """A grant is not an allotment. Options become shares on exercise, and PAS-3
     falls due then — raising one at grant would put a deadline on the calendar that
@@ -231,8 +342,9 @@ async def test_an_esop_grant_raises_no_return_of_allotment(ctx):
     assert "PAS-3" not in _ALLOTMENT_FILINGS["buyback"]
     assert _ALLOTMENT_FILINGS["right_issue"] == ("PAS-3",)
     # A preferential allotment rests on a special resolution, so s.117(3)(a) applies
-    # on top of the return of allotment.
-    assert set(_ALLOTMENT_FILINGS["preferential_allotment"]) == {"PAS-3", "MGT-14"}
+    # on top of the return of allotment: from the resolution's date, not the allotment's
+    # (_SPECIAL_RESOLUTION_EVENTS; test_secretarial_mgt14_capital).
+    assert _ALLOTMENT_FILINGS["preferential_allotment"] == ("PAS-3",)
 
 
 # --- ESOP exercise: options become shares ------------------------------------------
@@ -296,6 +408,8 @@ async def test_exercising_options_issues_shares_at_the_grant_price(ctx):
     assert len(certs) == 2
     assert {c["holder_name"] for c in certs} == {"Anita Rao", "Vikram Nair"}
     assert sum(Decimal(c["no_of_shares"]) for c in certs) == 3500
+    # Neither is a member yet, so no holding moved: the response says who has to be entered.
+    assert body["not_on_register"] == ["Anita Rao", "Vikram Nair"]
     ranges = sorted((c["distinctive_from"], c["distinctive_to"]) for c in certs)
     assert ranges[0][0] == 1
     assert ranges[0][1] + 1 == ranges[1][0], ranges  # contiguous, no gap

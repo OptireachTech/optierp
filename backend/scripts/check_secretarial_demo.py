@@ -141,6 +141,36 @@ async def main() -> int:
         client_inv = (await get("/secretarial/engagement-invitations", mango, params={"status": "pending"})).json()["items"]
         check(bool(client_inv), "a live client-issued invitation exists")
 
+        print("\nMango's shares in demat (Rule 9B)")
+        appliances = next(
+            (e for e in mango_entities if e["entity_name"].startswith("Mango Appliances")), None
+        )
+        if appliances is None:
+            check(False, "Mango Appliances is on Mango's own account")
+        else:
+            eid = appliances["id"]
+            table = (await get("/secretarial/capital/cap-table", mango, params={"entity_id": eid})).json()
+            holdings = {
+                r["holder_name"]: (float(r["shares"]), float(r["demat_shares"] or 0)) for r in table.get("rows", [])
+            }
+            check(
+                table.get("source") == "members"
+                and holdings == {"Priya Sharma": (66000, 66000), "Rahul Mehta": (54000, 54000)},
+                "the cap table is the register of members: 66,000 and 54,000, all in demat",
+                f"{table.get('source')} {holdings}",
+            )
+            live = (
+                await get("/secretarial/capital/certificates", mango, params={"entity_id": eid, "status": "issued"})
+            ).json()["total"]
+            check(live == 0, "no certificate is live: each was dematerialised in June 2025", f"{live} live")
+            transfers = (await get("/secretarial/capital/transfers", mango, params={"entity_id": eid})).json()["items"]
+            check(
+                any(t["mode"] == "demat" and t["status"] == "issued_posted" and not t["issued_certificate_id"]
+                    for t in transfers),
+                "the 2026 transfer was made in demat, with no SH-4 and no certificate",
+                str([(t["instrument_label"], t["status"]) for t in transfers]),
+            )
+
         print("\nHand-over readiness")
         offers = (await get("/secretarial/transfer-offers", cs)).json()["items"]
         check(not [o for o in offers if o["status"] == "pending"], "no hand-over offer is open yet (a fresh start)")

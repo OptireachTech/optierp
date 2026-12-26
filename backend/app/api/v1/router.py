@@ -59,11 +59,17 @@ from app.api.v1.manufacturing import (
 from app.api.v1 import registry as metadata_engine
 from app.api.v1 import portal as secretarial_portal
 from app.api.v1.secretarial import (
+    boards_report as secretarial_boards_report,
+    audits as secretarial_audits,
+    billing as secretarial_billing,
+    aoc4 as secretarial_aoc4,
+    client_requests as secretarial_client_requests,
     capital as secretarial_capital,
     circulars as secretarial_circulars,
     compliance as secretarial_compliance,
     documents as secretarial_documents,
     filings as secretarial_filings,
+    library as secretarial_library,
     mca as secretarial_mca,
     meetings as secretarial_meetings,
     engagements as secretarial_engagements,
@@ -233,9 +239,15 @@ api_v1_router.include_router(migration_catalogue.router)
 # "/secretarial" routers: its /entities/{id} path would otherwise shadow the more
 # specific /secretarial/registers/... and /secretarial/compliance/... prefixes.
 api_v1_router.include_router(secretarial_capital.router)
+api_v1_router.include_router(secretarial_boards_report.router)
+api_v1_router.include_router(secretarial_audits.router)
+api_v1_router.include_router(secretarial_billing.router)
+api_v1_router.include_router(secretarial_aoc4.router)
+api_v1_router.include_router(secretarial_client_requests.router)
 api_v1_router.include_router(secretarial_registers.router)
 api_v1_router.include_router(secretarial_documents.router)
 api_v1_router.include_router(secretarial_meetings.router)
+api_v1_router.include_router(secretarial_library.router)
 api_v1_router.include_router(secretarial_circulars.router)
 api_v1_router.include_router(secretarial_filings.router)
 # Unauthenticated by design: directors hold capability tokens, not accounts.

@@ -25,9 +25,11 @@ from app.services.pagination import paginate
 ZERO = Decimal("0")
 
 
-async def create_journal_entry(
+async def _prepare_journal_entry(
     db: AsyncSession, payload: JournalEntryCreate, user: CurrentUser
-) -> JournalEntry:
+):
+    """Balance and party checks plus header/row values, shared by create and update.
+    Returns (company_id, header, row_dicts)."""
     if user.company_id is None:
         raise ValidationError("An active company is required")
     if len(payload.accounts) < 2:
@@ -61,26 +63,18 @@ async def create_journal_entry(
                 field="accounts",
             )
 
-    name = await get_next_name(db, NAMING_SERIES["Journal Entry"], user.company_id)
-    entry = JournalEntry(
-        id=uuid.uuid4(),
-        company_id=user.company_id,
-        name=name,
+    header = dict(
         posting_date=payload.posting_date,
         voucher_type=payload.voucher_type,
         remarks=payload.remarks,
         total_debit=total_debit,
         total_credit=total_credit,
         multi_currency=payload.multi_currency,
-        owner=user.id,
-        modified_by=user.id,
     )
-    db.add(entry)
-    await db.flush()
+    account_rows: list[dict] = []
     for idx, row in enumerate(payload.accounts, start=1):
-        db.add(
-            JournalEntryAccount(
-                journal_entry_id=entry.id,
+        account_rows.append(
+            dict(
                 idx=idx,
                 account_id=row.account_id,
                 party_type=row.party_type,
@@ -97,10 +91,55 @@ async def create_journal_entry(
                 user_remark=row.user_remark,
             )
         )
+    return user.company_id, header, account_rows
+
+
+async def create_journal_entry(
+    db: AsyncSession, payload: JournalEntryCreate, user: CurrentUser
+) -> JournalEntry:
+    company_id, header, account_rows = await _prepare_journal_entry(db, payload, user)
+    name = await get_next_name(db, NAMING_SERIES["Journal Entry"], company_id)
+    entry = JournalEntry(
+        id=uuid.uuid4(), company_id=company_id, name=name,
+        owner=user.id, modified_by=user.id, **header,
+    )
+    db.add(entry)
+    await db.flush()
+    for row in account_rows:
+        db.add(JournalEntryAccount(journal_entry_id=entry.id, **row))
     await db.flush()
     await log_audit(
         db, doctype="Journal Entry", document_id=entry.id, action="INSERT",
         user_id=user.id, company_id=user.company_id,
+    )
+    await db.commit()
+    return await get_journal_entry(db, entry.id, user.company_id)
+
+
+async def update_journal_entry(
+    db: AsyncSession, doc_id: uuid.UUID, payload: JournalEntryCreate, user: CurrentUser
+) -> JournalEntry:
+    """Rewrite a DRAFT in place: same id, number, attachments and audit trail."""
+    from sqlalchemy import delete
+
+    from app.services.draft_documents import load_editable_draft
+
+    entry = await load_editable_draft(db, JournalEntry, "Journal Entry", doc_id, user)
+    _company, header, account_rows = await _prepare_journal_entry(db, payload, user)
+    before = {"total_debit": str(entry.total_debit)}
+    for key, value in header.items():
+        setattr(entry, key, value)
+    entry.modified_by = user.id
+    await db.execute(delete(JournalEntryAccount).where(JournalEntryAccount.journal_entry_id == entry.id))
+    for row in account_rows:
+        db.add(JournalEntryAccount(journal_entry_id=entry.id, **row))
+    await db.flush()
+    db.expire(entry, ["accounts"])
+    await db.flush()
+    await log_audit(
+        db, doctype="Journal Entry", document_id=entry.id, action="UPDATE",
+        user_id=user.id, company_id=user.company_id, data_before=before,
+        data_after={"total_debit": str(entry.total_debit)},
     )
     await db.commit()
     return await get_journal_entry(db, entry.id, user.company_id)

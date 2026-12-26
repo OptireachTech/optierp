@@ -46,6 +46,50 @@ const form = ref({ title: "", template_code: "", due_on: "", priority: "normal" 
 // with 60 open tasks does not need 600 checklist rows to render a column header,
 // and the counts on the card already come back with the board in one query.
 const openTask = ref<string | null>(null);
+
+// Time on a task (workbench plan 3.3): each person logs their own, a day at a time. Fees are raised from
+// finished tasks under Time and fees.
+interface TimeEntry { id: string; user_name: string | null; worked_on: string; minutes: number; note: string | null }
+const timeTask = ref<string | null>(null);
+const timeEntries = ref<Record<string, { total_minutes: number; entries: TimeEntry[] }>>({});
+const timeForm = ref({ hours: "", minutes: "", worked_on: new Date().toISOString().slice(0, 10), note: "" });
+
+function hm(m: number): string {
+  return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`;
+}
+
+async function toggleTime(task: SecretarialTask): Promise<void> {
+  timeTask.value = timeTask.value === task.id ? null : task.id;
+  if (timeTask.value === null) return;
+  try {
+    timeEntries.value[task.id] = (await api.get(`/secretarial/tasks/${task.id}/time`)).data;
+  } catch (e) {
+    error.value = envelope(e);
+  }
+}
+
+async function logTime(task: SecretarialTask): Promise<void> {
+  const minutes = Number(timeForm.value.hours || 0) * 60 + Number(timeForm.value.minutes || 0);
+  if (!minutes) return;
+  try {
+    timeEntries.value[task.id] = (await api.post(`/secretarial/tasks/${task.id}/time`, {
+      worked_on: timeForm.value.worked_on, minutes, note: timeForm.value.note || null,
+    })).data;
+    timeForm.value = { ...timeForm.value, hours: "", minutes: "", note: "" };
+    error.value = null;
+  } catch (e) {
+    error.value = envelope(e);
+  }
+}
+
+async function removeTime(task: SecretarialTask, entry: TimeEntry): Promise<void> {
+  try {
+    await api.delete(`/secretarial/time-entries/${entry.id}`);
+    timeEntries.value[task.id] = (await api.get(`/secretarial/tasks/${task.id}/time`)).data;
+  } catch (e) {
+    error.value = envelope(e);
+  }
+}
 const checklists = ref<Record<string, ChecklistItem[]>>({});
 
 function envelope(e: unknown): ErrorEnvelope {
@@ -285,6 +329,9 @@ watch(() => [store.entityId, scopeAll.value], load);
               >
                 {{ openTask === task.id ? "Hide steps" : "Steps" }}
               </button>
+              <button class="text-blue-700 hover:underline" @click="toggleTime(task)">
+                {{ timeTask === task.id ? "Hide time" : "Time" }}
+              </button>
               <button
                 v-if="task.status !== 'in_progress'"
                 class="text-gray-600 hover:underline"
@@ -313,6 +360,23 @@ watch(() => [store.entityId, scopeAll.value], load);
               >
                 Reopen
               </button>
+            </div>
+
+            <div v-if="timeTask === task.id" class="mt-2 space-y-1 border-t border-gray-100 pt-2 text-xs">
+              <p class="text-gray-600">Logged: {{ hm(timeEntries[task.id]?.total_minutes ?? 0) }}</p>
+              <ul class="space-y-0.5">
+                <li v-for="e in timeEntries[task.id]?.entries ?? []" :key="e.id" class="flex justify-between gap-2 text-gray-600">
+                  <span>{{ e.worked_on }} · {{ e.user_name ?? "—" }}<template v-if="e.note"> · {{ e.note }}</template></span>
+                  <span>{{ hm(e.minutes) }} <button class="text-red-700 hover:underline" @click="removeTime(task, e)">×</button></span>
+                </li>
+              </ul>
+              <div class="flex flex-wrap items-center gap-1">
+                <input v-model="timeForm.worked_on" type="date" class="rounded border border-gray-300 px-1 py-0.5" />
+                <input v-model="timeForm.hours" placeholder="h" class="w-10 rounded border border-gray-300 px-1 py-0.5" />
+                <input v-model="timeForm.minutes" placeholder="min" class="w-12 rounded border border-gray-300 px-1 py-0.5" />
+                <input v-model="timeForm.note" placeholder="Note" class="min-w-0 flex-1 rounded border border-gray-300 px-1 py-0.5" />
+                <button class="rounded border border-gray-300 px-2 py-0.5 hover:bg-gray-50" @click="logTime(task)">Log</button>
+              </div>
             </div>
 
             <ul v-if="openTask === task.id" class="mt-2 space-y-1 border-t border-gray-100 pt-2">

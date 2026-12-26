@@ -12,7 +12,9 @@ import type { ComplianceRule } from "@/types/secretarial";
 
 // The same four-step gate covers the document templates: the wording of a notice or a resolution
 // is as much a professional's judgement as a deadline.
-type Tab = "rules" | "templates";
+type Tab = "rules" | "templates" | "library";
+// Resolution library entries are content packs too, listed on their own tab.
+const LIBRARY_EVENT = "RESOLUTION_LIBRARY";
 const tab = ref<Tab>("rules");
 const rules = ref<ComplianceRule[]>([]);
 const counts = ref<Record<string, number>>({});
@@ -49,6 +51,17 @@ const shown = computed(() =>
 );
 
 const publishedCount = computed(() => counts.value.published ?? 0);
+
+// Wording whose law has not been checked for six months is flagged for a fresh check: the Act,
+// the rules and the notifications move, and a reviewer needs to see which content is behind.
+const STALE_DAYS = 180;
+function lawAge(rule: ComplianceRule): number | null {
+  if (!rule.law_as_at) return null;
+  return Math.floor((Date.now() - new Date(rule.law_as_at).getTime()) / 86_400_000);
+}
+const staleCount = computed(
+  () => rules.value.filter((r) => !r.superseded_by_id && (lawAge(r) ?? STALE_DAYS) >= STALE_DAYS).length,
+);
 const totalCount = computed(() => Object.values(counts.value).reduce((a, b) => a + b, 0));
 
 async function load(): Promise<void> {
@@ -59,7 +72,8 @@ async function load(): Promise<void> {
       rules.value = (await api.get<ComplianceRule[]>("/secretarial/compliance/rules")).data;
       counts.value = (await api.get<Record<string, number>>("/secretarial/compliance/rules/review-status")).data;
     } else {
-      rules.value = (await api.get<ComplianceRule[]>("/secretarial/documents/packs")).data;
+      const packs = (await api.get<(ComplianceRule & { event_type?: string })[]>("/secretarial/documents/packs")).data;
+      rules.value = packs.filter((p) => (p.event_type === LIBRARY_EVENT) === (tab.value === "library"));
       const tally: Record<string, number> = {};
       for (const r of rules.value) tally[r.review_status] = (tally[r.review_status] ?? 0) + 1;
       counts.value = tally;
@@ -108,11 +122,13 @@ load();
     <div class="mb-4">
       <h1 class="text-xl font-semibold text-gray-900">Statutory content review</h1>
       <p class="max-w-3xl text-sm text-gray-500">
-        {{ tab === "rules" ? "Every compliance rule" : "Every document template" }} carries its source
+        {{ tab === "rules" ? "Every compliance rule" : tab === "library" ? "Every resolution in the library" : "Every document template" }} carries its source
         citation and moves through draft → reviewed → approved → published.
         {{ tab === "rules"
           ? "Only published rules generate deadlines, so unreviewed wording can never reach a client's calendar."
-          : "Only published templates produce notices, minutes and resolutions." }}
+          : tab === "library"
+            ? "Only published entries can be put on an agenda."
+            : "Only published templates produce notices, minutes and resolutions." }}
       </p>
     </div>
 
@@ -131,6 +147,13 @@ load();
       >
         Document templates
       </button>
+      <button
+        class="rounded px-3 py-1.5 text-sm"
+        :class="tab === 'library' ? 'bg-gray-800 text-white' : 'bg-gray-100 text-gray-600'"
+        @click="switchTab('library')"
+      >
+        Resolution library
+      </button>
     </div>
 
     <div class="mb-4 rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
@@ -140,6 +163,10 @@ load();
           <p class="text-2xl font-semibold" :class="publishedCount ? 'text-green-600' : 'text-gray-400'">
             {{ publishedCount }} / {{ totalCount }}
           </p>
+        </div>
+        <div :title="`Law last checked ${STALE_DAYS} or more days ago, or never recorded`">
+          <p class="text-[11px] uppercase tracking-wide text-gray-400">Law check due</p>
+          <p class="text-2xl font-semibold" :class="staleCount ? 'text-amber-600' : 'text-gray-400'">{{ staleCount }}</p>
         </div>
         <div class="flex flex-wrap gap-1.5">
           <button
@@ -174,6 +201,7 @@ load();
             <th class="px-3 py-2">Code</th>
             <th class="px-3 py-2">{{ tab === "rules" ? "Obligation" : "Template" }}</th>
             <th class="px-3 py-2">Source</th>
+            <th class="px-3 py-2" title="The day the law this wording states was last checked">Law as at</th>
             <th class="px-3 py-2">Reviewed by</th>
             <th class="px-3 py-2">State</th>
             <th class="px-3 py-2"></th>
@@ -184,10 +212,19 @@ load();
             <td class="whitespace-nowrap px-3 py-2 font-mono text-xs text-gray-600">{{ rule.code }}</td>
             <td class="px-3 py-2">
               <p class="font-medium text-gray-900">{{ rule.title }}</p>
-              <p v-if="tab === 'rules'" class="text-xs text-gray-400">{{ rule.act }} {{ rule.section }}</p>
-              <p v-else class="text-xs text-gray-400">version {{ (rule as any).version }}</p>
+              <p class="text-xs text-gray-400">
+                <template v-if="tab === 'rules'">{{ rule.act }} {{ rule.section }} · </template>version {{ rule.version }}
+                <span v-if="rule.superseded_by_id" class="ml-1 rounded bg-gray-200 px-1 text-gray-600">superseded by a later version</span>
+              </p>
             </td>
             <td class="px-3 py-2 text-xs text-gray-500">{{ rule.source_ref || "—" }}</td>
+            <td class="whitespace-nowrap px-3 py-2 text-xs">
+              <span v-if="!rule.law_as_at" class="text-amber-700">not recorded</span>
+              <span v-else :class="(lawAge(rule) ?? 0) >= STALE_DAYS && !rule.superseded_by_id ? 'text-amber-700' : 'text-gray-500'">
+                {{ rule.law_as_at }}
+                <span v-if="(lawAge(rule) ?? 0) >= STALE_DAYS && !rule.superseded_by_id" class="block">check due</span>
+              </span>
+            </td>
             <td class="px-3 py-2 text-xs text-gray-500">
               {{ rule.reviewer_name || "—" }}
               <span v-if="rule.reviewed_on" class="block">{{ rule.reviewed_on }}</span>

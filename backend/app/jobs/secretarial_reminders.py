@@ -57,6 +57,7 @@ async def _tenants_with_module(db: AsyncSession) -> list[uuid.UUID]:
 
 
 def _reminder_body(item: SecretarialComplianceItem, entity_name: str, days: int) -> str:
+    """The client's email for one filing (always ahead of the due date; overdue rows go to staff only)."""
     when = "today" if days == 0 else f"in {days} day{'s' if days != 1 else ''}"
     lines = [
         f"{entity_name} — {item.title}",
@@ -71,16 +72,99 @@ def _reminder_body(item: SecretarialComplianceItem, entity_name: str, days: int)
     return "\n".join(lines)
 
 
-async def _recipients(db: AsyncSession, item: SecretarialComplianceItem) -> list[str]:
-    """Who hears about this deadline: the entity's own address, else the tenant's."""
-    entity = await db.get(SecretarialEntity, item.entity_id)
-    if entity is not None and entity.email:
-        return [entity.email]
-    return []
+NO_ONE = (
+    "No one to tell: no reminder address on the company, nobody assigned to the row or its task, "
+    "and no one responsible on the practice roster"
+)
+
+
+async def _remind_tenant(db: AsyncSession, company_id: uuid.UUID, today: date) -> int:
+    """One tenant's reminders. Returns the number of emails sent.
+
+    The client gets one email per filing; each member of staff gets one digest listing every row
+    that needs them today. Every row is then logged once against (row, lead time) with everyone
+    it went to, so a re-run sends nothing and a row nobody could be told about is visible."""
+    from app.services.secretarial import reminders as reminders_service
+
+    prefs = await reminders_service.preferences(db, company_id)
+    due = await compliance_service.due_reminders(
+        db, company_id, on=today, chase_days=prefs.overdue_chase_days
+    )
+    if not due:
+        return 0
+
+    entities: dict[uuid.UUID, SecretarialEntity | None] = {}
+    digests: dict[str, reminders_service.Digest] = {}
+    plans = []
+    for item, offset in due:
+        if item.entity_id not in entities:
+            entities[item.entity_id] = await db.get(SecretarialEntity, item.entity_id)
+        entity = entities[item.entity_id]
+        entity_name = entity.entity_name if entity else ""
+        people = await reminders_service.recipients_for(db, item, entity, prefs, overdue=offset < 0)
+        client = [p for p in people if p.role == "client"]
+        staff = [p for p in people if p.role != "client"]
+        for person in staff:
+            digest = digests.setdefault(
+                person.email.lower(), reminders_service.Digest(person.email, person.name)
+            )
+            digest.add(item, entity_name, offset, person.role)
+        plans.append((item, offset, entity_name, client, staff))
+
+    sent = 0
+    digest_error: dict[str, str | None] = {}
+    for key, digest in digests.items():
+        log = await send_document_email(
+            db,
+            company_id=company_id,
+            to=[digest.email],
+            subject=reminders_service.digest_subject(digest, today),
+            body=reminders_service.digest_body(digest, today),
+            reference_doctype="Secretarial Reminder Digest",
+        )
+        digest_error[key] = log.error_message if log.status != "Sent" else None
+        if log.status == "Sent":
+            sent += 1
+
+    for item, offset, entity_name, client, staff in plans:
+        delivered: list[str] = []
+        failures: list[str] = []
+        if client:
+            to = [p.email for p in client]
+            log = await send_document_email(
+                db,
+                company_id=company_id,
+                to=to,
+                subject=(f"{item.title} due {item.due_on.strftime('%d %b %Y')} — {entity_name}").strip(" —"),
+                body=_reminder_body(item, entity_name, offset),
+                reference_doctype="Secretarial Compliance Item",
+                reference_id=item.id,
+            )
+            if log.status == "Sent":
+                delivered += to
+                sent += 1
+            else:
+                failures.append(f"{', '.join(to)}: {log.error_message}")
+        for person in staff:
+            error = digest_error.get(person.email.lower())
+            if error:
+                failures.append(f"{person.email}: {error}")
+            else:
+                delivered.append(person.email)
+        everyone = [p.email for p in client + staff]
+        if not everyone:
+            await compliance_service.record_reminder(db, item, offset, [], error=NO_ONE)
+        elif not delivered:
+            await compliance_service.record_reminder(db, item, offset, everyone, error="; ".join(failures))
+        else:
+            await compliance_service.record_reminder(
+                db, item, offset, everyone, partial="; ".join(failures) or None
+            )
+    return sent
 
 
 async def process_secretarial_reminders(*, on_date: date | None = None) -> int:
-    """Send every due reminder across all tenants. Returns the number sent."""
+    """Send every due reminder across all tenants. Returns the number of emails sent."""
     today = on_date or date.today()
     sent = 0
 
@@ -92,34 +176,7 @@ async def process_secretarial_reminders(*, on_date: date | None = None) -> int:
             await set_company_context(db, company_id)
             try:
                 await compliance_service.refresh_statuses(db, company_id, on=today)
-                due = await compliance_service.due_reminders(db, company_id, on=today)
-                for item, offset in due:
-                    recipients = await _recipients(db, item)
-                    if not recipients:
-                        # No address on file — record the attempt so the gap is visible
-                        # rather than silently skipped every night.
-                        await compliance_service.record_reminder(
-                            db, item, offset, [], error="No email address on the entity"
-                        )
-                        continue
-                    entity = await db.get(SecretarialEntity, item.entity_id)
-                    log = await send_document_email(
-                        db,
-                        company_id=company_id,
-                        to=recipients,
-                        subject=(
-                            f"{item.title} due {item.due_on.strftime('%d %b %Y')} — "
-                            f"{entity.entity_name if entity else ''}"
-                        ).strip(" —"),
-                        body=_reminder_body(item, entity.entity_name if entity else "", offset),
-                        reference_doctype="Secretarial Compliance Item",
-                        reference_id=item.id,
-                    )
-                    await compliance_service.record_reminder(
-                        db, item, offset, recipients, error=log.error_message
-                    )
-                    if log.status == "Sent":
-                        sent += 1
+                sent += await _remind_tenant(db, company_id, today)
                 await db.commit()
             except Exception:  # noqa: BLE001 — one tenant's failure must not stop the rest
                 await db.rollback()

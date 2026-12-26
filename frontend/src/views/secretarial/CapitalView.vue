@@ -44,7 +44,7 @@ const showIssue = ref(false);
 const showTransfer = ref(false);
 const showEvent = ref(false);
 
-const issueForm = ref({ member_id: "", no_of_shares: "", share_class: "Equity", face_value: "" });
+const issueForm = ref({ member_id: "", no_of_shares: "", share_class: "Equity", face_value: "", issued_on: "" });
 const transferForm = ref({
   transferor_member_id: "",
   transferee_member_id: "",
@@ -52,7 +52,16 @@ const transferForm = ref({
   consideration: "",
   stamp_duty: "",
   executed_on: "",
+  depository_ref: "",
 });
+
+// Rule 9A / 9B, from the demat screen's own reading. While it is in force a transfer is made
+// between demat accounts (no SH-4, no certificate) and an allotment cuts no certificate.
+const dematScope = ref<{ regime: string; status: string } | null>(null);
+const dematInForce = computed(
+  () => dematScope.value?.status === "in_force" && ["rule_9a", "rule_9b"].includes(dematScope.value.regime),
+);
+const dematRule = computed(() => (dematScope.value?.regime === "rule_9a" ? "Rule 9A" : "Rule 9B"));
 const eventForm = ref({
   event_type: "right_issue" as CapitalEventType,
   title: "",
@@ -60,6 +69,9 @@ const eventForm = ref({
   price_per_share: "",
   face_value: "",
   offer_on: "",
+  authorised_capital: "",
+  board_meeting_id: "",
+  general_meeting_id: "",
 });
 
 const TRANSFER_TONE: Record<string, string> = {
@@ -100,6 +112,7 @@ const SOURCE_NOTE: Record<string, string> = {
   ledger: "Backed by the share ledger in this company's books",
   register: "From the certificate register — this client's books are kept elsewhere",
   opening: "Declared opening holdings; no certificates issued yet",
+  members: "From the register of members: shares are held in demat",
 };
 
 const num = (v: string | null | undefined): string =>
@@ -114,6 +127,19 @@ const creatableEventTypes = computed(() =>
 );
 
 const heldMembers = computed(() => members.value.filter((m) => !m.ceased_on));
+
+// The resolution behind an offer: approving needs one, and the general meeting's date is what
+// MGT-14 for a special resolution counts from (s.117(1)).
+const meetingLabel = (m: Meeting): string =>
+  `${m.meeting_type.toUpperCase()}${m.title ? ` · ${m.title}` : ""} · ${(m.held_at ?? m.scheduled_at).slice(0, 10)}` +
+  (m.held_at ? "" : ` (${m.status})`);
+const boardMeetings = computed(() =>
+  meetings.value.filter((m) => ["board", "committee"].includes(m.meeting_type) && m.status !== "cancelled"),
+);
+const generalMeetings = computed(() =>
+  meetings.value.filter((m) => ["agm", "egm"].includes(m.meeting_type) && m.status !== "cancelled"),
+);
+const SPECIAL_RESOLUTION_EVENTS = ["preferential_allotment", "private_placement", "esop_grant", "buyback"];
 
 function fail(e: unknown): void {
   error.value = (e as { response?: { data?: ErrorEnvelope } }).response?.data ?? (e as ErrorEnvelope);
@@ -136,6 +162,13 @@ async function load(): Promise<void> {
       api.get<ListResponse<Meeting>>("/secretarial/meetings", { params }),
     ]);
     capTable.value = ct.data;
+    try {
+      dematScope.value = (
+        await api.get<{ scope: { regime: string; status: string } }>(`/secretarial/entities/${store.entityId}/demat`)
+      ).data.scope;
+    } catch {
+      dematScope.value = null;
+    }
     certificates.value = cert.data.items;
     transfers.value = tr.data.items;
     events.value = ev.data.items;
@@ -183,9 +216,10 @@ function issueCertificate(): Promise<void> {
       no_of_shares: issueForm.value.no_of_shares,
       share_class: issueForm.value.share_class,
       face_value: issueForm.value.face_value || null,
+      issued_on: issueForm.value.issued_on || null,
     });
     showIssue.value = false;
-    issueForm.value = { member_id: "", no_of_shares: "", share_class: "Equity", face_value: "" };
+    issueForm.value = { member_id: "", no_of_shares: "", share_class: "Equity", face_value: "", issued_on: "" };
     notice.value = "Certificate issued; distinctive numbers allocated from the register.";
   });
 }
@@ -198,6 +232,22 @@ function cancelCertificate(cert: ShareCertificate): Promise<void> {
   return act(`cancel-${cert.id}`, async () => {
     await api.post(`/secretarial/capital/certificates/${cert.id}/cancel`, { reason });
     notice.value = `Certificate ${cert.certificate_no} cancelled and reissued over the same distinctive numbers.`;
+  });
+}
+
+function dematerialiseCertificate(cert: ShareCertificate): Promise<void> {
+  const reference = window.prompt(
+    `Certificate ${cert.certificate_no} (${num(cert.no_of_shares)} shares, ${cert.holder_name}) has been ` +
+      "dematerialised: it will be cancelled and the shares credited to the holder's demat holding.\n\n" +
+      "Demat request number (DRN) or the RTA's reference, if you have one:",
+    "",
+  );
+  if (reference === null) return Promise.resolve();
+  return act(`demat-${cert.id}`, async () => {
+    await api.post(`/secretarial/capital/certificates/${cert.id}/dematerialise`, {
+      reference: reference.trim() || null,
+    });
+    notice.value = `Certificate ${cert.certificate_no} cancelled as dematerialised; ${cert.holder_name}'s demat holding is credited.`;
   });
 }
 
@@ -250,17 +300,28 @@ function exerciseOptions(grant: CapitalEvent): Promise<void> {
     error.value = { detail: "Enter a number of shares.", code: "ERR_VALIDATION", field: "shares" };
     return Promise.resolve();
   }
+  // The exercise moves the holder's shares on the register only if it names them there. Take the
+  // member whose name is exactly the one typed, when there is exactly one.
+  const same = heldMembers.value.filter((m) => m.member_name.trim().toLowerCase() === who.trim().toLowerCase());
+  const exercise: Record<string, string> = { name: who, shares: String(shares) };
+  if (same.length === 1) exercise.member_id = same[0].id;
   return act(`exercise-${grant.id}`, async () => {
-    const resp = await api.post<{ certificates: ShareCertificate[] }>(
+    const resp = await api.post<{ certificates: ShareCertificate[]; not_on_register?: string[] }>(
       `/secretarial/capital/events/${grant.id}/exercise`,
       {
         exercised_on: new Date().toISOString().slice(0, 10),
-        exercises: [{ name: who, shares: String(shares) }],
+        exercises: [exercise],
       },
     );
     notice.value =
-      `${who} exercised ${num(String(shares))} options. ${resp.data.certificates.length} ` +
-      "certificate(s) issued, and PAS-3 now falls due — see Filings.";
+      resp.data.certificates.length === 0 && dematInForce.value
+        ? `${who} exercised ${num(String(shares))} options. The shares are issued in demat ` +
+          `(${dematRule.value}), so no certificate is cut; PAS-3 now falls due — see Filings.`
+        : `${who} exercised ${num(String(shares))} options. ${resp.data.certificates.length} ` +
+          "certificate(s) issued, and PAS-3 now falls due — see Filings.";
+    if (resp.data.not_on_register?.length) {
+      notice.value += ` ${who} is not on the register of members yet: add them under Members with these shares.`;
+    }
   });
 }
 
@@ -274,6 +335,7 @@ function lodgeTransfer(): Promise<void> {
       consideration: transferForm.value.consideration || 0,
       stamp_duty: transferForm.value.stamp_duty || null,
       executed_on: transferForm.value.executed_on,
+      depository_ref: transferForm.value.depository_ref || null,
     });
     showTransfer.value = false;
     transferForm.value = {
@@ -283,6 +345,7 @@ function lodgeTransfer(): Promise<void> {
       consideration: "",
       stamp_duty: "",
       executed_on: "",
+      depository_ref: "",
     };
   });
 }
@@ -304,6 +367,14 @@ function approveTransfer(t: ShareTransfer): Promise<void> {
 }
 
 function postTransfer(t: ShareTransfer): Promise<void> {
+  if (t.mode === "demat") {
+    return act(`post-${t.id}`, async () => {
+      await api.post(`/secretarial/capital/transfers/${t.id}/post`, {});
+      notice.value =
+        `Shares moved between demat accounts and the register of members updated. ` +
+        "No certificate is cancelled or issued for a transfer in demat.";
+    });
+  }
   // Offer the transferor's own live certificate of the right size — the normal case,
   // and the one that makes the distinctive numbers travel with the shares.
   const candidate = certificates.value.find(
@@ -324,7 +395,7 @@ function postTransfer(t: ShareTransfer): Promise<void> {
 
 function revertTransfer(t: ShareTransfer): Promise<void> {
   const reason = window.prompt(
-    `Why is instrument SH-4/${t.instrument_no} being reverted? The reason is stored permanently and shown on the register.`,
+    `Why is ${t.instrument_label} being reverted? The reason is stored permanently and shown on the register.`,
   );
   if (!reason) return Promise.resolve();
   return act(`revert-${t.id}`, async () => {
@@ -342,6 +413,9 @@ function createEvent(): Promise<void> {
       price_per_share: eventForm.value.price_per_share || null,
       face_value: eventForm.value.face_value || null,
       offer_on: eventForm.value.offer_on || null,
+      authorised_capital: eventForm.value.authorised_capital || null,
+      board_meeting_id: eventForm.value.board_meeting_id || null,
+      general_meeting_id: eventForm.value.general_meeting_id || null,
       share_class: "Equity",
     });
     showEvent.value = false;
@@ -352,6 +426,9 @@ function createEvent(): Promise<void> {
       price_per_share: "",
       face_value: "",
       offer_on: "",
+      authorised_capital: "",
+      board_meeting_id: "",
+      general_meeting_id: "",
     };
   });
 }
@@ -364,26 +441,56 @@ function approveEvent(e: CapitalEvent): Promise<void> {
 
 function allotEvent(e: CapitalEvent): Promise<void> {
   return act(`allot-${e.id}`, async () => {
-    const resp = await api.post<{ certificates: ShareCertificate[] }>(
+    const resp = await api.post<{ certificates: ShareCertificate[]; not_on_register?: string[] }>(
       `/secretarial/capital/events/${e.id}/allot`,
       { allotted_on: new Date().toISOString().slice(0, 10) },
     );
-    notice.value = `Allotted. ${resp.data.certificates.length} certificate(s) issued.`;
+    const missing = resp.data.not_on_register ?? [];
+    notice.value =
+      e.event_type === "buyback"
+        ? "Buy-back completed. The shares bought back are off the register of members."
+        : resp.data.certificates.length === 0 && dematInForce.value
+          ? `Allotted in demat (${dematRule.value}): no certificate is cut, and each allottee's demat holding on the register of members is credited.`
+          : `Allotted. ${resp.data.certificates.length} certificate(s) issued and the register of members updated.`;
+    if (missing.length) {
+      notice.value += ` Not on the register of members yet, so their holding was not updated: ${missing.join(", ")}. Add them under Members.`;
+    }
   });
 }
 
+// The check's own inputs and error. Errors used to go to the banner at the top of the
+// page, which is off-screen when you are down at this panel, so a refused check (no
+// permission, no company picked) looked like a button that did nothing.
+const divFy = ref("");
+const divProposed = ref("");
+const divError = ref("");
+
 async function runDividendCheck(): Promise<void> {
-  if (!store.entityId) return;
+  divError.value = "";
+  if (!store.entityId) {
+    divError.value = "Pick a company under Working on (top left) first.";
+    return;
+  }
+  const proposed = divProposed.value.replace(/,/g, "").trim();
+  if (proposed && !(Number(proposed) > 0)) {
+    divError.value = "Enter the proposed dividend as an amount in rupees, for example 500000.";
+    return;
+  }
   busy.value = "dividend";
-  error.value = null;
   try {
     dividend.value = (
       await api.get<DividendCheck>("/secretarial/capital/dividend-check", {
-        params: { entity_id: store.entityId },
+        params: {
+          entity_id: store.entityId,
+          fy: divFy.value.trim() || undefined,
+          proposed: proposed || undefined,
+        },
       })
     ).data;
   } catch (e) {
-    fail(e);
+    dividend.value = null;
+    const env = (e as { response?: { data?: ErrorEnvelope } }).response?.data;
+    divError.value = env?.detail ?? "The check could not be run.";
   } finally {
     busy.value = "";
   }
@@ -490,6 +597,7 @@ store.load().then(load);
               <th class="px-3 py-2">Folio</th>
               <th class="px-3 py-2">Class</th>
               <th class="px-3 py-2 text-right">Shares</th>
+              <th v-if="capTable?.source === 'members'" class="px-3 py-2 text-right">In demat</th>
               <th class="px-3 py-2 text-right">%</th>
               <th class="px-3 py-2">Distinctive numbers</th>
             </tr>
@@ -500,13 +608,16 @@ store.load().then(load);
               <td class="px-3 py-2 text-xs text-gray-500">{{ r.folio_no || "—" }}</td>
               <td class="px-3 py-2 text-xs text-gray-500">{{ r.share_class }}</td>
               <td class="px-3 py-2 text-right font-mono">{{ num(r.shares) }}</td>
+              <td v-if="capTable?.source === 'members'" class="px-3 py-2 text-right font-mono text-gray-600">
+                {{ r.demat_shares == null ? "not recorded" : num(r.demat_shares) }}
+              </td>
               <td class="px-3 py-2 text-right text-xs text-gray-600">{{ r.pct ?? "—" }}</td>
               <td class="px-3 py-2 font-mono text-xs text-gray-500">
                 {{ r.distinctive_ranges.join(", ") || "—" }}
               </td>
             </tr>
             <tr v-if="!capTable?.rows.length">
-              <td colspan="6" class="px-3 py-8 text-center text-sm text-gray-400">
+              <td :colspan="capTable?.source === 'members' ? 7 : 6" class="px-3 py-8 text-center text-sm text-gray-400">
                 No holdings recorded yet.
               </td>
             </tr>
@@ -515,7 +626,7 @@ store.load().then(load);
             <tr>
               <td class="px-3 py-2" colspan="3">Total issued</td>
               <td class="px-3 py-2 text-right font-mono">{{ num(capTable.total_shares) }}</td>
-              <td colspan="2"></td>
+              <td :colspan="capTable.source === 'members' ? 3 : 2"></td>
             </tr>
           </tfoot>
         </table>
@@ -529,20 +640,40 @@ store.load().then(load);
               Profit for the year plus accumulated profits, less accumulated losses.
             </p>
           </div>
+        </div>
+
+        <div class="mt-3 flex flex-wrap items-end gap-2">
+          <div>
+            <label class="block text-xs text-gray-500">Financial year</label>
+            <input v-model="divFy" placeholder="current" class="w-28 rounded border border-gray-300 px-2 py-1.5 text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs text-gray-500">Proposed dividend (₹)</label>
+            <input
+              v-model="divProposed"
+              inputmode="decimal"
+              placeholder="e.g. 500000"
+              class="w-40 rounded border border-gray-300 px-2 py-1.5 text-sm"
+              @keyup.enter="runDividendCheck"
+            />
+          </div>
           <button
             class="rounded border border-gray-300 px-3 py-1.5 text-sm hover:bg-gray-50 disabled:opacity-50"
             :disabled="busy === 'dividend'"
             @click="runDividendCheck"
           >
-            Run the check
+            {{ busy === "dividend" ? "Checking…" : "Run the check" }}
           </button>
         </div>
+        <p v-if="divError" class="mt-2 rounded border border-red-200 bg-red-50 p-2 text-xs text-red-700">{{ divError }}</p>
 
         <div v-if="dividend" class="mt-3 text-sm">
+          <p class="mb-2 text-xs text-gray-500">Financial year {{ dividend.fy }} · figures from {{ dividend.source }}</p>
           <div class="flex flex-wrap gap-4">
             <div><span class="text-xs text-gray-500">Profit for the year</span><br />{{ num(dividend.current_profit) }}</div>
             <div><span class="text-xs text-gray-500">Accumulated profits</span><br />{{ num(dividend.accumulated_profit) }}</div>
             <div><span class="text-xs text-gray-500">Distributable</span><br /><strong>{{ num(dividend.distributable) }}</strong></div>
+            <div v-if="dividend.proposed"><span class="text-xs text-gray-500">Proposed</span><br />{{ num(dividend.proposed) }}</div>
             <div>
               <span class="text-xs text-gray-500">Verdict</span><br />
               <span
@@ -580,7 +711,7 @@ store.load().then(load);
 
       <form
         v-if="showIssue"
-        class="mb-4 grid gap-3 rounded-lg border border-gray-200 bg-white p-4 shadow-sm sm:grid-cols-2 lg:grid-cols-5"
+        class="mb-4 grid gap-3 rounded-lg border border-gray-200 bg-white p-4 shadow-sm sm:grid-cols-2 lg:grid-cols-6"
         @submit.prevent="issueCertificate"
       >
         <label class="text-xs text-gray-500">
@@ -604,6 +735,15 @@ store.load().then(load);
           Face value
           <input v-model="issueForm.face_value" type="number" step="0.01" class="mt-1 w-full rounded border border-gray-300 px-2 py-1.5 text-sm" />
         </label>
+        <label class="text-xs text-gray-500">
+          Issued on
+          <input
+            v-model="issueForm.issued_on"
+            :required="dematInForce"
+            type="date"
+            class="mt-1 w-full rounded border border-gray-300 px-2 py-1.5 text-sm"
+          />
+        </label>
         <div class="flex items-end">
           <button class="w-full rounded bg-gray-900 px-3 py-2 text-sm text-white hover:bg-gray-800 disabled:opacity-50" :disabled="busy !== ''">
             Issue
@@ -612,6 +752,11 @@ store.load().then(load);
         <p class="col-span-full text-xs text-gray-500">
           Distinctive numbers are allocated by the server from a locked counter — two certificates
           claiming the same numbers would mean two people hold paper for the same shares.
+        </p>
+        <p v-if="dematInForce" class="col-span-full text-xs text-amber-700">
+          {{ dematRule }} is in force, so this company issues shares only in demat and no new
+          certificate can be issued. Use this only to record a certificate issued before the rule
+          applied, with its date. A lost or defaced certificate is replaced with Cancel &amp; reissue.
         </p>
       </form>
 
@@ -658,6 +803,15 @@ store.load().then(load);
                   Cancel &amp; reissue
                 </button>
                 <button
+                  v-if="c.status === 'issued' && c.member_id && dematScope && dematScope.status !== 'not_applicable'"
+                  class="ml-3 text-xs text-blue-600 hover:underline disabled:opacity-50"
+                  :disabled="busy !== ''"
+                  title="The depository has confirmed the demat request: cancel this certificate and credit the shares to the holder's demat holding"
+                  @click="dematerialiseCertificate(c)"
+                >
+                  Dematerialised
+                </button>
+                <button
                   v-if="c.status === 'issued' && Number(c.no_of_shares) > 1"
                   class="ml-3 text-xs text-blue-600 hover:underline disabled:opacity-50"
                   :disabled="busy !== ''"
@@ -685,7 +839,7 @@ store.load().then(load);
           class="rounded bg-gray-900 px-3 py-2 text-sm font-medium text-white hover:bg-gray-800"
           @click="showTransfer = !showTransfer"
         >
-          {{ showTransfer ? "Cancel" : "Lodge an SH-4" }}
+          {{ showTransfer ? "Cancel" : dematInForce ? "Record a transfer in demat" : "Lodge an SH-4" }}
         </button>
       </div>
 
@@ -717,14 +871,27 @@ store.load().then(load);
           <input v-model="transferForm.consideration" type="number" step="0.01" class="mt-1 w-full rounded border border-gray-300 px-2 py-1.5 text-sm" />
         </label>
         <label class="text-xs text-gray-500">
-          Executed on
+          {{ dematInForce ? "Date of transfer" : "Executed on" }}
           <input v-model="transferForm.executed_on" required type="date" class="mt-1 w-full rounded border border-gray-300 px-2 py-1.5 text-sm" />
+        </label>
+        <label v-if="dematInForce" class="text-xs text-gray-500">
+          Depository reference
+          <input
+            v-model="transferForm.depository_ref"
+            placeholder="DIS or transaction no."
+            class="mt-1 w-full rounded border border-gray-300 px-2 py-1.5 text-sm"
+          />
         </label>
         <div class="flex items-end">
           <button class="w-full rounded bg-gray-900 px-3 py-2 text-sm text-white hover:bg-gray-800 disabled:opacity-50" :disabled="busy !== ''">
-            Lodge
+            {{ dematInForce ? "Record" : "Lodge" }}
           </button>
         </div>
+        <p v-if="dematInForce" class="col-span-full text-xs text-gray-500">
+          {{ dematRule }} is in force, so the shares move between demat accounts through the depository:
+          there is no SH-4 (s.56(1)) and no certificate to cancel or issue. Any stamp duty (0.015% of the
+          consideration) is collected by the depository.
+        </p>
       </form>
 
       <div class="overflow-x-auto rounded-lg border border-gray-200 bg-white shadow-sm">
@@ -742,7 +909,10 @@ store.load().then(load);
           </thead>
           <tbody class="divide-y divide-gray-100">
             <tr v-for="t in transfers" :key="t.id" class="hover:bg-gray-50">
-              <td class="px-3 py-2 font-mono text-xs">SH-4/{{ t.instrument_no }}</td>
+              <td class="px-3 py-2 font-mono text-xs">
+                {{ t.instrument_label }}
+                <p v-if="t.depository_ref" class="font-sans text-gray-400">{{ t.depository_ref }}</p>
+              </td>
               <td class="px-3 py-2">
                 <span class="font-medium text-gray-900">{{ t.transferor_name }}</span>
                 <span class="text-gray-400"> → </span>
@@ -810,7 +980,7 @@ store.load().then(load);
 
       <form
         v-if="showEvent"
-        class="mb-4 grid gap-3 rounded-lg border border-gray-200 bg-white p-4 shadow-sm sm:grid-cols-3 lg:grid-cols-6"
+        class="mb-4 grid gap-3 rounded-lg border border-gray-200 bg-white p-4 shadow-sm sm:grid-cols-3 lg:grid-cols-7"
         @submit.prevent="createEvent"
       >
         <label class="text-xs text-gray-500">
@@ -831,6 +1001,37 @@ store.load().then(load);
           Price / share
           <input v-model="eventForm.price_per_share" type="number" step="0.01" class="mt-1 w-full rounded border border-gray-300 px-2 py-1.5 text-sm" />
         </label>
+        <!-- The fee estimate on every annual form needs it (Annexure, Table A): an increase records the
+             new figure, an issue the authorised capital it is made within. -->
+        <label class="text-xs text-gray-500">
+          {{ eventForm.event_type === "capital_increase" ? "New authorised capital (Rs)" : "Authorised capital (Rs)" }}
+          <input
+            v-model="eventForm.authorised_capital"
+            type="number"
+            min="0"
+            :required="eventForm.event_type === 'capital_increase'"
+            class="mt-1 w-full rounded border border-gray-300 px-2 py-1.5 text-sm"
+          />
+        </label>
+        <label class="text-xs text-gray-500 lg:col-span-2">
+          Board or committee meeting
+          <select v-model="eventForm.board_meeting_id" class="mt-1 w-full rounded border border-gray-300 px-2 py-1.5 text-sm">
+            <option value="">None</option>
+            <option v-for="m in boardMeetings" :key="m.id" :value="m.id">{{ meetingLabel(m) }}</option>
+          </select>
+        </label>
+        <label class="text-xs text-gray-500 lg:col-span-2">
+          General meeting
+          <select v-model="eventForm.general_meeting_id" class="mt-1 w-full rounded border border-gray-300 px-2 py-1.5 text-sm">
+            <option value="">None</option>
+            <option v-for="m in generalMeetings" :key="m.id" :value="m.id">{{ meetingLabel(m) }}</option>
+          </select>
+        </label>
+        <p v-if="SPECIAL_RESOLUTION_EVENTS.includes(eventForm.event_type)" class="text-xs text-gray-500 sm:col-span-3 lg:col-span-3">
+          Rests on a special resolution of the members{{ eventForm.event_type === "buyback" ? " above ten per cent (s.68(2)(b))" : "" }}{{ eventForm.event_type === "esop_grant" ? " (a private company may pass it as ordinary, which is not filed)" : "" }}.
+          Pick the general meeting that passed it: MGT-14 is prepared due thirty days from that meeting (s.117(1)) and is linked to the
+          calendar row its signed minutes raise.
+        </p>
         <div class="flex items-end">
           <button class="w-full rounded bg-gray-900 px-3 py-2 text-sm text-white hover:bg-gray-800 disabled:opacity-50" :disabled="busy !== ''">
             Create
@@ -851,6 +1052,7 @@ store.load().then(load);
                 {{ EVENT_LABELS[e.event_type] }}
                 <span v-if="e.shares_offered"> · {{ num(e.shares_offered) }} shares offered</span>
                 <span v-if="e.price_per_share"> at {{ num(e.price_per_share) }}</span>
+                <span v-if="e.authorised_capital"> · authorised capital {{ num(e.authorised_capital) }}</span>
                 <span v-if="e.allotted_on"> · allotted {{ e.allotted_on }}</span>
               </p>
             </div>

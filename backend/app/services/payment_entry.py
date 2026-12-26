@@ -61,9 +61,11 @@ async def _resolve_invoice(db: AsyncSession, doctype: str, ref_id: uuid.UUID, co
     return await get_purchase_invoice(db, ref_id, company_id)
 
 
-async def create_payment_entry(
+async def _prepare_payment_entry(
     db: AsyncSession, payload: PaymentEntryCreate, user: CurrentUser
-) -> PaymentEntry:
+):
+    """Account, balance and allocation checks plus header/row values, shared by create
+    and update. Returns (company, header, reference_rows, deduction_rows)."""
     company = await get_company(db, user.company_id)
 
     paid_from_id = payload.paid_from_id
@@ -169,11 +171,7 @@ async def create_payment_entry(
                 adv_inter = adv.inter
                 adv_supply_type = "Services"
 
-    name = await get_next_name(db, NAMING_SERIES["Payment Entry"], company.id)
-    entry = PaymentEntry(
-        id=uuid.uuid4(),
-        company_id=company.id,
-        name=name,
+    header = dict(
         posting_date=payload.posting_date,
         payment_type=payload.payment_type,
         party_type=payload.party_type,
@@ -196,15 +194,12 @@ async def create_payment_entry(
         reference_date=payload.reference_date,
         remarks=payload.remarks,
         status="Draft",
-        owner=user.id,
-        modified_by=user.id,
     )
-    db.add(entry)
-    await db.flush()
+    reference_rows: list[dict] = []
+    deduction_rows: list[dict] = []
     for idx, (ref, invoice) in enumerate(resolved_refs, start=1):
-        db.add(
-            PaymentEntryReference(
-                payment_entry_id=entry.id,
+        reference_rows.append(
+            dict(
                 idx=idx,
                 reference_doctype=ref.reference_doctype,
                 reference_id=ref.reference_id,
@@ -215,9 +210,8 @@ async def create_payment_entry(
             )
         )
     for idx, ded in enumerate(payload.deductions, start=1):
-        db.add(
-            PaymentEntryDeduction(
-                payment_entry_id=entry.id,
+        deduction_rows.append(
+            dict(
                 idx=idx,
                 account_id=ded.account_id,
                 cost_center_id=ded.cost_center_id,
@@ -235,6 +229,24 @@ async def create_payment_entry(
                 created_id=ded.created_id,
             )
         )
+    return company, header, reference_rows, deduction_rows
+
+
+async def create_payment_entry(
+    db: AsyncSession, payload: PaymentEntryCreate, user: CurrentUser
+) -> PaymentEntry:
+    company, header, reference_rows, deduction_rows = await _prepare_payment_entry(db, payload, user)
+    name = await get_next_name(db, NAMING_SERIES["Payment Entry"], company.id)
+    entry = PaymentEntry(
+        id=uuid.uuid4(), company_id=company.id, name=name,
+        owner=user.id, modified_by=user.id, **header,
+    )
+    db.add(entry)
+    await db.flush()
+    for row in reference_rows:
+        db.add(PaymentEntryReference(payment_entry_id=entry.id, **row))
+    for row in deduction_rows:
+        db.add(PaymentEntryDeduction(payment_entry_id=entry.id, **row))
     await db.flush()
     await log_audit(
         db, doctype="Payment Entry", document_id=entry.id, action="INSERT",
@@ -242,6 +254,38 @@ async def create_payment_entry(
     )
     await db.commit()
     return await get_payment_entry(db, entry.id, company.id)
+
+
+async def update_payment_entry(
+    db: AsyncSession, doc_id: uuid.UUID, payload: PaymentEntryCreate, user: CurrentUser
+) -> PaymentEntry:
+    """Rewrite a DRAFT in place: same id, number, attachments and audit trail."""
+    from sqlalchemy import delete
+
+    from app.services.draft_documents import load_editable_draft
+
+    entry = await load_editable_draft(db, PaymentEntry, "Payment Entry", doc_id, user)
+    _company, header, reference_rows, deduction_rows = await _prepare_payment_entry(db, payload, user)
+    before = {"paid_amount": str(entry.paid_amount)}
+    for key, value in header.items():
+        setattr(entry, key, value)
+    entry.modified_by = user.id
+    await db.execute(delete(PaymentEntryReference).where(PaymentEntryReference.payment_entry_id == entry.id))
+    await db.execute(delete(PaymentEntryDeduction).where(PaymentEntryDeduction.payment_entry_id == entry.id))
+    for row in reference_rows:
+        db.add(PaymentEntryReference(payment_entry_id=entry.id, **row))
+    for row in deduction_rows:
+        db.add(PaymentEntryDeduction(payment_entry_id=entry.id, **row))
+    await db.flush()
+    db.expire(entry, ["references", "deductions"])
+    await db.flush()
+    await log_audit(
+        db, doctype="Payment Entry", document_id=entry.id, action="UPDATE",
+        user_id=user.id, company_id=user.company_id, data_before=before,
+        data_after={"paid_amount": str(entry.paid_amount)},
+    )
+    await db.commit()
+    return await get_payment_entry(db, entry.id, user.company_id)
 
 
 async def get_payment_entry(

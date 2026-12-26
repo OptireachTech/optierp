@@ -35,7 +35,7 @@ from app.models.secretarial import (
 from app.services.audit import log_audit
 from app.services.pagination import paginate
 from app.services.secretarial import financial_facts as facts_service
-from app.services.secretarial.common import current_fy, get_entity, scope_entities
+from app.services.secretarial.common import current_fy, get_entity, india_time, scope_entities
 
 ENTRY_DOCTYPE = "Secretarial s.186 Entry"
 LIMIT_DOCTYPE = "Secretarial s.186 Entry"
@@ -176,8 +176,23 @@ async def set_limit_overrides(
                 f"belongs to a general meeting — that one is a {meeting.meeting_type} meeting."
             )
         row.special_resolution_on = payload.get("special_resolution_on") or (
-            meeting.held_at.date() if meeting.held_at else None
+            india_time(meeting.held_at).date() if meeting.held_at else None
         )
+        amount = payload.get("special_resolution_amount")
+        if amount is None and str(row.special_resolution_meeting_id) == str(meeting_id):
+            amount = row.special_resolution_amount
+        if amount is None:
+            raise ValidationError(
+                "Enter the total amount the special resolution approves. Under rule 13 of the "
+                "Companies (Meetings of Board and its Powers) Rules, 2014 a resolution under "
+                "s.186(3) states the amount up to which the Board may lend, guarantee or invest; "
+                "it does not remove the ceiling.",
+                field="special_resolution_amount",
+            )
+        row.special_resolution_amount = amount
+    else:
+        row.special_resolution_on = None
+        row.special_resolution_amount = None
     row.special_resolution_meeting_id = meeting_id
 
     for field in ("paid_up_capital", "free_reserves", "securities_premium", "notes"):
@@ -253,10 +268,22 @@ async def limit_status(
 
     exposure = await current_exposure(db, entity.id)
     limit = row.effective_limit
+    gaps = list(row.gaps or [])
 
-    if row.special_resolution_meeting_id:
-        verdict = "lifted"
+    if row.special_resolution_meeting_id and row.special_resolution_amount is None:
+        # Linked before the approved amount was recorded. Without it nobody can say whether
+        # the register is inside what the members approved.
+        verdict = "unknown"
         headroom = None
+        approved = None
+        gaps.append(
+            "A special resolution is linked but the amount it approves is not recorded; "
+            "enter it under Edit figures"
+        )
+    elif row.special_resolution_meeting_id:
+        approved = Decimal(row.special_resolution_amount)
+        headroom = approved - exposure
+        verdict = "exceeded" if exposure > approved else "lifted"
     elif limit is None:
         verdict = "unknown"
         headroom = None
@@ -266,6 +293,8 @@ async def limit_status(
     else:
         verdict = "within"
         headroom = limit - exposure
+    if not row.special_resolution_meeting_id:
+        approved = limit
 
     return {
         "id": row.id,
@@ -279,9 +308,11 @@ async def limit_status(
         "effective_limit": limit,
         "special_resolution_meeting_id": row.special_resolution_meeting_id,
         "special_resolution_on": row.special_resolution_on,
+        "special_resolution_amount": row.special_resolution_amount,
+        "approved_limit": approved,
         "source": row.source,
         "computed_on": row.computed_on,
-        "gaps": row.gaps,
+        "gaps": gaps,
         "notes": row.notes,
         "exposure": exposure,
         "headroom": headroom,
@@ -320,36 +351,58 @@ async def create_entry(
     amount = Decimal(payload["amount"])
     relation = (payload.get("party_relation") or "").strip().lower()
     exempt = relation in EXEMPT_RELATIONS
-    lifted = bool(status["special_resolution_meeting_id"] or payload.get("special_resolution_meeting_id"))
+    # Only the resolution linked on the limit counts, because only there is its approved
+    # amount recorded. A resolution id on the entry is kept as evidence; it does not by
+    # itself let an entry past the ceiling.
+    lifted = bool(status["special_resolution_meeting_id"])
+    ceiling = status["approved_limit"]
 
     check: dict[str, Any] = {
         "fy": fy,
         "limit": str(status["effective_limit"]) if status["effective_limit"] is not None else None,
+        "approved_limit": str(ceiling) if ceiling is not None else None,
         "exposure_before": str(status["exposure"]),
         "exposure_after": str(Decimal(status["exposure"]) + (Decimal(0) if exempt else amount)),
         "exempt": exempt,
         "special_resolution": lifted,
         "source": status["source"],
     }
+    after = Decimal(status["exposure"]) + amount
 
     if exempt:
         check["verdict"] = "exempt"
-    elif lifted:
-        check["verdict"] = "lifted"
-    elif status["effective_limit"] is None:
+    elif lifted and ceiling is None:
+        # The resolution's amount is missing. Anything the statutory ceiling allows is still
+        # fine; anything above it cannot be shown to be authorised.
+        statutory = status["effective_limit"]
+        if statutory is not None and after <= Decimal(statutory):
+            check["verdict"] = "within"
+        else:
+            raise ValidationError(
+                "s.186(3): a special resolution is linked for this year but the amount it "
+                "approves is not recorded, so this entry cannot be shown to be authorised. "
+                "Enter the approved amount under Edit figures on this screen."
+            )
+    elif ceiling is None:
         check["verdict"] = "unknown"
         check["reasons"] = status["gaps"]
     else:
-        after = Decimal(status["exposure"]) + amount
-        limit = Decimal(status["effective_limit"])
+        limit = Decimal(ceiling)
         if after > limit:
+            if lifted:
+                raise ValidationError(
+                    f"s.186(3): this would take the company's loans, guarantees and "
+                    f"investments to {after:,.2f}, above the {limit:,.2f} the special "
+                    "resolution approves. A further special resolution is needed, or reduce "
+                    "the amount."
+                )
             raise ValidationError(
                 f"s.186(2): this would take the company's loans, guarantees and "
                 f"investments to {after:,.2f} against a ceiling of {limit:,.2f}. "
                 "Pass a special resolution under s.186(3) and link it on the limits "
                 "screen, or reduce the amount."
             )
-        check["verdict"] = "within"
+        check["verdict"] = "lifted" if lifted else "within"
 
     entry = SecretarialS186Entry(
         company_id=user.company_id,

@@ -26,6 +26,7 @@ from app.schemas.secretarial_capital import (
     EsopExerciseIn,
     CapTableOut,
     CertificateCancelIn,
+    CertificateDematIn,
     CertificateIssueIn,
     CertificateOut,
     CertificateSplitIn,
@@ -90,7 +91,10 @@ async def cap_table(
     description=(
         "The distinctive number range is allocated by the server from a locked counter, "
         "never supplied by the caller — two certificates claiming the same distinctive "
-        "numbers means two people hold paper for the same shares."
+        "numbers means two people hold paper for the same shares. Refused on an issue date "
+        "when Rule 9A or 9B is in force for the company, which then issues shares only in "
+        "demat; a certificate issued before the rule applied can still be recorded with its "
+        "date."
     ),
 )
 async def issue_certificate(
@@ -98,7 +102,7 @@ async def issue_certificate(
     current_user: Annotated[CurrentUser, Depends(require_permission(CERTIFICATE_DOCTYPE, "create"))],
     db: Annotated[AsyncSession, Depends(get_tenant_db)],
 ) -> CertificateOut:
-    certificate = await service.issue_certificate(db, current_user, **payload.model_dump())
+    certificate = await service.issue_manual_certificate(db, current_user, **payload.model_dump())
     await db.commit()
     return CertificateOut.model_validate(certificate)
 
@@ -162,6 +166,33 @@ async def cancel_certificate(
 
 
 @router.post(
+    "/certificates/{certificate_id}/dematerialise",
+    summary="Mark a certificate dematerialised",
+    description=(
+        "The depository has confirmed the demat request: the certificate is cancelled and its "
+        "shares are credited to the holder's demat holding on the register of members, in one "
+        "step. The holder has to be on the register of members."
+    ),
+)
+async def dematerialise_certificate(
+    certificate_id: uuid.UUID,
+    payload: CertificateDematIn,
+    current_user: Annotated[CurrentUser, Depends(require_permission(CERTIFICATE_DOCTYPE, "submit"))],
+    db: Annotated[AsyncSession, Depends(get_tenant_db)],
+) -> dict:
+    certificate, member = await service.dematerialise_certificate(
+        db, current_user, certificate_id, **payload.model_dump()
+    )
+    await db.commit()
+    return {
+        "certificate": CertificateOut.model_validate(certificate),
+        "member_id": member.id,
+        "demat_shares": member.demat_shares,
+        "shares_held": member.shares_held,
+    }
+
+
+@router.post(
     "/certificates/{certificate_id}/split",
     summary="Split a certificate so part of a holding can move",
     description=(
@@ -198,8 +229,11 @@ async def split_certificate(
     "/transfers",
     response_model=TransferOut,
     status_code=201,
-    summary="Lodge a share transfer (SH-4)",
-    description="Records the instrument as received. Nothing moves until the board approves it.",
+    summary="Lodge a share transfer (SH-4), or record one in demat",
+    description="Records the instrument as received. Nothing moves until the board approves it. "
+    "While Rule 9A or 9B is in force the row is a transfer in demat (`mode: demat`, labelled "
+    "Demat/n): no SH-4 is lodged (s.56(1) excepts transfers between beneficial owners in a "
+    "depository) and `depository_ref` takes the delivery instruction or transaction number.",
 )
 async def create_transfer(
     payload: TransferCreateIn,
@@ -283,7 +317,8 @@ async def approve_transfer(
     description=(
         "One transaction: the cap-table movement (where the books are here), the "
         "transferor's certificate cancelled, and the transferee's issued over the same "
-        "distinctive range."
+        "distinctive range. A transfer in demat moves no certificate: only the register of "
+        "members (with the demat holdings) and the ledger move."
     ),
 )
 async def post_transfer(
@@ -415,7 +450,9 @@ async def approve_event(
         "people, different years — so one grant gives rise to many allotments.\n\n"
         "The exercise is allotted in the same call: certificates are cut and PAS-3 "
         "falls due here, which is where s.39(4) actually puts it. The price comes "
-        "from the grant, because that is what an option is."
+        "from the grant, because that is what an option is. An exercise with a "
+        "`member_id` raises that member's holding; one without is named in "
+        "`not_on_register`, to be added to the register of members."
     ),
 )
 async def exercise_options(
@@ -424,22 +461,29 @@ async def exercise_options(
     current_user: Annotated[CurrentUser, Depends(require_permission(EVENT_DOCTYPE, "submit"))],
     db: Annotated[AsyncSession, Depends(get_tenant_db)],
 ) -> dict:
+    not_on_register: list[str] = []
     grant, exercise, certificates = await service.exercise_options(
-        db, current_user, grant_id, **payload.model_dump()
+        db, current_user, grant_id, **payload.model_dump(), not_on_register=not_on_register
     )
     await db.commit()
     return {
         "grant": CapitalEventOut.model_validate(grant),
         "exercise": CapitalEventOut.model_validate(exercise),
         "certificates": [CertificateOut.model_validate(c) for c in certificates],
+        # An employee taking up options who is not yet a member: nobody's holding was moved.
+        "not_on_register": not_on_register,
     }
 
 
 @router.post(
     "/events/{event_id}/allot",
     summary="Allot the shares and cut the certificates",
-    description="Issues one certificate per allottee in the same transaction. An allotment "
-    "whose certificates were never cut is the most common gap in a real minute book.",
+    description="Issues one certificate per allottee in the same transaction and moves each "
+    "allottee's holding on the register of members. While Rule 9A or 9B is in force the shares "
+    "are issued only in demat: no certificate is cut, each allottee's demat holding is credited, "
+    "and every allottee must be on the register of members. A buy-back cuts no certificates and "
+    "takes the shares off the register. `not_on_register` names allottees with no member to move. "
+    "An allotment whose certificates were never cut is the most common gap in a real minute book.",
 )
 async def allot_event(
     event_id: uuid.UUID,
@@ -447,6 +491,7 @@ async def allot_event(
     current_user: Annotated[CurrentUser, Depends(require_permission(EVENT_DOCTYPE, "submit"))],
     db: Annotated[AsyncSession, Depends(get_tenant_db)],
 ) -> dict:
+    not_on_register: list[str] = []
     event, certificates = await service.allot_event(
         db,
         current_user,
@@ -454,11 +499,14 @@ async def allot_event(
         allotted_on=payload.allotted_on,
         shares_allotted=payload.shares_allotted,
         issue_certificates=payload.issue_certificates,
+        not_on_register=not_on_register,
     )
     await db.commit()
     return {
         "event": CapitalEventOut.model_validate(event),
         "certificates": [CertificateOut.model_validate(c) for c in certificates],
+        # Allottees with no member on the register: their holding was not moved (s.88).
+        "not_on_register": not_on_register,
     }
 
 

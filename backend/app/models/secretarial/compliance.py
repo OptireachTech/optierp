@@ -107,6 +107,9 @@ class SecretarialComplianceRule(Base, DocumentMixin):
     reviewer_credential: Mapped[str | None] = mapped_column(String(140))
     published_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
     effective_from: Mapped[date | None] = mapped_column(Date)
+    # The day the law this rule states was last checked (0142). Not the same as effective_from,
+    # which only says when this version may be used.
+    law_as_at: Mapped[date | None] = mapped_column(Date)
     superseded_by_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("secretarial_compliance_rules.id", ondelete="SET NULL")
     )

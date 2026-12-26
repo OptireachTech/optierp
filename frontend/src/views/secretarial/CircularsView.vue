@@ -2,14 +2,14 @@
 // Resolutions passed by circulation (s.175) — the register of them.
 //
 // Drafting one is the easy half; the hard half is that some matters simply cannot be
-// decided this way, so the draft form here does no gatekeeping and the detail page does
-// all of it, immediately before the irreversible step.
-import { ref, watch } from "vue";
+// decided this way. A library entry that says so cannot be chosen here; for typed text the
+// detail page runs the check, immediately before the irreversible step.
+import { computed, ref, watch } from "vue";
 import { RouterLink } from "vue-router";
 import { api } from "@/api/client";
 import { useSecretarialStore } from "@/stores/secretarial";
 import type { ErrorEnvelope, ListResponse } from "@/types/core";
-import type { Circular } from "@/types/secretarial";
+import type { Circular, LibraryEntry, LibraryListing } from "@/types/secretarial";
 
 const store = useSecretarialStore();
 
@@ -44,6 +44,51 @@ async function load(): Promise<void> {
     error.value = e as ErrorEnvelope;
   } finally {
     loading.value = false;
+  }
+}
+
+// Start from a published library entry. Matters the entry keeps to a meeting (the s.179(3) list,
+// the accounts, related party contracts) are listed but cannot be chosen.
+const library = ref<LibraryListing | null>(null);
+const libraryCode = ref("");
+const libraryValues = ref<Record<string, string>>({});
+const libraryPick = computed<LibraryEntry | null>(
+  () => library.value?.items.find((i) => i.code === libraryCode.value) ?? null,
+);
+
+async function openForm(): Promise<void> {
+  creating.value = !creating.value;
+  if (!creating.value || !store.entityId) return;
+  try {
+    library.value = (
+      await api.get<LibraryListing>("/secretarial/library", {
+        params: { meeting_type: "board", entity_id: store.entityId },
+      })
+    ).data;
+  } catch (e) {
+    error.value = e as ErrorEnvelope;
+  }
+}
+
+watch(libraryPick, (entry) => {
+  libraryValues.value = Object.fromEntries((entry?.variables ?? []).map((v) => [v.name, ""]));
+});
+
+async function createFromLibrary(): Promise<void> {
+  if (!store.entityId || !libraryPick.value) return;
+  error.value = null;
+  try {
+    await api.post("/secretarial/circulars/from-library", {
+      entity_id: store.entityId,
+      pack_code: libraryPick.value.code,
+      values: libraryValues.value,
+      consent_rule: form.value.consent_rule,
+    });
+    creating.value = false;
+    libraryCode.value = "";
+    await load();
+  } catch (e) {
+    error.value = e as ErrorEnvelope;
   }
 }
 
@@ -82,7 +127,7 @@ store.load().then(load);
       </div>
       <button
         class="rounded bg-gray-900 px-3 py-2 text-sm font-medium text-white hover:bg-gray-800"
-        @click="creating = !creating"
+        @click="openForm"
       >
         {{ creating ? "Cancel" : "Draft a resolution" }}
       </button>
@@ -95,8 +140,33 @@ store.load().then(load);
     <form
       v-if="creating"
       class="mb-4 space-y-3 rounded-lg border border-gray-200 bg-white p-4 shadow-sm"
-      @submit.prevent="create"
+      @submit.prevent="libraryPick ? createFromLibrary() : create()"
     >
+      <label class="block text-xs text-gray-500">
+        Start from the library
+        <select v-model="libraryCode" class="mt-1 block w-full rounded border border-gray-300 px-2 py-1.5 text-sm">
+          <option value="">No: type the resolution</option>
+          <option
+            v-for="e in library?.items ?? []"
+            :key="e.code"
+            :value="e.code"
+            :disabled="e.circulation === false || !!e.does_not_fit"
+          >
+            {{ e.category }}: {{ e.title }}{{ e.circulation === false ? " (at a meeting only)" : e.does_not_fit ? ` (${e.does_not_fit})` : "" }}
+          </option>
+        </select>
+        <span v-if="library && library.awaiting_review" class="mt-1 block text-[11px] text-amber-700">
+          {{ library.awaiting_review }} library entries await review by a Company Secretary and are not listed.
+        </span>
+      </label>
+      <template v-if="libraryPick">
+        <p class="text-[11px] text-gray-500">{{ libraryPick.source_ref }}</p>
+        <label v-for="v in libraryPick.variables" :key="v.name" class="block text-xs text-gray-500">
+          {{ v.label }}{{ v.required ? "" : " (optional)" }}
+          <input v-model="libraryValues[v.name]" :required="v.required" class="mt-1 w-full rounded border border-gray-300 px-2 py-1.5 text-sm" />
+        </label>
+      </template>
+      <template v-else>
       <label class="block text-xs text-gray-500">
         Title
         <input
@@ -116,6 +186,7 @@ store.load().then(load);
           class="mt-1 w-full rounded border border-gray-300 px-2 py-1.5 text-sm"
         ></textarea>
       </label>
+      </template>
       <div class="flex flex-wrap items-end gap-3">
         <label class="text-xs text-gray-500">
           Passes on

@@ -836,16 +836,18 @@ const SECRETARIAL: WorkspaceConfig = {
         // should be shown the other's vocabulary — the word "entity" is an
         // internal one and appears in neither menu.
         { label: "Clients", to: "/secretarial/clients", icon: "👥", profiles: ["practice"] },
-        {
-          label: "Company details",
-          to: "/secretarial/company",
-          icon: "🏢",
-          profiles: ["business"],
-        },
+        // Shown to practices too: it edits whichever client is picked in the selector.
+        { label: "Company details", to: "/secretarial/company", icon: "🏢" },
         { label: "Compliance calendar", to: "/secretarial/compliance", icon: "🗓" },
+        { label: "Reminders", to: "/secretarial/reminders", icon: "🔔" },
         { label: "Annual review sheet", to: "/secretarial/review-sheet", icon: "📋" },
+        { label: "Board's report", to: "/secretarial/boards-report", icon: "📝" },
         { label: "Work", to: "/secretarial/tasks", icon: "☑" },
         { label: "Financial figures", to: "/secretarial/facts", icon: "₹" },
+        { label: "AOC-4 figures", to: "/secretarial/aoc4", icon: "📊" },
+        { label: "Client requests", to: "/secretarial/client-requests", icon: "📨", profiles: ["practice"] },
+        { label: "Secretarial audit", to: "/secretarial/audit", icon: "🔍", profiles: ["practice"] },
+        { label: "Time and fees", to: "/secretarial/fees", icon: "🧾", profiles: ["practice"] },
       ],
     },
     {
@@ -863,6 +865,7 @@ const SECRETARIAL: WorkspaceConfig = {
       items: [
         { label: "Share capital", to: "/secretarial/capital" },
         { label: "Loans & investments", to: "/secretarial/s186" },
+        { label: "Demat", to: "/secretarial/demat" },
       ],
     },
     {
@@ -939,6 +942,9 @@ const SECRETARIAL: WorkspaceConfig = {
         { label: "Who can access these records", to: "/secretarial/access" },
         { label: "Approvals", to: "/secretarial/approvals" },
         { label: "Client access & MCA data", to: "/secretarial/client-access" },
+        { label: "Client requests", to: "/secretarial/client-requests" },
+        { label: "Secretarial audit (MR-3, MGT-8)", to: "/secretarial/audit" },
+        { label: "Time and fees", to: "/secretarial/fees" },
       ],
     },
   ],

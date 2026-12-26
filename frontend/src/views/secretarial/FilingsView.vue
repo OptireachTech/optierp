@@ -18,6 +18,15 @@ const filings = ref<Filing[]>([]);
 const meetings = ref<Meeting[]>([]);
 const chains = ref<Record<string, any>>({});
 const openChain = ref<string | null>(null);
+// The filing pack's data sheet: the values the form asks for, read from the record behind the filing
+// (for PAS-3 and SH-7 prepared from a capital event, the event itself).
+interface SheetField { label: string; value: unknown; source: string; note: string | null; missing: boolean; outside?: boolean }
+interface FilingSheet {
+  due_on: string | null; missing: string[]; attachments: string[];
+  data_sheet: { form: string; caveat: string; sections: { title: string; fields: SheetField[] }[]; to_gather?: string[] } | null;
+}
+const sheets = ref<Record<string, FilingSheet>>({});
+const openSheet = ref<string | null>(null);
 
 const loading = ref(false);
 const error = ref<ErrorEnvelope | null>(null);
@@ -85,6 +94,39 @@ async function create(): Promise<void> {
   }
 }
 
+async function setStatus(filing: Filing, status: string): Promise<void> {
+  if (status === filing.status) return;
+  // A submitted filing needs its SRN and the date it was filed: that is the evidence the record
+  // exists for. A prepared one (PAS-3, MGT-14 from a capital event) has neither yet, so ask.
+  const body: Record<string, string> = { status };
+  if (status !== "prepared" && !(filing.srn && filing.filed_on)) {
+    const srn = filing.srn || window.prompt(`SRN of this ${filing.form_code} on the MCA portal`)?.trim();
+    if (!srn) {
+      await load();
+      return;
+    }
+    const filedOn =
+      filing.filed_on ||
+      window.prompt("Date it was filed (YYYY-MM-DD)", new Date().toISOString().slice(0, 10))?.trim();
+    if (!filedOn) {
+      await load();
+      return;
+    }
+    body.srn = srn;
+    body.filed_on = filedOn;
+  }
+  busy.value = filing.id;
+  error.value = null;
+  try {
+    await api.patch(`/secretarial/filings/${filing.id}`, body);
+  } catch (e) {
+    fail(e);
+  } finally {
+    busy.value = "";
+    await load();
+  }
+}
+
 async function toggleChain(filing: Filing): Promise<void> {
   if (openChain.value === filing.id) {
     openChain.value = null;
@@ -96,6 +138,26 @@ async function toggleChain(filing: Filing): Promise<void> {
   } catch (e) {
     fail(e);
   }
+}
+
+async function toggleSheet(filing: Filing): Promise<void> {
+  if (openSheet.value === filing.id) {
+    openSheet.value = null;
+    return;
+  }
+  try {
+    sheets.value[filing.id] = (await api.get<FilingSheet>(`/secretarial/filings/${filing.id}/filing-pack`)).data;
+    openSheet.value = filing.id;
+  } catch (e) {
+    fail(e);
+  }
+}
+
+function shown(value: unknown): string {
+  if (value === null || value === undefined || value === "") return "—";
+  if (Array.isArray(value)) return value.length ? value.join("; ") : "none recorded";
+  if (typeof value === "number") return value.toLocaleString("en-IN");
+  return String(value);
 }
 
 watch(() => [store.entityId, statusFilter.value], load);
@@ -203,10 +265,56 @@ store.load().then(load);
               <td class="px-3 py-2">
                 <span class="rounded px-1.5 py-0.5 text-xs" :class="STATUS_TONE[f.status]">{{ f.status }}</span>
               </td>
-              <td class="px-3 py-2 text-right">
+              <td class="whitespace-nowrap px-3 py-2 text-right">
+                <select
+                  class="mr-2 rounded border border-gray-300 px-1 py-0.5 text-xs"
+                  :value="f.status"
+                  :disabled="busy === f.id"
+                  title="Change the state, for example to rejected if the Registrar refused it. The calendar row reopens."
+                  @change="setStatus(f, ($event.target as HTMLSelectElement).value)"
+                >
+                  <option v-for="st in Object.keys(STATUS_TONE)" :key="st" :value="st">{{ st }}</option>
+                </select>
+                <button
+                  v-if="f.status === 'prepared' || f.status === 'resubmission'"
+                  class="mr-2 text-xs text-blue-600 hover:underline"
+                  @click="toggleSheet(f)"
+                >
+                  {{ openSheet === f.id ? "Hide sheet" : "Data sheet" }}
+                </button>
                 <button class="text-xs text-blue-600 hover:underline" @click="toggleChain(f)">
                   {{ openChain === f.id ? "Hide" : "On what authority?" }}
                 </button>
+              </td>
+            </tr>
+
+            <tr v-if="openSheet === f.id && sheets[f.id]" class="bg-gray-50">
+              <td colspan="6" class="px-3 py-3 text-xs">
+                <p v-if="!sheets[f.id].data_sheet" class="text-gray-500">
+                  No data sheet for {{ f.form_code }}. Attach: {{ sheets[f.id].attachments.join("; ") }}.
+                </p>
+                <template v-else>
+                  <p class="max-w-3xl text-amber-800">{{ sheets[f.id].data_sheet!.caveat }}</p>
+                  <div v-for="sec in sheets[f.id].data_sheet!.sections" :key="sec.title" class="mt-2">
+                    <p class="font-semibold text-gray-800">{{ sec.title }}</p>
+                    <dl class="mt-1 grid gap-x-4 gap-y-1 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+                      <template v-for="fl in sec.fields" :key="fl.label">
+                        <dt class="text-gray-500">{{ fl.label }}</dt>
+                        <dd :class="fl.missing ? 'text-red-700' : 'text-gray-900'">
+                          {{ fl.outside ? "to gather" : shown(fl.value) }}
+                          <span class="text-gray-400">· {{ fl.source }}</span>
+                          <span v-if="fl.note" class="block text-gray-500">{{ fl.note }}</span>
+                        </dd>
+                      </template>
+                    </dl>
+                  </div>
+                  <p v-if="sheets[f.id].missing.length" class="mt-2 text-red-700">
+                    Still missing: {{ sheets[f.id].missing.join("; ") }}.
+                  </p>
+                  <p v-if="sheets[f.id].data_sheet!.to_gather?.length" class="mt-1 text-gray-500">
+                    To gather from outside the module: {{ sheets[f.id].data_sheet!.to_gather!.join("; ") }}.
+                  </p>
+                </template>
               </td>
             </tr>
 

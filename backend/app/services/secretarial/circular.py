@@ -6,7 +6,7 @@ evidence, and evidence that a user can type in is not evidence.
 
 Two guardrails sit on the `draft → circulating` edge:
 
-* Rule 5 — matters the Board may only decide at a meeting are blocked outright
+* Section 179(3) and Rule 8 — matters the Board may only decide at a meeting are blocked outright
   (``eligibility.py``), because passing one by circulation produces a void resolution.
 * Section 184 — a director interested in the contract does not count towards the tally,
   so they are excluded from the denominator rather than merely asked to abstain.
@@ -69,7 +69,7 @@ async def create_circular(
     consent_rule: str = "majority",
     reference_no: str | None = None,
 ) -> SecretarialCircular:
-    """Draft a circular and run the Rule 5 check immediately.
+    """Draft a circular and run the s.179(3) check immediately.
 
     Checking at draft time rather than at send time means the author finds out while
     they are still writing, not after they have lined up seven directors.
@@ -83,7 +83,7 @@ async def create_circular(
             field="entity_id",
         )
 
-    result = eligibility.check(title, resolution_text, description)
+    result = eligibility.check(title, resolution_text, description, entity_class=entity.entity_class)
 
     circular = SecretarialCircular(
         company_id=user.company_id,
@@ -142,10 +142,13 @@ async def _next_reference(db: AsyncSession, entity_id: uuid.UUID, company_id: uu
 async def recheck_eligibility(
     db: AsyncSession, circular_id: uuid.UUID, user: CurrentUser
 ) -> dict[str, Any]:
-    """Re-run the Rule 5 check after an edit."""
+    """Re-run the s.179(3) check after an edit."""
     assert user.company_id is not None
     circular = await get_circular(db, circular_id, user.company_id)
-    result = eligibility.check(circular.title, circular.resolution_text, circular.description)
+    entity = await get_entity(db, circular.entity_id, user.company_id)
+    result = eligibility.check(
+        circular.title, circular.resolution_text, circular.description, entity_class=entity.entity_class
+    )
     circular.eligibility_result = result
     circular.eligibility_checked_at = datetime.now(UTC)
     await db.flush()
@@ -164,22 +167,26 @@ async def circulate(
     override_rule5: bool = False,
     override_reason: str | None = None,
 ) -> SecretarialCircular:
-    """Send it out. This is the irreversible step the Rule 5 gate protects."""
+    """Send it out. This is the irreversible step the s.179(3) gate protects."""
     assert user.company_id is not None
     circular = await get_circular(db, circular_id, user.company_id)
     if circular.status != "draft":
         raise ValidationError(f"This circular is already {circular.status}", field="status")
 
-    result = circular.eligibility_result or eligibility.check(
-        circular.title, circular.resolution_text, circular.description
-    )
+    if circular.eligibility_result is None:
+        entity = await get_entity(db, circular.entity_id, user.company_id)
+        result = eligibility.check(
+            circular.title, circular.resolution_text, circular.description, entity_class=entity.entity_class
+        )
+    else:
+        result = circular.eligibility_result
     if not result.get("eligible"):
         if not override_rule5:
             # Blocking, before the send, with the statutory reason attached.
             raise ValidationError(str(result["message"]), field="resolution_text")
         if not override_reason:
             raise ValidationError(
-                "Overriding a Rule 5 block requires a reason, which is recorded permanently",
+                "Overriding a s.179(3) block requires a reason, which is recorded permanently",
                 field="override_reason",
             )
         result = {

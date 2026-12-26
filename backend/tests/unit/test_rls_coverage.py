@@ -51,13 +51,26 @@ def _scoped_tables() -> set[str]:
     }
 
 
-def _sql_literal(node: ast.AST) -> str | None:
+def _sql_literal(node: ast.AST, scalars: dict[str, str] | None = None) -> str | None:
     """Best-effort flatten of a plain string or f-string node to its literal text,
-    with ``{expr}`` placeholders left as ``{}`` — enough to regex out a fixed SQL verb."""
+    with ``{expr}`` placeholders left as ``{}`` — enough to regex out a fixed SQL verb.
+
+    A placeholder naming one of the file's module-level string constants is filled in, so
+    ``_TABLE = "x"`` with ``op.execute(f"ALTER TABLE {_TABLE} ENABLE ...")`` (0139's idiom)
+    counts for ``x`` instead of being reported as a table with no policy."""
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
         return node.value
     if isinstance(node, ast.JoinedStr):
-        return "".join(v.value if isinstance(v, ast.Constant) else "{}" for v in node.values)
+        parts = []
+        for v in node.values:
+            if isinstance(v, ast.Constant):
+                parts.append(v.value)
+            elif (isinstance(v, ast.FormattedValue) and isinstance(v.value, ast.Name)
+                    and scalars and v.value.id in scalars):
+                parts.append(scalars[v.value.id])
+            else:
+                parts.append("{}")
+        return "".join(parts)
     return None
 
 
@@ -133,6 +146,15 @@ def _scan_migrations() -> tuple[set[str], set[str]]:
                     if isinstance(target, ast.Name):
                         consts[target.id] = vals
 
+        # Module-level string constants, e.g. _TABLE = "secretarial_circulation_comments".
+        scalars = {
+            t.id: n.value.value
+            for n in tree.body
+            if isinstance(n, ast.Assign) and isinstance(n.value, ast.Constant) and isinstance(n.value.value, str)
+            for t in n.targets
+            if isinstance(t, ast.Name)
+        }
+
         helpers = _local_rls_helpers(tree, src)
 
         for node in ast.walk(tree):
@@ -152,7 +174,7 @@ def _scan_migrations() -> tuple[set[str], set[str]]:
 
             elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) \
                     and node.func.attr == "execute" and node.args:
-                text = _sql_literal(node.args[0])
+                text = _sql_literal(node.args[0], scalars)
                 m = statement_re.match(text) if text else None
                 if m:
                     table, kind = m.group(1), m.group(2)
@@ -188,6 +210,8 @@ def test_scanner_finds_known_coverage():
     enabled, forced = _scan_migrations()
     assert len(enabled) > 100, f"expected >100 tables with ENABLE ROW LEVEL SECURITY, found {len(enabled)}"
     assert len(forced) > 100, f"expected >100 tables with FORCE ROW LEVEL SECURITY, found {len(forced)}"
+    # 0139 names its table through a module constant inside an f-string; the scan must read it.
+    assert "secretarial_circulation_comments" in enabled & forced
 
 
 def test_every_scoped_table_has_rls_enabled():

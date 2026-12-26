@@ -77,6 +77,14 @@ class CertificateCancelIn(BaseModel):
     reissue_issue_type: CertificateIssueType = "duplicate"
 
 
+class CertificateDematIn(BaseModel):
+    """The depository has confirmed a dematerialisation request for this certificate."""
+
+    dematerialised_on: date | None = None
+    # The demat request number (DRN), or whatever reference the RTA gave.
+    reference: str | None = Field(default=None, max_length=80)
+
+
 class CertificateSplitIn(BaseModel):
     """How many shares to split off. The remainder is whatever is left, so it is not
     asked for — two numbers that have to add up are two chances to disagree."""
@@ -128,6 +136,9 @@ class TransferCreateIn(BaseModel):
     stamp_duty: Decimal | None = None
     executed_on: date
     lodged_on: date | None = None
+    # For a transfer in demat (Rule 9A/9B in force): the delivery instruction or the
+    # depository's transaction number, which evidences it in place of an SH-4.
+    depository_ref: str | None = Field(default=None, max_length=80)
     notes: str | None = None
 
     @model_validator(mode="after")
@@ -145,6 +156,7 @@ class TransferUpdateIn(BaseModel):
     stamp_duty: Decimal | None = None
     executed_on: date | None = None
     lodged_on: date | None = None
+    depository_ref: str | None = Field(default=None, max_length=80)
     face_value: Decimal | None = None
     notes: str | None = None
 
@@ -197,6 +209,11 @@ class TransferOut(ORMModel):
     stamp_duty: Decimal | None
     executed_on: date
     lodged_on: date | None
+    # "physical" (an SH-4 and certificates) or "demat" (Rule 9A/9B in force: neither).
+    mode: Literal["physical", "demat"] = "physical"
+    depository_ref: str | None = None
+    # "SH-4/3" or "Demat/3": the register's name for the transfer.
+    instrument_label: str
     distinctive_from: int | None
     distinctive_to: int | None
     board_meeting_id: uuid.UUID | None
@@ -324,6 +341,9 @@ class CapTableRow(BaseModel):
     pct: Decimal | None
     certificates: int
     distinctive_ranges: list[str]
+    # Filled when the table is built from the register of members (source "members").
+    demat_shares: Decimal | None = None
+    physical_shares: Decimal | None = None
 
 
 class CapTableOut(BaseModel):
@@ -332,11 +352,12 @@ class CapTableOut(BaseModel):
     ``source`` is the honest bit: ``ledger`` when the accounts cap table backs these
     numbers, ``register`` when the certificates are all there is (a managed client whose
     books live elsewhere), ``opening`` when neither exists and the Phase-1 declared
-    holdings are being shown.
+    holdings are being shown, ``members`` when shares are held in demat and the register
+    of members is the record (certificates then cover only what is still physical).
     """
 
     entity_id: uuid.UUID
-    source: Literal["ledger", "register", "opening"]
+    source: Literal["ledger", "register", "opening", "members"]
     total_shares: Decimal
     rows: list[CapTableRow]
     unissued_from: int | None = None
@@ -358,6 +379,10 @@ class S186LimitOut(ORMModel):
     effective_limit: Decimal | None
     special_resolution_meeting_id: uuid.UUID | None
     special_resolution_on: date | None
+    special_resolution_amount: Decimal | None = None
+    # The ceiling actually in force: the resolution's amount where one is linked, else the
+    # s.186(2) figure.
+    approved_limit: Decimal | None = None
     source: str
     computed_on: date | None
     gaps: list[str] | None
@@ -375,6 +400,7 @@ class S186LimitIn(BaseModel):
     securities_premium: Decimal | None = None
     special_resolution_meeting_id: uuid.UUID | None = None
     special_resolution_on: date | None = None
+    special_resolution_amount: Decimal | None = Field(default=None, gt=0)
     notes: str | None = None
 
 

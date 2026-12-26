@@ -114,9 +114,15 @@ from app.models.secretarial.practice import (
     SecretarialTask,
     SecretarialTaskChecklistItem,
 )
+from app.models.secretarial.statements import SecretarialAoc4Statement
+from app.models.secretarial.requests import SecretarialClientRequest, SecretarialClientRequestItem
+from app.models.secretarial.audit import SecretarialAudit, SecretarialAuditCheck, SecretarialAuditObservation
+from app.models.secretarial.billing import SecretarialFee, SecretarialFeeRate, SecretarialTimeEntry
 from app.models.secretarial.persons import (
+    KYC_PARTICULARS,
     ROLE_TYPES,
     SecretarialAppointment,
+    SecretarialKycChange,
     SecretarialPerson,
 )
 
@@ -182,6 +188,7 @@ __all__ = [
     "MEMBER_TYPES",
     "RELATED_PARTY_BASES",
     "REVIEW_STATUSES",
+    "KYC_PARTICULARS",
     "ROLE_TYPES",
     "RULE_BASES",
     "Engagement",
@@ -204,6 +211,16 @@ __all__ = [
     "SecretarialGroupLink",
     "SecretarialMcaSnapshot",
     "SecretarialMember",
+    "SecretarialKycChange",
+    "SecretarialAoc4Statement",
+    "SecretarialClientRequest",
+    "SecretarialClientRequestItem",
+    "SecretarialAudit",
+    "SecretarialAuditCheck",
+    "SecretarialAuditObservation",
+    "SecretarialFee",
+    "SecretarialFeeRate",
+    "SecretarialTimeEntry",
     "SecretarialPerson",
     "SecretarialRelatedParty",
     "SecretarialApproval",

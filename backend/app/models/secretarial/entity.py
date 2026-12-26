@@ -77,6 +77,9 @@ class SecretarialEntity(Base, DocumentMixin, CompanyScopedMixin):
     fy_end_mmdd: Mapped[str] = mapped_column(String(4), nullable=False, server_default=text("'0331'"))
 
     registered_office: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    # Demat setup (0143): RTA, depositories, ISIN per class, fees and deposit paid up, and whether it
+    # is a government company. Shape: ``schemas.secretarial.DematSetup``.
+    demat: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     email: Mapped[str | None] = mapped_column(String(140))
     phone: Mapped[str | None] = mapped_column(String(40))
     website: Mapped[str | None] = mapped_column(String(200))
@@ -124,3 +127,8 @@ class SecretarialSettings(Base, DocumentMixin, CompanyScopedMixin):
     # ``models.secretarial.practice.APPROVAL_ACTIONS``.
     require_approval_for: Mapped[list[str] | None] = mapped_column(JSONB)
     settings: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+
+    @property
+    def reminder_recipients(self) -> dict[str, Any]:
+        """Who the reminder job tells (``schemas.secretarial.ReminderRecipients``); {} = defaults."""
+        return dict((self.settings or {}).get("reminder_recipients") or {})

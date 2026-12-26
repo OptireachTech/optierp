@@ -91,6 +91,8 @@ class SecretarialContentPack(Base, DocumentMixin):
     published_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
 
     effective_from: Mapped[date | None] = mapped_column(Date)
+    # The day the law behind this wording was last checked (0142).
+    law_as_at: Mapped[date | None] = mapped_column(Date)
     superseded_by_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("secretarial_content_packs.id", ondelete="SET NULL")
     )

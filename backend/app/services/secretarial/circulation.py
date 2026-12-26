@@ -34,7 +34,7 @@ from app.models.secretarial import (
 )
 from app.services.audit import log_audit
 from app.services.email import send_document_email
-from app.services.secretarial.common import get_entity
+from app.services.secretarial.common import get_entity, india_time
 
 _DOCTYPE = "Secretarial Circulation"
 
@@ -127,9 +127,9 @@ async def circulate_meeting_papers(
         entity_id=meeting.entity_id,
         subject=subject
         or (
-            f"Draft agenda for comment: meeting on {meeting.scheduled_at:%d %B %Y}"
+            f"Draft agenda for comment: meeting on {india_time(meeting.scheduled_at):%d %B %Y}"
             if invites_comments
-            else f"Papers for the meeting on {meeting.scheduled_at:%d %B %Y}"
+            else f"Papers for the meeting on {india_time(meeting.scheduled_at):%d %B %Y}"
         ),
         invites_comments=invites_comments,
         message=message,

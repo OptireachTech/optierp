@@ -126,6 +126,14 @@ const routes: RouteRecordRaw[] = [
     component: () => import("@/views/portal/ClientView.vue"),
     meta: { public: true },
   },
+  // A client request list (workbench plan 2.5): the one portal page that writes, and only answers to
+  // that one list; what it sends waits for the firm to accept it.
+  {
+    path: "/p/u/:token",
+    name: "portal-client-request",
+    component: () => import("@/views/portal/UploadView.vue"),
+    meta: { public: true },
+  },
   {
     path: "/",
     component: () => import("@/layouts/AppShell.vue"),
@@ -701,8 +709,14 @@ const routes: RouteRecordRaw[] = [
       { path: "secretarial/directors", name: "secretarial-directors", component: () => import("@/views/secretarial/DirectorsView.vue") },
       { path: "secretarial/registers/:slug", name: "secretarial-register", component: () => import("@/views/secretarial/RegisterView.vue"), props: true },
       { path: "secretarial/review-sheet", name: "secretarial-review-sheet", component: () => import("@/views/secretarial/ReviewSheetView.vue") },
+      { path: "secretarial/boards-report", name: "secretarial-boards-report", component: () => import("@/views/secretarial/BoardsReportView.vue") },
+      { path: "secretarial/aoc4", name: "secretarial-aoc4", component: () => import("@/views/secretarial/Aoc4View.vue") },
+      { path: "secretarial/audit", name: "secretarial-audit", component: () => import("@/views/secretarial/AuditView.vue") },
+      { path: "secretarial/fees", name: "secretarial-fees", component: () => import("@/views/secretarial/FeesView.vue") },
+      { path: "secretarial/client-requests", name: "secretarial-client-requests", component: () => import("@/views/secretarial/ClientRequestsView.vue") },
       { path: "secretarial/kyc", name: "secretarial-kyc", component: () => import("@/views/secretarial/KycTrackerView.vue") },
       { path: "secretarial/compliance", name: "secretarial-compliance", component: () => import("@/views/secretarial/ComplianceCalendarView.vue") },
+      { path: "secretarial/reminders", name: "secretarial-reminders", component: () => import("@/views/secretarial/RemindersView.vue") },
       { path: "secretarial/tasks", name: "secretarial-tasks", component: () => import("@/views/secretarial/TasksView.vue") },
       { path: "secretarial/approvals", name: "secretarial-approvals", component: () => import("@/views/secretarial/ApprovalsView.vue") },
       { path: "secretarial/client-access", name: "secretarial-client-access", component: () => import("@/views/secretarial/ClientPortalView.vue") },
@@ -719,6 +733,7 @@ const routes: RouteRecordRaw[] = [
       { path: "secretarial/facts", name: "secretarial-facts", component: () => import("@/views/secretarial/FactsView.vue") },
       { path: "secretarial/capital", name: "secretarial-capital", component: () => import("@/views/secretarial/CapitalView.vue") },
       { path: "secretarial/s186", name: "secretarial-s186", component: () => import("@/views/secretarial/S186View.vue") },
+      { path: "secretarial/demat", name: "secretarial-demat", component: () => import("@/views/secretarial/DematView.vue") },
       // Module 06+ routes register here per module
     ],
   },

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // One circular resolution, from draft to ratification.
 //
-// Two things on this page carry the weight. The Rule 5 gate runs *before* circulating,
+// Two things on this page carry the weight. The s.179(3) gate runs *before* circulating,
 // because a resolution on a restricted matter is void and nobody finds out until it
 // matters. And the tally is read from the server on every refresh rather than counted
 // in the browser — the outcome is a legal fact, not a UI state.
@@ -113,7 +113,7 @@ async function circulate(override = false): Promise<void> {
   let overrideReason: string | null = null;
   if (override) {
     overrideReason = window.prompt(
-      "Rule 5 says this matter must be decided at a meeting.\n\n" +
+      "Section 179(3) says this matter must be decided at a meeting.\n\n" +
         "Overriding is recorded against the resolution with your reason. Why are you proceeding?",
     );
     if (!overrideReason) return;
@@ -201,7 +201,7 @@ watch(() => props.id, loadAll, { immediate: true });
           </blockquote>
         </section>
 
-        <!-- The Rule 5 gate. Shown only while it can still change the outcome. -->
+        <!-- The s.179(3) gate. Shown only while it can still change the outcome. -->
         <section v-if="isDraft" class="rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
           <div class="mb-2 flex items-center justify-between">
             <h2 class="text-sm font-semibold text-gray-900">Before circulating</h2>
@@ -210,12 +210,13 @@ watch(() => props.id, loadAll, { immediate: true });
               :disabled="busy !== ''"
               @click="checkEligibility"
             >
-              {{ busy === "eligibility" ? "Checking…" : "Check Rule 5" }}
+              {{ busy === "eligibility" ? "Checking…" : "Check s.179(3)" }}
             </button>
           </div>
           <p class="text-xs text-gray-500">
-            Rule 5 of the Companies (Meetings of Board and its Powers) Rules, 2014 reserves certain
-            matters to a meeting. A resolution passed by circulation on one of them is void.
+            Section 179(3) of the Companies Act, 2013 and Rule 8 of the Companies (Meetings of Board and its
+            Powers) Rules, 2014 reserve certain matters to a meeting of the Board. A resolution passed by
+            circulation on one of them is void.
           </p>
 
           <div

@@ -157,15 +157,26 @@ def test_every_exclusion_has_a_stated_reason():
         assert reason.strip(), f"{table} is excluded without saying why"
 
 
-def test_the_migration_grants_the_move_policy_to_exactly_the_closure():
-    """Migration 0115 hard-codes ``REHOME_TABLES`` (a migration must not import code that
-    will change after it ships). If the ORM's idea of the closure drifts from it, either a
-    table's rows cannot be moved (the transfer fails, loudly, in production) or a table
-    holds a move policy it should not. This makes that a test failure instead."""
-    spec = importlib.util.spec_from_file_location("m0115", MIGRATION)
+def _load(path: pathlib.Path):
+    spec = importlib.util.spec_from_file_location(path.stem, path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    assert sorted(module.REHOME_TABLES) == ownership.closure_table_names()
+    return module
+
+
+def test_the_migration_grants_the_move_policy_to_exactly_the_closure():
+    """Migration 0115 hard-codes ``REHOME_TABLES`` (a migration must not import code that
+    will change after it ships), and a later migration adds a table with its own
+    ``REHOME_ADDED`` (0146: the draft-agenda comments). If the ORM's idea of the closure drifts
+    from them, either a table's rows cannot be moved (the transfer fails, loudly, in
+    production) or a table holds a move policy it should not. This makes that a test failure
+    instead."""
+    granted = list(_load(MIGRATION).REHOME_TABLES)
+    for path in sorted(MIGRATION.parent.glob("*.py")):
+        if path.name > MIGRATION.name and "REHOME_ADDED" in path.read_text(encoding="utf-8"):
+            granted += _load(path).REHOME_ADDED
+    assert len(granted) == len(set(granted)), "a table is granted the move policy twice"
+    assert sorted(granted) == ownership.closure_table_names()
 
 
 def test_closure_table_names_includes_attachments_because_they_move_explicitly():

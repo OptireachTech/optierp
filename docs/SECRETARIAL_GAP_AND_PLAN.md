@@ -692,8 +692,8 @@ right ~15 rows for a private company and ~6 for an LLP, and emails a reminder at
 ### Phase 2 — Document engine · `0096` · ✅ **BUILT 2026-08-18**
 Block-tree schema (§2.6) + content-pack loader, **PDF renderer only**, letterhead layer,
 document library with versioning, guided event forms, New version (regenerate). Packs
-seed as `draft`; `seed_secretarial_scenario` publishes them with a placeholder reviewer
-so Generate actually produces a PDF.
+seed as `draft`; `seed_secretarial_scenario` publishes them under the reviewer its caller names
+(`--reviewer-name`; since 25 Dec 2026 it never picks a placeholder itself) so Generate actually produces a PDF.
 **Closed 2026-09-23:** `render_docx.py` ships, over the same block tree and with no pack
 changed — which is the whole payoff of §2.6's refusal to let packs be authored as HTML.
 Byte-identical re-download is the HTML/PDF path, not a stored blob.

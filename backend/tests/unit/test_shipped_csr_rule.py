@@ -7,6 +7,10 @@ never moved, so every company, however small, was told it owed a CSR report -- a
 
 These tests run the *shipped* JSON through the *real* engine, so a future edit to either cannot
 silently return to "applies to everyone".
+
+Version 2 (law as at 25 Dec 2026) reads the figures of the *immediately preceding* financial year, as
+s.135(1) says, and leaves out a company in its first financial year. The figures below are therefore
+entered as the preceding year's.
 """
 
 import importlib.util
@@ -24,9 +28,11 @@ CSR = next(r for r in RULES if r["code"] == "CSR-2")
 CRORE = 10_000_000
 
 
-def _verdict(*, kind="company", **facts):
+def _verdict(*, kind="company", first_year=False, **prev_facts):
+    """The verdict for a year whose *preceding* year has these figures."""
     entity = SecretarialEntity(entity_name="X", kind=kind, entity_class="private", is_listed=False, status="active")
-    return evaluate(CSR["applicability"], build_context(entity, {k: Decimal(v) for k, v in facts.items()}))[0]
+    prev = {k: Decimal(v) for k, v in prev_facts.items()}
+    return evaluate(CSR["applicability"], build_context(entity, {}, prev, first_year=first_year))[0]
 
 
 def test_a_small_company_does_not_owe_a_csr_report():
@@ -59,11 +65,29 @@ def test_an_llp_is_not_subject_to_s135_whatever_its_figures():
     assert _verdict(kind="llp", net_profit=100 * CRORE) == Verdict.NOT_APPLICABLE
 
 
-def test_migration_0116_sets_exactly_the_predicate_the_catalogue_ships():
-    """Existing databases are brought to the same rule fresh ones seed."""
+def test_this_years_figures_alone_do_not_decide_it():
+    """s.135(1) tests the thresholds "during the immediately preceding financial year" (words put in by the
+    Companies (Amendment) Act, 2017, in place of "any financial year"). Figures for the year itself, however
+    large, settle nothing while the preceding year is blank."""
+    entity = SecretarialEntity(entity_name="X", kind="company", entity_class="private", is_listed=False, status="active")
+    this_year = {"net_profit": Decimal(100 * CRORE)}
+    assert evaluate(CSR["applicability"], build_context(entity, this_year, {}))[0] == Verdict.UNKNOWN
+
+
+def test_a_company_in_its_first_year_does_not_owe_a_csr_report():
+    assert _verdict(first_year=True) == Verdict.NOT_APPLICABLE
+
+
+def test_migration_0116_set_version_1_with_the_thresholds_version_2_still_ships():
+    """0116 brought existing databases to version 1, which read the year's own figures. Version 2 is an
+    amendment seeded as a draft (published by a CS, which supersedes version 1), so no migration rewrites
+    it. What must not drift is the s.135(1) thresholds: version 2 is version 1 read on the preceding year,
+    with a company's first year left out."""
     path = BACKEND / "migrations" / "versions" / "0116_csr2_applicability_from_figures.py"
     spec = importlib.util.spec_from_file_location("m0116", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    assert json.loads(module._NEW) == CSR["applicability"]
-    assert module._NOTE_NEW == CSR["penalty_note"]
+    version_1 = json.loads(module._NEW.replace('"facts.', '"facts_prev.'))
+    kind_test, thresholds = version_1["all"]
+    assert CSR["version"] == 2
+    assert CSR["applicability"] == {"all": [kind_test, {"is_false": ["entity.first_year"]}, thresholds]}

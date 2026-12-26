@@ -12,6 +12,7 @@ from app.schemas.common import ListResponse
 from app.schemas.secretarial_governance import (
     CircularCirculateIn,
     CircularCreate,
+    CircularFromLibraryIn,
     CircularListItem,
     CircularResponse,
     ConsentResponseOut,
@@ -37,7 +38,7 @@ CTC_DOCTYPE = "Secretarial Certified True Copy"
     response_model=CircularResponse,
     status_code=201,
     summary="Draft a resolution by circulation",
-    description="The Rule 5 restricted-matter check runs immediately, so an author finds "
+    description="The s.179(3) restricted-matter check runs immediately, so an author finds "
     "out while they are still writing rather than after lining up seven directors.",
 )
 async def create_circular(
@@ -55,6 +56,32 @@ async def create_circular(
             description=payload.description,
             consent_rule=payload.consent_rule,
             reference_no=payload.reference_no,
+        )
+    )
+
+
+@router.post(
+    "/circulars/from-library",
+    response_model=CircularResponse,
+    status_code=201,
+    summary="Draft a circular from the resolution library",
+    description=(
+        "A board entry of the library, with its blanks filled. Refused for a matter the entry says "
+        "must be passed at a meeting (the s.179(3) list, the accounts, related party contracts), "
+        "for a draft entry, and where the entry does not fit the company."
+    ),
+)
+async def create_circular_from_library(
+    payload: CircularFromLibraryIn,
+    current_user: Annotated[CurrentUser, Depends(require_permission(CIRCULAR_DOCTYPE, "create"))],
+    db: Annotated[AsyncSession, Depends(get_tenant_db)],
+) -> CircularResponse:
+    from app.services.secretarial import resolution_library
+
+    return CircularResponse.model_validate(
+        await resolution_library.draft_circular(
+            db, current_user, entity_id=payload.entity_id, pack_code=payload.pack_code,
+            values=payload.values, consent_rule=payload.consent_rule,
         )
     )
 
@@ -96,7 +123,7 @@ async def get_circular(
 @router.post(
     "/circulars/{circular_id}/check-eligibility",
     response_model=EligibilityOut,
-    summary="Re-run the Rule 5 check",
+    summary="Re-run the s.179(3) check",
 )
 async def check_eligibility(
     circular_id: uuid.UUID,
@@ -113,7 +140,7 @@ async def check_eligibility(
     response_model=CircularResponse,
     summary="Send it to the directors",
     description=(
-        "Blocked outright if the Rule 5 check flags a restricted matter — passing one of "
+        "Blocked outright if the s.179(3) check flags a restricted matter — passing one of "
         "those by circulation produces a void resolution. A professional may override, "
         "but only with a reason, which is recorded permanently. Directors interested "
         "under s.184 are excluded from the tally denominator, not merely asked to abstain."

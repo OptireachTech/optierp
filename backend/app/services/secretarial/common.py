@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import calendar
 import uuid
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from sqlalchemy import select
@@ -19,6 +19,20 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.exceptions import NotFoundError, ValidationError
 from app.core.security import current_user_var
 from app.models.secretarial import SecretarialEntity, UserEntityAccess
+
+
+# --- Indian time ------------------------------------------------------------------
+#
+# A meeting's time is stored as an instant (UTC). Its notice, minutes and attendance sheet
+# must state the Indian wall-clock time, and its SS-1/SS-2 dates run on the Indian date:
+# formatting the stored value directly printed 11:00 a.m. as "5:30 AM". India has one time
+# zone and no daylight saving, so a fixed offset is exact.
+IST = timezone(timedelta(hours=5, minutes=30), "IST")
+
+
+def india_time(at: datetime) -> datetime:
+    """The instant as Indian wall-clock time. A naive value is taken as already Indian."""
+    return at.astimezone(IST) if at.tzinfo is not None else at
 
 
 # --- Entity-level access (plan §8.1) --------------------------------------------

@@ -435,13 +435,31 @@ async def test_a_special_resolution_lifts_the_ceiling_and_it_has_to_be_a_general
     assert "general meeting" in wrong.text
 
     egm = await _meeting(company["id"], entity_id, status="held", kind="egm")
-    lifted = await _limit(client, headers, entity_id, special_resolution_meeting_id=egm)
+    # Rule 13: the resolution must state the total it approves.
+    no_amount = await client.put(
+        f"{CAPITAL}/s186/limit",
+        params={"entity_id": entity_id},
+        json={"fy": FY, "special_resolution_meeting_id": egm},
+        headers=headers,
+    )
+    assert no_amount.status_code == 422, no_amount.text
+    assert "amount" in no_amount.text
+
+    lifted = await _limit(
+        client, headers, entity_id, special_resolution_meeting_id=egm, special_resolution_amount="3000000"
+    )
     assert lifted["verdict"] == "lifted"
     assert lifted["special_resolution_on"] == "2026-01-10"
+    assert lifted["approved_limit"] == "3000000.0000"
 
     big = await _entry(client, headers, entity_id, "2000000")
     assert big.status_code == 201, big.text
     assert big.json()["limit_check"]["verdict"] == "lifted"
+
+    # The resolution raises the ceiling to its amount; it does not remove it.
+    over = await _entry(client, headers, entity_id, "1500000")
+    assert over.status_code == 422, over.text
+    assert "special resolution approves" in over.text
 
 
 async def test_the_verdict_frozen_on_an_entry_survives_a_later_change_of_figures(ctx):

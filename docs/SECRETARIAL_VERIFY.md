@@ -14,13 +14,13 @@ End-user guide: [SECRETARIAL_USER_GUIDE.md](SECRETARIAL_USER_GUIDE.md).
 docker compose up -d
 docker compose exec backend alembic upgrade head     # applies 0094–0115
 docker compose exec backend python -m scripts.seed_secretarial_demo
-docker compose exec backend python -m scripts.seed_secretarial_scenario
+docker compose exec backend python -m scripts.seed_secretarial_scenario --reviewer-name "Demo Reviewer - NOT a real sign-off" --reviewer-credential "ACS 00000"
 docker compose exec backend python -m scripts.seed_secretarial_deep
 ```
 
 `seed_secretarial_demo` creates the two logins and turns the module flag **on**.
-`seed_secretarial_scenario` publishes the draft rules/packs with a placeholder reviewer
-and fills directors, registers, calendar FY 2025-26, a board meeting, two circulars
+`seed_secretarial_scenario` publishes the draft rules/packs under the reviewer you name (it never
+picks one itself, and stops if drafts remain and none is named) and fills directors, registers, calendar FY 2025-26, a board meeting, two circulars
 (one Rule-5 blocked), a director-appointment PDF, DIR-12, and an active engagement
 Mango → OptiReach Demo.
 
@@ -305,49 +305,83 @@ print(asyncio.run(run_nightly()))"
 
 ### 8.1 The cap table says where its numbers come from
 
+Mango is a subsidiary, so Rule 9B reached it on 30 June 2025 and its shares are in demat.
+
 - [ ] The **Cap table** tab totals **120,000** shares: Priya Sharma 66,000 (55%) and
-      Rahul Mehta 54,000 (45%).
-- [ ] The blue banner reads *"Backed by the share ledger in this company's books"* —
-      `source: ledger`, because Mango keeps its books here and the members are linked to
-      accounts `Shareholder` rows.
+      Rahul Mehta 54,000 (45%), and the **In demat** column shows the same figures.
+- [ ] The blue banner reads *"From the register of members: shares are held in demat"*
+      (`source: members`), with a note that the books' share ledger should agree with it.
+      Once shares are in demat the certificates cannot be the record: a share held in a
+      depository has no distinctive number (s.45 proviso).
 - [ ] Switch to the practice login and open **Sunrise Textiles**: the same screen reads
       *"From the certificate register — this client's books are kept elsewhere"*. Same
       code, different honesty. That difference is the point of §2.8 of the plan.
-- [ ] The distinctive-number ranges tile without gaps: 1–55000, 55001–60000,
-      60001–100000, 100001–111000, 111001–120000. **Next unissued: 120001.**
+- [ ] On Mango's **Certificates**, *Live* is empty. *Cancelled* shows the three 2019
+      certificates (1–55000, 55001–60000, 60001–100000), each *"Dematerialised (DRN …): the
+      shares are credited to the holder's demat account with NSDL"*. **Next unissued: 100001**:
+      the rights issue, allotted in demat, took no distinctive numbers.
 
-### 8.2 A transfer moves the distinctive numbers with the shares
+### 8.2 A transfer in demat moves no paper
 
 Open the **Transfers** tab.
 
-- [ ] `SH-4/1` is `issued_posted`, Priya → Rahul, 5,000 shares, distinctive 55001–60000.
-- [ ] On **Certificates**, filter *Cancelled*: certificate **2** (Priya, 55001–60000) is
-      cancelled with the reason *"Transferred to Rahul Mehta under instrument SH-4/1"*.
-- [ ] Filter *Live*: certificate **4** is Rahul's, `renewed`, over **the same** range
-      55001–60000. The range followed the shares, not the paper.
+- [ ] `Demat/1` is `issued_posted`, Priya → Rahul, 5,000 shares, with the reference
+      *"NSDL off-market transfer, DIS 0412377 (fictional)"* and no distinctive numbers. Under
+      Rule 9B no SH-4 is lodged (s.56(1)) and no certificate is cancelled or issued.
 
 ### 8.3 The guards actually bite
 
-- [ ] Lodge a new SH-4 (any two members, 100 shares, today's date), then press **Move the
-      shares** without approving it. Refused: *"A transfer that is draft cannot become
+- [ ] **Record a transfer in demat** (any two members, 100 shares, today's date), then press
+      **Move the shares** without approving it. Refused: *"A transfer that is draft cannot become
       issued_posted…"*, naming `board_approved` as the next step.
 - [ ] Press **Board approval**. If the only meetings are drafts you get *"A transfer
       cannot be approved by a meeting that has not happened"* — a back-dated approval is
       exactly what the register exists to make visible.
-- [ ] Press **Revert** on `SH-4/1` and cancel the prompt: nothing happens. Confirm with a
-      reason and the register realigns, Rahul's certificate is cancelled, Priya's is
-      reissued over 55001–60000, and the reason shows in red under the status. Nothing is
-      deleted. (Re-run `seed_secretarial_deep` after a reset if you want the original
-      state back.)
+- [ ] On **Certificates**, **Issue a certificate** to Priya dated today: refused, *"Rule 9B is in
+      force for this company, whose compliance date was 30 June 2025, so it issues shares only in
+      dematerialised form (r.9B(1)(a))…"*. Dated 2025-06-30 or earlier it would be accepted, to
+      record an old certificate (there is no need to try that on the demo data).
+- [ ] Press **Revert** on `Demat/1` and cancel the prompt: nothing happens. Confirm with a
+      reason and the register realigns: Priya and Rahul's holdings, and their demat figures,
+      move back by 5,000, and the reason shows in red under the status. Nothing is deleted
+      and no certificate is touched. (Re-run `seed_secretarial_deep` after a reset if you want
+      the original state back.)
 
 ### 8.4 Capital events
 
 - [ ] **Events** tab: the rights issue is `allotted` (20,000 shares at ₹25, allotted
-      2026-06-24); the ESOP grant is `approved` and **not** allotted — options are not
+      2026-06-24, in demat: no certificate cut, both holdings credited); the ESOP grant is `approved` and **not** allotted — options are not
       shares until exercised; the dividend is `approved` and shows its frozen s.123 check.
 - [ ] On the **Cap table** tab press **Run the check**: verdict `ok`, distributable
       2,47,00,000. The reasons list ends by naming what the check does *not* cover
       (transfer to reserves, the s.123(3) interim ceiling, the unpaid-dividend account).
+
+### 8.5 MGT-14 for the special resolution behind an event ✎
+
+Changes data. Needs the MGT-14 rule published (Setup step 5), or no calendar row is raised. The filing
+is still prepared. Every special resolution is filed within thirty days of its passing (s.117(1),
+s.117(3)(a)). A preferential allotment (s.62(1)(c)), a private placement (rule 14(1)), an ESOP scheme
+(s.62(1)(b)) and a buy-back above ten per cent (s.68(2)(b)) each rest on one.
+
+- [ ] **Meetings → Schedule a meeting**: an EGM for Mango with one agenda item, *Preferential issue of
+      equity shares*, kind **Special**. Take it to **Held** on a past date, then to **Minutes draft**.
+      Do not sign yet.
+- [ ] **Share capital → Events → Open an offer**: type *Preferential allotment*. Pick a held board
+      meeting and, under **General meeting**, that EGM. The form says MGT-14 runs from that meeting.
+      **Create**, then **Approve**.
+- [ ] **Filings**: one **MGT-14**, `prepared`, due thirty days after the EGM (its date in India).
+      The note names the agenda item and says signing the minutes links it. A PAS-3 is not prepared
+      yet: that comes at allotment, due in fifteen days (s.42(8), rule 13(1)).
+- [ ] Sign the EGM's minutes. **Compliance calendar**: an MGT-14 row for the preferential issue, with
+      the same due date. The filing's note now says it is linked to that row.
+- [ ] On **Filings**, pick **filed** in the MGT-14's status list and give an SRN and the date when asked.
+      The calendar row turns **Filed**, and no second MGT-14 row stays open for that resolution.
+- [ ] The same with the item recorded as **Ordinary** and the type *ESOP grant* on a private company:
+      no MGT-14 (G.S.R. 464(E) lets a private company approve the scheme by ordinary resolution, which is
+      not filed). A *Buy-back* with no general meeting picked (the board's, within ten per cent) raises
+      SH-9 and SH-8 but no MGT-14.
+- [ ] The **General meeting** list offers only this company's AGMs and EGMs. The server refuses any
+      other meeting sent to it, so a board meeting or another company's EGM cannot set MGT-14's date.
 
 ---
 

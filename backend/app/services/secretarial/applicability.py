@@ -157,7 +157,13 @@ _OP_WORDS = {
 
 
 def _describe(path: Any, op: str, actual: Any, expected: Any, outcome: bool | None) -> str:
-    label = str(path).replace("entity.", "").replace("facts.", "").replace("_", " ")
+    label = (
+        str(path)
+        .replace("facts_prev.", "preceding year's ")
+        .replace("entity.", "")
+        .replace("facts.", "")
+        .replace("_", " ")
+    )
     if actual is None:
         return f"{label} is not known, so this condition cannot be checked."
     words = _OP_WORDS.get(op, op)
@@ -206,8 +212,23 @@ def _evaluate_legacy(predicate: dict[str, Any], context: dict[str, Any]) -> tupl
     return Verdict.APPLIES, reasons
 
 
-def build_context(entity: SecretarialEntity, facts: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Everything a predicate may reference."""
+def _figures(facts: dict[str, Any] | None) -> dict[str, Any]:
+    return {k: v for k, v in (facts or {}).items() if k not in ("fy", "source", "computed_at")}
+
+
+def build_context(
+    entity: SecretarialEntity,
+    facts: dict[str, Any] | None = None,
+    prev_facts: dict[str, Any] | None = None,
+    *,
+    first_year: bool = False,
+) -> dict[str, Any]:
+    """Everything a predicate may reference.
+
+    ``facts`` are the figures for the year being judged and ``facts_prev`` those for the immediately
+    preceding financial year, which is what s.135(1) (CSR) and several other tests read.
+    ``entity.first_year`` is set when the year being judged is the company's first: it has no preceding
+    year, so a test on that year cannot be met (a rule says so with ``not is_true entity.first_year``)."""
     return {
         "entity": {
             "kind": entity.kind,
@@ -215,6 +236,8 @@ def build_context(entity: SecretarialEntity, facts: dict[str, Any] | None = None
             "listed": bool(entity.is_listed),
             "status": entity.status,
             "has_books_here": entity.linked_company_id is not None,
+            "first_year": first_year,
         },
-        "facts": {k: v for k, v in (facts or {}).items() if k not in ("fy", "source", "computed_at")},
+        "facts": _figures(facts),
+        "facts_prev": _figures(prev_facts),
     }

@@ -21,6 +21,7 @@ from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import (
+    CheckConstraint,
     Boolean,
     Date,
     ForeignKey,
@@ -62,7 +63,8 @@ CONSENT_RULES = ("majority", "unanimous", "two_thirds")
 
 PASSAGE_MODES = ("board", "circular", "agm", "egm", "committee", "other")
 
-TOKEN_PURPOSES = ("circulation_view", "consent_respond", "client_view")
+# client_upload answers one client request list (workbench plan 2.5); client_view stays read-only.
+TOKEN_PURPOSES = ("circulation_view", "consent_respond", "client_view", "client_upload")
 
 
 class SecretarialMeeting(Base, DocumentMixin, CompanyScopedMixin):
@@ -138,6 +140,10 @@ class SecretarialAgendaItem(Base, DocumentMixin, CompanyScopedMixin):
     __table_args__ = (
         UniqueConstraint("meeting_id", "seq", name="uq_secretarial_agenda_seq"),
         Index("ix_secretarial_agenda_meeting", "meeting_id", "seq"),
+        CheckConstraint(
+            "outcome IS NULL OR outcome IN ('passed', 'not_passed', 'noted', 'deferred', 'withdrawn')",
+            name="ck_secretarial_agenda_items_outcome",
+        ),
     )
 
     meeting_id: Mapped[uuid.UUID] = mapped_column(
@@ -148,6 +154,9 @@ class SecretarialAgendaItem(Base, DocumentMixin, CompanyScopedMixin):
     body: Mapped[str | None] = mapped_column(Text)
     resolution_text: Mapped[str | None] = mapped_column(Text)
     resolution_kind: Mapped[str | None] = mapped_column(String(20))  # ordinary | special | board
+    # General meetings: ordinary | special business (s.102(2)); special business needs a statement.
+    business: Mapped[str | None] = mapped_column(String(10))
+    explanatory_statement: Mapped[str | None] = mapped_column(Text)
 
     # predefined | library | manual | ratification
     source: Mapped[str] = mapped_column(String(20), nullable=False, server_default=text("'manual'"))
@@ -158,6 +167,15 @@ class SecretarialAgendaItem(Base, DocumentMixin, CompanyScopedMixin):
         UUID(as_uuid=True), ForeignKey("secretarial_circulars.id", ondelete="SET NULL")
     )
     is_passed: Mapped[bool | None] = mapped_column(Boolean)
+    # What became of the item (migration 0145): passed | not_passed for a resolution, noted, deferred,
+    # withdrawn. ``is_passed`` is kept in step for a resolution.
+    outcome: Mapped[str | None] = mapped_column(String(20))
+    # [{"person_id", "withdrew": bool, "nature": str | None}]: directors interested in the item (s.184(2)).
+    interests: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB)
+    # [{"person_id", "kind": "dissent" | "abstain"}]: named in board minutes (s.118(4)(b)).
+    dissents: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB)
+    # General meetings: {"method", "votes_for", "votes_against", "invalid"} (s.114).
+    votes: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     notes: Mapped[str | None] = mapped_column(Text)
 
 

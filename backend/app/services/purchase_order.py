@@ -188,9 +188,11 @@ async def preview_purchase_order(db: AsyncSession, payload: PurchaseOrderCreate,
     )
 
 
-async def create_purchase_order(
-    db: AsyncSession, payload: PurchaseOrderCreate, user: CurrentUser
-) -> PurchaseOrder:
+async def _prepare_purchase_order(
+    db: AsyncSession, payload: PurchaseOrderCreate, user: CurrentUser, *, editing: bool = False
+):
+    """Validations, pricing, taxes, totals and row values shared by create and update.
+    Returns (company, header, item_rows, tax_rows)."""
     company = await get_company(db, user.company_id)
     supplier = await get_supplier(db, payload.supplier_id, company.id)
     currency = (payload.currency or company.default_currency).upper()
@@ -263,11 +265,7 @@ async def create_purchase_order(
         is_purchase=True,
     )
 
-    name = await get_next_name(db, STOCK_NAMING_SERIES["Purchase Order"], company.id)
-    po = PurchaseOrder(
-        id=uuid.uuid4(),
-        company_id=company.id,
-        name=name,
+    header = dict(
         supplier_id=supplier.id,
         posting_date=payload.posting_date,
         schedule_date=payload.schedule_date,
@@ -295,11 +293,9 @@ async def create_purchase_order(
         base_grand_total=totals.base_grand_total,
         rounded_total=totals.rounded_total,
         rounding_adjustment=totals.rounding_adjustment,
-        owner=user.id,
-        modified_by=user.id,
     )
-    db.add(po)
-    await db.flush()
+    item_rows: list[dict] = []
+    tax_rows: list[dict] = []
 
     for idx, (row, engine_item) in enumerate(zip(payload.items, engine_items), start=1):
         item = items.get(row.item_id) if row.item_id else None
@@ -319,9 +315,8 @@ async def create_purchase_order(
             )
         uom = row.uom or (item.stock_uom if item else None)
         factor = resolve_conversion_factor(item, uom) if item is not None else Decimal("1")
-        db.add(
-            PurchaseOrderItem(
-                order_id=po.id,
+        item_rows.append(
+            dict(
                 idx=idx,
                 item_id=item.id if item else None,
                 item_code=item.item_code if item else None,
@@ -348,9 +343,8 @@ async def create_purchase_order(
             )
         )
     for idx, (tax_in, engine_tax) in enumerate(zip(tax_rows_in, engine_taxes), start=1):
-        db.add(
-            PurchaseOrderTax(
-                order_id=po.id,
+        tax_rows.append(
+            dict(
                 idx=idx,
                 charge_type=engine_tax.charge_type,
                 row_id=engine_tax.row_id,
@@ -367,6 +361,24 @@ async def create_purchase_order(
                 base_total=engine_tax.base_total,
             )
         )
+    return company, header, item_rows, tax_rows
+
+
+async def create_purchase_order(
+    db: AsyncSession, payload: PurchaseOrderCreate, user: CurrentUser
+) -> PurchaseOrder:
+    company, header, item_rows, tax_rows = await _prepare_purchase_order(db, payload, user)
+    name = await get_next_name(db, STOCK_NAMING_SERIES["Purchase Order"], company.id)
+    po = PurchaseOrder(
+        id=uuid.uuid4(), company_id=company.id, name=name,
+        owner=user.id, modified_by=user.id, **header,
+    )
+    db.add(po)
+    await db.flush()
+    for row in item_rows:
+        db.add(PurchaseOrderItem(order_id=po.id, **row))
+    for row in tax_rows:
+        db.add(PurchaseOrderTax(order_id=po.id, **row))
     await db.flush()
     await log_audit(
         db, doctype="Purchase Order", document_id=po.id, action="INSERT",
@@ -374,6 +386,39 @@ async def create_purchase_order(
     )
     await db.commit()
     return await get_purchase_order(db, po.id, company.id)
+
+
+
+async def update_purchase_order(
+    db: AsyncSession, doc_id: uuid.UUID, payload: PurchaseOrderCreate, user: CurrentUser
+) -> PurchaseOrder:
+    """Rewrite a DRAFT in place: same id, number, attachments and audit trail."""
+    from sqlalchemy import delete
+
+    from app.services.draft_documents import load_editable_draft
+
+    po = await load_editable_draft(db, PurchaseOrder, "Purchase Order", doc_id, user)
+    _company, header, item_rows, tax_rows = await _prepare_purchase_order(db, payload, user, editing=True)
+    before = {"grand_total": str(po.grand_total), "supplier_id": str(po.supplier_id)}
+    for key, value in header.items():
+        setattr(po, key, value)
+    po.modified_by = user.id
+    await db.execute(delete(PurchaseOrderItem).where(PurchaseOrderItem.order_id == po.id))
+    await db.execute(delete(PurchaseOrderTax).where(PurchaseOrderTax.order_id == po.id))
+    for row in item_rows:
+        db.add(PurchaseOrderItem(order_id=po.id, **row))
+    for row in tax_rows:
+        db.add(PurchaseOrderTax(order_id=po.id, **row))
+    await db.flush()
+    db.expire(po, ["items", "taxes"])
+    await db.flush()
+    await log_audit(
+        db, doctype="Purchase Order", document_id=po.id, action="UPDATE",
+        user_id=user.id, company_id=user.company_id, data_before=before,
+        data_after={"grand_total": str(po.grand_total), "supplier_id": str(po.supplier_id)},
+    )
+    await db.commit()
+    return await get_purchase_order(db, po.id, user.company_id)
 
 
 async def get_purchase_order(

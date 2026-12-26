@@ -64,6 +64,7 @@ ATTACHMENTS: dict[str, list[str]] = {
     "DPT-3": ["Particulars of deposits and exempted receipts of money", "Auditor's certificate on the return, where required"],
     "MSME-1": ["Details of outstanding payments to micro and small enterprises over 45 days"],
     "DIR-3 KYC": ["Director's PAN, address proof and personal mobile and e-mail (verified by OTP)"],
+    "DIR-3 KYC Web": ["Director's personal mobile and e-mail (verified by OTP); DIN and PAN as already on record"],
 }
 _GENERIC_ATTACHMENTS = ["The resolution or order that authorises this filing", "Any supporting document the form's instruction kit lists"]
 
@@ -116,14 +117,33 @@ async def build_for_item(
     return await _assemble(db, entity, item=item, filing=filing)
 
 
+async def build_for_filing(
+    db: AsyncSession, filing_id: uuid.UUID, company_id: uuid.UUID
+) -> dict[str, Any]:
+    """The pack for a filing. A filing prepared from a capital event (PAS-3, SH-7, MGT-14 for a
+    preferential issue) has no calendar row; its pack is built from the filing and the event."""
+    filing = await db.get(SecretarialFiling, filing_id)
+    if filing is None or filing.company_id != company_id:
+        raise NotFoundError("Filing not found")
+    await enforce_entity_access(db, filing.entity_id, company_id, "Filing")
+    if filing.compliance_item_id is not None:
+        return await build_for_item(db, filing.compliance_item_id, company_id)
+    entity = await get_entity(db, filing.entity_id, company_id)
+    return await _assemble(db, entity, item=None, filing=filing)
+
+
 async def _assemble(
     db: AsyncSession,
     entity: SecretarialEntity,
     *,
-    item: SecretarialComplianceItem,
+    item: SecretarialComplianceItem | None,
     filing: SecretarialFiling | None,
 ) -> dict[str, Any]:
-    form = item.form_code or (filing.form_code if filing else None) or item.rule_code.split(":")[0]
+    assert item is not None or filing is not None
+    if item is not None:
+        form = item.form_code or (filing.form_code if filing else None) or item.rule_code.split(":")[0]
+    else:
+        form = filing.form_code
     company = {
         "name": entity.entity_name,
         "cin": entity.cin or entity.llpin,
@@ -154,14 +174,22 @@ async def _assemble(
     else:
         gaps = ["No filing has been recorded yet, so no meeting, resolution or document is linked."]
 
+    # The values the form asks for, section by section, with their source and a fee estimate
+    # (form_data.py, and event_sheets.py for the event forms). None for a form with no sheet.
+    from app.services.secretarial import form_data
+
+    data_sheet = await form_data.build(db, entity, item, form, filing=filing)
+    if data_sheet:
+        missing += [m for m in data_sheet["missing"] if m not in missing]
+
     return {
         "form": form,
-        "title": item.title,
-        "financial_year": item.fy,
-        "due_on": item.due_on,
-        "status": item.status,
-        "act_section": item.act_section,
-        "note": item.notes,
+        "title": item.title if item is not None else f"{form}: prepared filing",
+        "financial_year": item.fy if item is not None else filing.fy,
+        "due_on": item.due_on if item is not None else filing.due_on,
+        "status": item.status if item is not None else filing.status,
+        "act_section": item.act_section if item is not None else None,
+        "note": item.notes if item is not None else filing.notes,
         "company": company,
         # The order the portal asks: who is filing, what for, who signs, then the attachments.
         "signatories": signatories,
@@ -174,5 +202,21 @@ async def _assemble(
             "Record the SRN and filing date on this obligation (Filings → Record a filing).",
             "Attach the payment challan so the evidence chain is complete.",
         ],
-        "reminder": "Filed on the MCA portal with your own login and digital signature; nothing here is submitted for you.",
+        "reminder": _reminder(filing),
+        "data_sheet": data_sheet,
     }
+
+
+def _reminder(filing: SecretarialFiling | None) -> str:
+    """Say plainly whether this form has been filed. The old fixed sentence ("Filed on the
+    MCA portal with...") read as a statement that the form *had* been filed."""
+    if filing is not None and filing.status in ("filed", "approved") and filing.srn:
+        when = f" on {filing.filed_on.strftime('%d %b %Y')}" if filing.filed_on else ""
+        return (
+            f"Recorded as filed{when}, SRN {filing.srn}. The filing itself was made on the MCA "
+            "portal; nothing here is submitted for you."
+        )
+    return (
+        "Not filed yet. You file this form yourself on the MCA portal, with your own login and "
+        "digital signature; nothing here is submitted for you."
+    )

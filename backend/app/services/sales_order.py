@@ -120,9 +120,11 @@ async def preview_sales_order(db: AsyncSession, payload: SalesOrderCreate, user:
     )
 
 
-async def create_sales_order(
-    db: AsyncSession, payload: SalesOrderCreate, user: CurrentUser
-) -> SalesOrder:
+async def _prepare_sales_order(
+    db: AsyncSession, payload: SalesOrderCreate, user: CurrentUser, *, editing: bool = False
+):
+    """Validations, pricing, taxes, totals and row values shared by create and update.
+    Returns (company, header, item_rows, tax_rows)."""
     company = await get_company(db, user.company_id)
     customer = await get_customer(db, payload.customer_id, company.id)
     currency = (payload.currency or customer.default_currency or company.default_currency).upper()
@@ -185,7 +187,7 @@ async def create_sales_order(
     additional_discount_pct = payload.additional_discount_percentage
     if payload.coupon_code:
         additional_discount_pct = await resolve_and_consume_coupon(
-            db, company.id, payload.coupon_code, payload.posting_date
+            db, company.id, payload.coupon_code, payload.posting_date, consume=not editing
         )
 
     tax_rows_in = await _load_tax_rows(db, payload, customer)
@@ -233,11 +235,7 @@ async def create_sales_order(
         discount_amount=payload.discount_amount,
     )
 
-    name = await get_next_name(db, STOCK_NAMING_SERIES["Sales Order"], company.id)
-    so = SalesOrder(
-        id=uuid.uuid4(),
-        company_id=company.id,
-        name=name,
+    header = dict(
         customer_id=customer.id,
         posting_date=payload.posting_date,
         delivery_date=payload.delivery_date,
@@ -274,11 +272,9 @@ async def create_sales_order(
         base_grand_total=totals.base_grand_total,
         rounded_total=totals.rounded_total,
         rounding_adjustment=totals.rounding_adjustment,
-        owner=user.id,
-        modified_by=user.id,
     )
-    db.add(so)
-    await db.flush()
+    item_rows: list[dict] = []
+    tax_rows: list[dict] = []
 
     for idx, (row, engine_item) in enumerate(zip(payload.items, engine_items), start=1):
         item = items.get(row.item_id) if row.item_id else None
@@ -296,9 +292,8 @@ async def create_sales_order(
             await get_warehouse(db, warehouse_id, company.id)
         uom = row.uom or (item.stock_uom if item else None)
         factor = resolve_conversion_factor(item, uom) if item is not None else Decimal("1")
-        db.add(
-            SalesOrderItem(
-                order_id=so.id,
+        item_rows.append(
+            dict(
                 idx=idx,
                 item_id=item.id if item else None,
                 item_code=item.item_code if item else None,
@@ -325,9 +320,8 @@ async def create_sales_order(
             )
         )
     for idx, (tax_in, engine_tax) in enumerate(zip(tax_rows_in, engine_taxes), start=1):
-        db.add(
-            SalesOrderTax(
-                order_id=so.id,
+        tax_rows.append(
+            dict(
                 idx=idx,
                 charge_type=engine_tax.charge_type,
                 row_id=engine_tax.row_id,
@@ -342,6 +336,24 @@ async def create_sales_order(
                 base_total=engine_tax.base_total,
             )
         )
+    return company, header, item_rows, tax_rows
+
+
+async def create_sales_order(
+    db: AsyncSession, payload: SalesOrderCreate, user: CurrentUser
+) -> SalesOrder:
+    company, header, item_rows, tax_rows = await _prepare_sales_order(db, payload, user)
+    name = await get_next_name(db, STOCK_NAMING_SERIES["Sales Order"], company.id)
+    so = SalesOrder(
+        id=uuid.uuid4(), company_id=company.id, name=name,
+        owner=user.id, modified_by=user.id, **header,
+    )
+    db.add(so)
+    await db.flush()
+    for row in item_rows:
+        db.add(SalesOrderItem(order_id=so.id, **row))
+    for row in tax_rows:
+        db.add(SalesOrderTax(order_id=so.id, **row))
     await db.flush()
     await log_audit(
         db, doctype="Sales Order", document_id=so.id, action="INSERT",
@@ -349,6 +361,39 @@ async def create_sales_order(
     )
     await db.commit()
     return await get_sales_order(db, so.id, company.id)
+
+
+
+async def update_sales_order(
+    db: AsyncSession, doc_id: uuid.UUID, payload: SalesOrderCreate, user: CurrentUser
+) -> SalesOrder:
+    """Rewrite a DRAFT in place: same id, number, attachments and audit trail."""
+    from sqlalchemy import delete
+
+    from app.services.draft_documents import load_editable_draft
+
+    so = await load_editable_draft(db, SalesOrder, "Sales Order", doc_id, user)
+    _company, header, item_rows, tax_rows = await _prepare_sales_order(db, payload, user, editing=True)
+    before = {"grand_total": str(so.grand_total), "customer_id": str(so.customer_id)}
+    for key, value in header.items():
+        setattr(so, key, value)
+    so.modified_by = user.id
+    await db.execute(delete(SalesOrderItem).where(SalesOrderItem.order_id == so.id))
+    await db.execute(delete(SalesOrderTax).where(SalesOrderTax.order_id == so.id))
+    for row in item_rows:
+        db.add(SalesOrderItem(order_id=so.id, **row))
+    for row in tax_rows:
+        db.add(SalesOrderTax(order_id=so.id, **row))
+    await db.flush()
+    db.expire(so, ["items", "taxes"])
+    await db.flush()
+    await log_audit(
+        db, doctype="Sales Order", document_id=so.id, action="UPDATE",
+        user_id=user.id, company_id=user.company_id, data_before=before,
+        data_after={"grand_total": str(so.grand_total), "customer_id": str(so.customer_id)},
+    )
+    await db.commit()
+    return await get_sales_order(db, so.id, user.company_id)
 
 
 async def get_sales_order(

@@ -49,6 +49,47 @@ def is_usable(row: SecretarialComplianceRule | SecretarialContentPack, on: date 
     return True
 
 
+async def supersede_older_versions(db: AsyncSession, row: T) -> int:
+    """``row`` has just been published: retire the older published versions of the same code.
+
+    An amendment arrives as a new version. The old one stays on file (calendars and documents made
+    under it still point at it) but stops being used, which is what ``superseded_by_id`` says.
+    Scoped to the same owner: a tenant's own version never retires the system's, or the reverse.
+    Returns the number of versions superseded."""
+    model = type(row)
+    owner = model.company_id.is_(None) if row.company_id is None else model.company_id == row.company_id
+    older = (
+        await db.execute(
+            select(model).where(
+                owner,
+                model.code == row.code,
+                model.version < row.version,
+                model.review_status == PUBLISHED,
+                model.superseded_by_id.is_(None),
+                model.id != row.id,
+            )
+        )
+    ).scalars().all()
+    for old in older:
+        old.superseded_by_id = row.id
+        if hasattr(old, "superseded_on"):
+            old.superseded_on = date.today()
+    if older:
+        await db.flush()
+    return len(older)
+
+
+def _latest_per_code(rows: list[T]) -> list[T]:
+    """One version per (owner, code): the highest. Guards against two published versions that
+    predate supersession both reaching the calendar."""
+    best: dict[tuple[uuid.UUID | None, str], T] = {}
+    for r in rows:
+        key = (r.company_id, r.code)
+        if key not in best or r.version > best[key].version:
+            best[key] = r
+    return list(best.values())
+
+
 async def published_rules(
     db: AsyncSession, company_id: uuid.UUID, *, on: date | None = None
 ) -> list[SecretarialComplianceRule]:
@@ -63,7 +104,7 @@ async def published_rules(
         SecretarialComplianceRule.is_active.is_(True),
     )
     rows = list((await db.execute(stmt)).scalars().all())
-    return [r for r in rows if is_usable(r, on)]
+    return _latest_per_code([r for r in rows if is_usable(r, on)])
 
 
 async def list_rules(
@@ -150,6 +191,8 @@ async def _advance(
     row.modified_by = user.id
 
     await db.flush()
+    if target == PUBLISHED:
+        await supersede_older_versions(db, row)
     await log_audit(
         db,
         doctype=doctype,

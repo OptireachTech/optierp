@@ -166,6 +166,18 @@ def _coerce(model: type, data: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def _check_row(row: Any) -> None:
+    """Checks a partial update cannot get past the create schema's validators."""
+    from app.models.secretarial import SecretarialMember
+
+    if isinstance(row, SecretarialMember) and row.demat_shares is not None and row.shares_held is not None:
+        if row.demat_shares > row.shares_held:
+            raise ValidationError(
+                f"Shares in demat ({row.demat_shares:,.0f}) cannot exceed the shares held ({row.shares_held:,.0f})",
+                field="demat_shares",
+            )
+
+
 async def update_row(
     db: AsyncSession, model: type, row_id: uuid.UUID, payload: Any, user: CurrentUser
 ) -> Any:
@@ -178,6 +190,7 @@ async def update_row(
     data = _coerce(model, data)
     for field, value in data.items():
         setattr(row, field, value)
+    _check_row(row)
     row.modified_by = user.id
     await db.flush()
     await _raise_register_events(db, user, row)

@@ -31,7 +31,7 @@ def coupon_invalid_reason(coupon: Any, on_date: date) -> str | None:
 
 
 async def resolve_and_consume_coupon(
-    db: AsyncSession, company_id: uuid.UUID, code: str, on_date: date
+    db: AsyncSession, company_id: uuid.UUID, code: str, on_date: date, *, consume: bool = True
 ) -> Decimal:
     """Validate ``code`` for the company/date, increment its use count, and return
     the discount percentage to apply to the order. Raises on invalid coupons."""
@@ -45,5 +45,6 @@ async def resolve_and_consume_coupon(
     reason = coupon_invalid_reason(coupon, on_date)
     if reason:
         raise ValidationError(reason, code="ERR_COUPON", field="coupon_code")
-    coupon.used = coupon.used + 1
+    if consume:  # an edited draft re-validates the coupon but does not use it up a second time
+        coupon.used = coupon.used + 1
     return Decimal(coupon.discount_percentage)

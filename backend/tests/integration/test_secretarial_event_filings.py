@@ -202,6 +202,29 @@ async def test_an_agm_that_was_held_moves_the_agm_linked_deadlines(ctx):
     assert after["due_on"] == "2026-09-09", "thirty days from the AGM actually held on 10 Aug 2026"
 
 
+async def test_the_agm_date_is_the_day_in_india_not_in_utc(ctx):
+    """An AGM at 1 am IST on 11 Aug is stored as 7:30 pm UTC on 10 Aug. The deadlines run from the day the
+    meeting was held in India (s.137(1): "within thirty days of the date of annual general meeting")."""
+    from app.core.database import async_session_factory, set_company_context
+    from app.models.secretarial import SecretarialMeeting
+
+    client, company, headers = ctx
+    entity_id = await _entity(client, headers)
+    await _publish(client, headers, await _rule(company["id"], "T-AOC4", due={"anchor": "agm_due", "offset_days": 30}, title="AOC-4"))
+    held_at = datetime(2026, 8, 10, 19, 30, tzinfo=UTC)  # 01:00 IST on 11 Aug 2026
+    async with async_session_factory() as db:
+        await set_company_context(db, company["id"])
+        db.add(SecretarialMeeting(
+            company_id=uuid.UUID(company["id"]), entity_id=uuid.UUID(entity_id), meeting_type="agm",
+            title="AGM", fy=FY, scheduled_at=held_at, held_at=held_at, status="held",
+        ))
+        await db.commit()
+
+    await _generate(client, headers, entity_id)
+    [row] = await _items(client, headers, entity_id)
+    assert row["due_on"] == "2026-09-10", "thirty days from 11 Aug 2026, the day in India"
+
+
 # --- Filing lifecycle -------------------------------------------------------------
 
 
@@ -375,7 +398,9 @@ async def test_approving_a_buyback_prepares_sh9_and_sh8_before_the_offer(ctx):
     assert approved.status_code == 200, approved.text
     filings = (await client.get(f"{API}/secretarial/filings", params={"entity_id": entity_id}, headers=headers)).json()["items"]
     due = {f["form_code"]: f["due_on"] for f in filings}
-    assert due == {"SH-9": "2026-07-15", "SH-8": "2026-07-15"}, "both before the letter of offer goes out"
+    # SH-9 and SH-8 both before the letter of offer goes out. Authorised by the members (an EGM), so above
+    # ten per cent: a special resolution under s.68(2)(b), filed in MGT-14 within thirty days (s.117(1)).
+    assert due == {"SH-9": "2026-07-15", "SH-8": "2026-07-15", "MGT-14": "2026-07-01"}, due
 
 
 async def test_a_group_link_takes_a_small_looking_company_out_of_mgt7a(ctx):
@@ -394,19 +419,25 @@ async def test_a_group_link_takes_a_small_looking_company_out_of_mgt7a(ctx):
         headers=headers,
     )
     assert link.status_code == 201, link.text
-    # Regenerating adds MGT-7 (the MGT-7A row, already on the calendar, is left alone - nothing is
-    # deleted on the strength of a register entry).
+    # Regenerating adds MGT-7. The MGT-7A row, untouched, is closed as replaced by MGT-7 - one annual
+    # return on the calendar, never none, and nothing deleted on the strength of a register entry.
     await _generate(client, headers, entity_id)
-    assert "MGT-7" in {r["rule_code"] for r in await _items(client, headers, entity_id)}
+    rows = {r["rule_code"]: r for r in await _items(client, headers, entity_id)}
+    assert rows["MGT-7"]["status"] != "not_applicable"
+    assert rows["MGT-7A"]["status"] == "not_applicable" and rows["MGT-7A"]["notes"].startswith("Replaced by MGT-7")
 
 
 async def _set_small_facts(client, headers, entity_id):
-    resp = await client.put(
-        f"{API}/secretarial/entities/{entity_id}/facts",
-        json={"fy": FY, "paid_up_capital": 1000000, "turnover": 20000000},
-        headers=headers,
-    )
-    assert resp.status_code == 200, resp.text
+    # s.2(85)(ii) reads the preceding year's turnover, so both years are entered.
+    from app.services.secretarial.common import fy_label, parse_fy
+
+    for fy in (fy_label(parse_fy(FY) - 1), FY):
+        resp = await client.put(
+            f"{API}/secretarial/entities/{entity_id}/facts",
+            json={"fy": fy, "paid_up_capital": 1000000, "turnover": 20000000},
+            headers=headers,
+        )
+        assert resp.status_code == 200, resp.text
 
 
 async def test_moving_the_registered_office_raises_inc22_but_a_correction_does_not(ctx):

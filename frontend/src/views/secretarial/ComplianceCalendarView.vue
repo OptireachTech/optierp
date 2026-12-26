@@ -2,7 +2,7 @@
 // The compliance calendar. Generation is safe to re-run — it inserts what is
 // missing and corrects due dates on rows nobody has started, never overwriting
 // work in progress — so the button carries no warning.
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { RouterLink, useRouter } from "vue-router";
 import { api, downloadFile } from "@/api/client";
 import { useSecretarialStore } from "@/stores/secretarial";
@@ -21,6 +21,20 @@ const fy = ref(defaultFy());
 const statusFilter = ref("");
 const openOnly = ref(true);
 const scopeAll = ref(false);
+
+// "Open only" hides every closed row, so with a closed status picked (waived, filed…) the
+// list could only ever be empty. Picking one of those turns "Open only" off.
+const CLOSED = ["filed", "completed", "waived", "not_applicable"];
+watch(statusFilter, (s) => {
+  if (CLOSED.includes(s)) openOnly.value = false;
+});
+const filtered = computed(() => Boolean(statusFilter.value) || openOnly.value);
+
+function clearFilters(): void {
+  statusFilter.value = "";
+  openOnly.value = false;
+  void load();
+}
 
 async function exportExcel(): Promise<void> {
   const params = new URLSearchParams();
@@ -199,8 +213,29 @@ interface Pack {
   signatories: { name: string; din: string | null; designation: string; email: string | null }[];
   attachments: string[]; evidence_gaps: string[]; missing: string[]; ready: boolean;
   after_filing: string[]; note: string | null;
+  data_sheet?: DataSheet | null;
+}
+interface SheetField { label: string; value: unknown; source: string; required: boolean; note: string | null; missing: boolean; outside?: boolean }
+interface DataSheet {
+  form: string; caveat: string; missing: string[]; to_gather?: string[];
+  sections: { title: string; fields: SheetField[] }[];
+  fee: {
+    days_late: number; normal_fee: number | null; normal_fee_verified: boolean; additional_fee: number | null;
+    additional_fee_verified: boolean; higher_fee: boolean; total: number | null; per_person: boolean; notes: string[]; basis: string;
+  } | null;
 }
 const pack = ref<Pack | null>(null);
+
+function shown(value: unknown): string {
+  if (value === null || value === undefined || value === "") return "—";
+  if (Array.isArray(value)) return value.length ? value.join("; ") : "none recorded";
+  if (typeof value === "object") return Object.entries(value as Record<string, unknown>).map(([k, v]) => `${k}: ${v}`).join("; ");
+  if (typeof value === "number") return value.toLocaleString("en-IN");
+  return String(value);
+}
+function rupees(n: number | null): string {
+  return n === null ? "cannot estimate" : `₹${n.toLocaleString("en-IN")}`;
+}
 
 async function openPack(item: ComplianceItem): Promise<void> {
   error.value = null;
@@ -221,6 +256,11 @@ function packText(p: Pack): string {
     "Signatories:", ...p.signatories.map((s) => `  ${s.name} — ${s.designation}${s.din ? ` (DIN ${s.din})` : ""}`),
     "",
     "Attach:", ...p.attachments.map((a) => `  [ ] ${a}`),
+    ...(p.data_sheet
+      ? ["", `${p.form} data (check against the current form):`, ...p.data_sheet.sections.flatMap((sec) => [
+          `  ${sec.title}`, ...sec.fields.map((f) => `    ${f.label}: ${f.outside ? "to gather" : shown(f.value)}  [${f.source}]`)])]
+      : []),
+    ...(p.data_sheet?.to_gather?.length ? ["", "To gather from outside the module:", ...p.data_sheet.to_gather.map((m) => `  - ${m}`)] : []),
     ...(p.missing.length ? ["", "Still missing:", ...p.missing.map((m) => `  - ${m}`)] : []),
     "", "After filing:", ...p.after_filing.map((a) => `  - ${a}`),
   ].join("\n");
@@ -362,6 +402,43 @@ async function copyPack(): Promise<void> {
       <p v-if="pack.evidence_gaps.length" class="mt-2 text-xs text-gray-500">
         Evidence: {{ pack.evidence_gaps.join(" ") }}
       </p>
+      <div v-if="pack.data_sheet" class="mt-4 border-t border-gray-100 pt-3">
+        <div class="flex flex-wrap items-baseline justify-between gap-2">
+          <p class="text-sm font-semibold text-gray-900">{{ pack.data_sheet.form }} data, in the order of the form</p>
+          <p class="max-w-xl text-xs text-amber-800">{{ pack.data_sheet.caveat }}</p>
+        </div>
+        <div v-for="sec in pack.data_sheet.sections" :key="sec.title" class="mt-2">
+          <p class="text-xs font-semibold uppercase text-gray-400">{{ sec.title }}</p>
+          <table class="w-full text-xs">
+            <tbody>
+              <tr v-for="f in sec.fields" :key="f.label" class="border-b border-gray-50 align-top">
+                <td class="w-1/3 py-1 pr-2 text-gray-600">{{ f.label }}</td>
+                <td class="py-1 pr-2" :class="f.missing ? 'text-amber-700' : f.outside ? 'text-gray-500' : 'text-gray-900'">
+                  {{ f.missing ? "Missing" : f.outside ? "To gather" : shown(f.value) }}
+                  <p v-if="f.note" class="text-gray-400">{{ f.note }}</p>
+                </td>
+                <td class="w-1/5 py-1 text-gray-400">{{ f.source }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p v-if="pack.data_sheet.to_gather?.length" class="mt-2 text-xs text-gray-500">
+          Not held by the module, to gather from the books, the accounts or the auditor:
+          {{ pack.data_sheet.to_gather.join("; ") }}.
+        </p>
+        <div v-if="pack.data_sheet.fee" class="mt-3 rounded bg-gray-50 p-2 text-xs text-gray-700">
+          <p class="font-semibold">
+            Fee estimate{{ pack.data_sheet.fee.per_person ? " (per director)" : "" }}:
+            {{ rupees(pack.data_sheet.fee.total) }}
+            <span class="font-normal text-gray-500">
+              (normal {{ rupees(pack.data_sheet.fee.normal_fee) }}{{ pack.data_sheet.fee.normal_fee_verified ? "" : ", estimate" }};
+              additional {{ rupees(pack.data_sheet.fee.additional_fee) }}{{ pack.data_sheet.fee.days_late ? `, ${pack.data_sheet.fee.days_late} days late` : "" }}{{ pack.data_sheet.fee.higher_fee ? ", higher fee" : "" }})
+            </span>
+          </p>
+          <p v-for="n in pack.data_sheet.fee.notes" :key="n" class="text-gray-500">{{ n }}</p>
+          <p class="text-gray-400">{{ pack.data_sheet.fee.basis }}. The portal computes the actual fee.</p>
+        </div>
+      </div>
       <p class="mt-2 text-xs text-gray-500">{{ pack.reminder }}</p>
     </div>
 
@@ -372,8 +449,8 @@ async function copyPack(): Promise<void> {
       {{ generateResult.items_created }} created, {{ generateResult.items_refreshed }} refreshed,
       {{ generateResult.items_skipped_not_applicable }} not applicable here.
       <span v-if="generateResult.applicability_unknown" class="font-medium">
-        {{ generateResult.applicability_unknown }} added because we could not tell whether they apply —
-        enter the company's figures under Financial figures to settle it.
+        {{ generateResult.applicability_unknown }} on the calendar are marked <em>Check whether this applies</em>,
+        because a figure is missing — enter the company's figures under Financial figures to settle it.
       </span>
       <span v-if="generateResult.unpublished_rules_ignored" class="font-medium">
         {{ generateResult.unpublished_rules_ignored }} rule(s) skipped — not yet reviewed and
@@ -388,8 +465,17 @@ async function copyPack(): Promise<void> {
     <p v-if="loading" class="text-sm text-gray-500">Loading…</p>
 
     <p v-if="!loading && !items.length" class="rounded border border-gray-200 bg-white p-6 text-center text-sm text-gray-500">
-      Nothing on the calendar for {{ fy }}. Press <strong>Generate</strong> to build it from the
-      published rule catalogue.
+      <template v-if="filtered">
+        No rows for {{ fy }} match
+        <span v-if="statusFilter">status <strong>{{ statusFilter.replace("_", " ") }}</strong></span>
+        <span v-if="statusFilter && openOnly"> and </span>
+        <span v-if="openOnly"><strong>Open only</strong></span>.
+        <button class="ml-1 text-blue-600 hover:underline" @click="clearFilters">Show every row</button>
+      </template>
+      <template v-else>
+        Nothing on the calendar for {{ fy }}. Press <strong>Generate</strong> to build it from the
+        published rule catalogue.
+      </template>
     </p>
 
     <div v-for="[month, rows] in grouped" :key="month" class="mb-5">

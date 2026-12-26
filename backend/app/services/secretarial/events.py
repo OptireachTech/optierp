@@ -34,7 +34,7 @@ from app.core.security import CurrentUser
 from app.models.secretarial import SecretarialComplianceItem, SecretarialEntity
 from app.services.secretarial import applicability as applicability_engine
 from app.services.secretarial import content as content_service
-from app.services.secretarial.common import add_months, current_fy, fy_period
+from app.services.secretarial.common import add_months, current_fy, fy_period, india_time
 
 
 @dataclass(frozen=True)
@@ -50,7 +50,7 @@ class EventRule:
 # count starts the day after the event, which adding ``days`` to the event date gives.
 EVENT_RULES: dict[str, EventRule] = {
     "DIR-12": EventRule(30, "appointment, change or cessation of a director or KMP", "s.170(2); Rule 18 of the Appointment Rules"),
-    "INC-22": EventRule(30, "change of the registered office", "s.12(5)"),
+    "INC-22": EventRule(30, "change of the registered office", "s.12(4)"),
     "CHG-1": EventRule(30, "creation or modification of a charge", "s.77(1)"),
     "CHG-4": EventRule(30, "satisfaction of a charge", "s.82(1)"),
     "BEN-2": EventRule(30, "receipt of a declaration of significant beneficial ownership", "s.90(4); Rule 4 of the SBO Rules"),
@@ -87,6 +87,7 @@ async def raise_event_item(
     source_id: uuid.UUID | str | None = None,
     detail: str | None = None,
     strict: bool = False,
+    extra_note: str | None = None,
 ) -> SecretarialComplianceItem | None:
     """Put one event-driven obligation on the entity's calendar.
 
@@ -139,6 +140,8 @@ async def raise_event_item(
     note = f"Raised by {spec.label} on {event_on.isoformat()}; due within {window} ({spec.section})."
     if detail:
         note = f"{detail}. {note}"
+    if extra_note:
+        note = f"{note} {extra_note}"
     item = SecretarialComplianceItem(
         company_id=user.company_id,
         entity_id=entity.id,
@@ -195,13 +198,19 @@ async def on_appointment(
 
 
 async def on_registered_office_change(
-    db: AsyncSession, user: CurrentUser, entity: SecretarialEntity, *, changed_on: date | None = None
+    db: AsyncSession, user: CurrentUser, entity: SecretarialEntity, *, changed_on: date | None = None,
+    previous: dict | None = None,
 ) -> None:
+    """INC-22. The address it moved from is kept in the row's note, for the INC-22 data sheet."""
     if entity.kind != "company":
         return
+    from app.services.secretarial import event_sheets
+
+    before = event_sheets._address(previous)
     await raise_event_item(
         db, user, entity, "INC-22", event_on=changed_on or date.today(),
         source_id=uuid.uuid4(), detail="Registered office changed",
+        extra_note=f"{event_sheets.PREVIOUS_OFFICE}{before}{event_sheets.PREVIOUS_OFFICE_END}" if before else None,
     )
 
 
@@ -243,35 +252,84 @@ async def on_register_row(
 async def on_minutes_signed(
     db: AsyncSession, user: CurrentUser, entity: SecretarialEntity, meeting
 ) -> int:
-    """MGT-14 for every *special* resolution recorded in signed minutes (s.117(3)(a)).
+    """MGT-14 for every resolution in signed minutes that s.117(3) says must be filed.
 
     Minutes are what record that a resolution passed, so this runs when they are signed, not when the
-    agenda is drafted. An item the minutes mark as not passed raises nothing; ordinary and board
-    resolutions raise nothing either - a board resolution reaches MGT-14 only for the s.179(3) list,
-    which the module cannot tell from the item, so the CS adds those from the calendar.
-    Returns how many rows were raised."""
+    agenda is drafted. An item the minutes mark as not passed raises nothing. Every *special*
+    resolution raises it (s.117(3)(a)). A board resolution raises it only when it came from the
+    resolution library and its published entry says so: the s.179(3) list for a company that is not
+    private (s.117(3)(g); private companies are exempt by G.S.R. 464(E)), and the matters s.117(3)
+    names for every company. A board resolution typed by hand is read from its words with the s.179(3)
+    check that blocks a circular (``meeting.board_power_checks``): in a company that is not private, one
+    that reads as a s.179(3) or Rule 8 matter raises MGT-14 too, marked as read from the wording, so the CS
+    can close it if the match is wrong. Returns how many rows were raised."""
+    from sqlalchemy import or_
+
     from app.models.secretarial import SecretarialAgendaItem
+    from app.services.secretarial import resolution_library
 
     if entity.kind != "company":
         return 0
-    held = (meeting.held_at.date() if meeting.held_at else None) or meeting.scheduled_at.date()
+    held = (india_time(meeting.held_at).date() if meeting.held_at else None) or india_time(meeting.scheduled_at).date()
     items = (
         await db.execute(
             select(SecretarialAgendaItem).where(
                 SecretarialAgendaItem.meeting_id == meeting.id,
-                SecretarialAgendaItem.resolution_kind == "special",
+                or_(
+                    SecretarialAgendaItem.resolution_kind == "special",
+                    SecretarialAgendaItem.pack_code.like(f"{resolution_library.LIBRARY_PREFIX}%"),
+                ),
             )
         )
     ).scalars().all()
+    from app.services.secretarial import meeting as meeting_service
+
+    by_wording = {
+        c["seq"]: c for c in await meeting_service.board_power_checks(db, meeting) if c["mgt14"]
+    }
+    if by_wording:
+        typed = (
+            await db.execute(
+                select(SecretarialAgendaItem).where(
+                    SecretarialAgendaItem.meeting_id == meeting.id,
+                    SecretarialAgendaItem.seq.in_(list(by_wording)),
+                )
+            )
+        ).scalars().all()
+        items = list(items) + [t for t in typed if t.resolution_kind != "special"]
     raised = 0
     for item in items:
-        if item.is_passed is False:
+        # A resolution that failed, or was never moved (the item was noted, deferred or withdrawn),
+        # has nothing to file.
+        if item.is_passed is False or item.outcome in ("noted", "deferred", "withdrawn"):
             continue
+        if item.seq in by_wording and not (item.pack_code or "").startswith(resolution_library.LIBRARY_PREFIX) \
+                and item.resolution_kind != "special":
+            check = by_wording[item.seq]
+            refs = ", ".join(h["reference"] for h in check["matters"])
+            row = await raise_event_item(
+                db, user, entity, "MGT-14", event_on=held, source_id=item.id,
+                detail=f"Board resolution ({check['mgt14']}; read from its wording as {refs}, confirm): {item.title[:60]}",
+            )
+            raised += 1 if row is not None else 0
+            continue
+        if item.resolution_kind == "special":
+            detail = f"Special resolution: {item.title[:80]}"
+        else:
+            assert user.company_id is not None
+            why = await resolution_library.mgt14_reason(db, user.company_id, entity, item.pack_code)
+            if why is None:
+                continue
+            detail = f"Board resolution ({why}): {item.title[:80]}"
         row = await raise_event_item(
-            db, user, entity, "MGT-14", event_on=held, source_id=item.id,
-            detail=f"Special resolution: {item.title[:80]}",
+            db, user, entity, "MGT-14", event_on=held, source_id=item.id, detail=detail,
         )
         raised += 1 if row is not None else 0
+    # A capital event that rests on one of these special resolutions has its own MGT-14 filing (or gets
+    # it now): link it to the row just raised, so filing it closes the row instead of leaving a twin.
+    from app.services.secretarial import capital as capital_service
+
+    await capital_service.link_mgt14_to_minutes(db, user, meeting)
     return raised
 
 

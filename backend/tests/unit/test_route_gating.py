@@ -52,10 +52,15 @@ ALLOWLIST: dict[tuple[str, str], str] = {
     ("POST", "/consent/app/{request_id}/decide"): OWNER,
     ("GET", "/portal/c/{token}"): PUBLIC,
     ("POST", "/portal/c/{token}/acknowledge"): PUBLIC,
+    ("POST", "/portal/c/{token}/comments"): PUBLIC,
     ("GET", "/portal/c/{token}/documents/{document_id}"): PUBLIC,
     ("GET", "/portal/r/{token}"): PUBLIC,
     ("POST", "/portal/r/{token}/respond"): PUBLIC,
     ("GET", "/portal/v/{token}"): PUBLIC,
+    # Client request lists (workbench plan 2.5): the client_upload token is the authority, and it
+    # answers one list only; what it sends waits for the firm to accept it.
+    ("GET", "/portal/u/{token}"): PUBLIC,
+    **{("POST", f"/portal/u/{{token}}/items/{{item_id}}/{p}"): PUBLIC for p in ("file", "figure", "note")},
     ("GET", "/portal/v/{token}/documents"): PUBLIC,
     ("GET", "/portal/v/{token}/documents/{document_id}"): PUBLIC,
     ("POST", "/practice-invites/claim"): PUBLIC,

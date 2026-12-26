@@ -71,6 +71,17 @@ async def _publish(db, model, noun: str, args, effective_from: date) -> int:
         row.published_at = datetime.now(UTC)
         row.effective_from = effective_from
 
+    if not args.dry_run:
+        # An amendment published here retires the version it replaces, as the review screen does.
+        # Oldest first, so publishing v2 and v3 together leaves v1 -> v2 -> v3.
+        from app.services.secretarial.content import supersede_older_versions
+
+        await db.flush()
+        for row in sorted(rows, key=lambda r: (r.code, r.version)):
+            superseded = await supersede_older_versions(db, row)
+            if superseded:
+                print(f"  {noun:5s} {row.code:26s} v{row.version} supersedes {superseded} older version(s)")
+
     return len(rows)
 
 

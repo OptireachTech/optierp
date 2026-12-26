@@ -157,6 +157,24 @@ async def summary(
     return await service.summary(db, current_user.company_id, entity_id=entity_id)
 
 
+@router.get(
+    "/reminders",
+    summary="Reminder lead times, recipient, what is coming and what was sent",
+    description=(
+        "Read-only view of the nightly reminder job for one company: the lead times in force "
+        "(set under Secretarial settings), the address that is told, the open obligations "
+        "with the date of their next reminder, and the recent send history."
+    ),
+)
+async def reminders(
+    entity_id: uuid.UUID,
+    current_user: Annotated[CurrentUser, Depends(require_permission(ITEM_DOCTYPE, "read"))],
+    db: Annotated[AsyncSession, Depends(get_tenant_db)],
+) -> dict:
+    assert current_user.company_id is not None
+    return await service.reminder_overview(db, current_user.company_id, entity_id)
+
+
 @router.patch(
     "/items/{item_id}",
     response_model=ComplianceItemListItem,

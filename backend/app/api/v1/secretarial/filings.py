@@ -19,7 +19,6 @@ from app.schemas.secretarial_governance import (
     FinancialFactsOut,
     StatusHistoryOut,
 )
-from app.services.secretarial import applicability as applicability_engine
 from app.services.secretarial import content as content_service
 from app.services.secretarial import filings as service
 from app.services.secretarial import financial_facts as facts_service
@@ -122,20 +121,22 @@ async def applicability(
     db: Annotated[AsyncSession, Depends(get_tenant_db)],
 ) -> list[ApplicabilityCheckOut]:
     assert current_user.company_id is not None
-    entity = await get_entity(db, entity_id, current_user.company_id)
-    facts = await facts_service.get_facts(db, entity, fy)
-    context = applicability_engine.build_context(entity, facts)
-    rules = await content_service.published_rules(db, current_user.company_id)
-    await db.commit()
+    from app.services.secretarial import compliance as compliance_service
 
+    entity = await get_entity(db, entity_id, current_user.company_id)
+    # The same judgment the calendar makes: the rule's predicate, then the size tests (on this year's
+    # and the preceding year's figures), demat scope and the DIR-3 KYC cycle.
+    view = await compliance_service.year_view(db, entity, fy)
+    rules = await content_service.published_rules(db, current_user.company_id)
     out = []
     for rule in rules:
-        verdict, reasons = applicability_engine.evaluate(rule.applicability, context)
+        verdict, reasons, _ = await compliance_service.judge(db, view, rule)
         out.append(
             ApplicabilityCheckOut(
                 rule_code=rule.code, title=rule.title, verdict=verdict, reasons=reasons
             )
         )
+    await db.commit()
     return out
 
 
@@ -221,6 +222,25 @@ async def evidence_chain(
 ) -> dict:
     assert current_user.company_id is not None
     return await service.evidence_chain(db, filing_id, current_user.company_id)
+
+
+@router.get(
+    "/filings/{filing_id}/filing-pack",
+    summary="Everything to hand when filing this on the MCA portal",
+    description=(
+        "As the calendar row's filing pack, for a filing. A return prepared from a capital event "
+        "(PAS-3, SH-7) has no calendar row; its data sheet reads the event. Nothing is submitted."
+    ),
+)
+async def filing_pack(
+    filing_id: uuid.UUID,
+    current_user: Annotated[CurrentUser, Depends(require_permission(FILING_DOCTYPE, "read"))],
+    db: Annotated[AsyncSession, Depends(get_tenant_db)],
+) -> dict:
+    from app.services.secretarial import filing_pack as pack_service
+
+    assert current_user.company_id is not None
+    return await pack_service.build_for_filing(db, filing_id, current_user.company_id)
 
 
 @router.get(

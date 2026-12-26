@@ -97,6 +97,15 @@ class SecretarialMember(Base, DocumentMixin, CompanyScopedMixin):
     )
     nominal_value: Mapped[Decimal | None] = mapped_column(Numeric(21, 4))
     holding_as_on: Mapped[date | None] = mapped_column(Date)
+    # How much of the holding is dematerialised, and where (0143). Null = not recorded, which is
+    # not the same as nothing in demat. The rest of ``shares_held`` is in physical form.
+    demat_shares: Mapped[Decimal | None] = mapped_column(Numeric(21, 4))
+    depository: Mapped[str | None] = mapped_column(String(10))  # NSDL / CDSL
+    dp_id: Mapped[str | None] = mapped_column(String(20))
+    client_id: Mapped[str | None] = mapped_column(String(20))
+    # Rule 9A/9B: promoters, directors and KMP must be fully in demat before an offer. Directors
+    # and KMP are known from the appointments; a promoter is marked here.
+    is_promoter: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
 
     joined_on: Mapped[date | None] = mapped_column(Date)
     ceased_on: Mapped[date | None] = mapped_column(Date)

@@ -45,6 +45,11 @@ async def update_settings(
     settings = await get_settings(db, company_id)
     before = serialize_document(settings)
     for field, value in payload.model_dump(exclude_unset=True).items():
+        if field == "reminder_recipients":
+            # Lives in the free-form settings JSON; replace the whole key so the JSONB change is seen.
+            if value is not None:
+                settings.settings = {**(settings.settings or {}), "reminder_recipients": value}
+            continue
         setattr(settings, field, value)
     await db.flush()
     await log_audit(
@@ -195,7 +200,7 @@ async def update_entity(
         # falls due thirty days after the move.
         from app.services.secretarial import events
 
-        await events.on_registered_office_change(db, user, entity)
+        await events.on_registered_office_change(db, user, entity, previous=office_before)
     await log_audit(
         db,
         doctype=_DOCTYPE,

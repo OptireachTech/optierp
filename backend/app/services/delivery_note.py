@@ -98,9 +98,11 @@ def _validate_return_qty(
             )
 
 
-async def create_delivery_note(
+async def _prepare_delivery_note(
     db: AsyncSession, payload: DeliveryNoteCreate, user: CurrentUser
-) -> DeliveryNote:
+):
+    """Validations, rates and row values shared by create and update.
+    Returns (company, header, item_rows)."""
     company = await get_company(db, user.company_id)
     customer = await get_customer(db, payload.customer_id, company.id)
     currency = (payload.currency or company.default_currency).upper()
@@ -140,28 +142,7 @@ async def create_delivery_note(
         ]),
     )
 
-    name = await get_next_name(db, STOCK_NAMING_SERIES["Delivery Note"], company.id)
-    dn = DeliveryNote(
-        id=uuid.uuid4(),
-        company_id=company.id,
-        name=name,
-        customer_id=customer.id,
-        posting_date=payload.posting_date,
-        currency=currency,
-        conversion_rate=payload.conversion_rate,
-        set_warehouse_id=payload.set_warehouse_id,
-        customer_address_id=payload.customer_address_id,
-        shipping_address_id=payload.shipping_address_id,
-        contact_person_id=payload.contact_person_id,
-        is_return=payload.is_return,
-        return_against_id=return_against_id,
-        remarks=payload.remarks,
-        owner=user.id,
-        modified_by=user.id,
-    )
-    db.add(dn)
-    await db.flush()
-
+    item_rows: list[dict] = []
     total_qty = ZERO
     grand_total = ZERO
     return_qty: dict[tuple[uuid.UUID, uuid.UUID], Decimal] = {}
@@ -200,9 +181,8 @@ async def create_delivery_note(
         amount = row.qty * rate
         total_qty += row.qty
         grand_total += amount
-        db.add(
-            DeliveryNoteItem(
-                delivery_note_id=dn.id,
+        item_rows.append(
+            dict(
                 idx=idx,
                 item_id=item.id,
                 warehouse_id=warehouse_id,
@@ -221,10 +201,39 @@ async def create_delivery_note(
         )
     if original is not None:
         _validate_return_qty(return_qty, original)
-    dn.total_qty = total_qty
-    dn.grand_total = grand_total
-    dn.base_total = grand_total * payload.conversion_rate
-    dn.base_grand_total = grand_total * payload.conversion_rate
+    header = dict(
+        customer_id=customer.id,
+        posting_date=payload.posting_date,
+        currency=currency,
+        conversion_rate=payload.conversion_rate,
+        set_warehouse_id=payload.set_warehouse_id,
+        customer_address_id=payload.customer_address_id,
+        shipping_address_id=payload.shipping_address_id,
+        contact_person_id=payload.contact_person_id,
+        is_return=payload.is_return,
+        return_against_id=return_against_id,
+        remarks=payload.remarks,
+        total_qty=total_qty,
+        grand_total=grand_total,
+        base_total=grand_total * payload.conversion_rate,
+        base_grand_total=grand_total * payload.conversion_rate,
+    )
+    return company, header, item_rows
+
+
+async def create_delivery_note(
+    db: AsyncSession, payload: DeliveryNoteCreate, user: CurrentUser
+) -> DeliveryNote:
+    company, header, item_rows = await _prepare_delivery_note(db, payload, user)
+    name = await get_next_name(db, STOCK_NAMING_SERIES["Delivery Note"], company.id)
+    dn = DeliveryNote(
+        id=uuid.uuid4(), company_id=company.id, name=name,
+        owner=user.id, modified_by=user.id, **header,
+    )
+    db.add(dn)
+    await db.flush()
+    for row in item_rows:
+        db.add(DeliveryNoteItem(delivery_note_id=dn.id, **row))
     await db.flush()
     await log_audit(
         db, doctype="Delivery Note", document_id=dn.id, action="INSERT",
@@ -232,6 +241,35 @@ async def create_delivery_note(
     )
     await db.commit()
     return await get_delivery_note(db, dn.id, company.id)
+
+
+async def update_delivery_note(
+    db: AsyncSession, doc_id: uuid.UUID, payload: DeliveryNoteCreate, user: CurrentUser
+) -> DeliveryNote:
+    """Rewrite a DRAFT in place: same id, number, attachments and audit trail."""
+    from sqlalchemy import delete
+
+    from app.services.draft_documents import load_editable_draft
+
+    dn = await load_editable_draft(db, DeliveryNote, "Delivery Note", doc_id, user)
+    _company, header, item_rows = await _prepare_delivery_note(db, payload, user)
+    before = {"grand_total": str(dn.grand_total), "customer_id": str(dn.customer_id)}
+    for key, value in header.items():
+        setattr(dn, key, value)
+    dn.modified_by = user.id
+    await db.execute(delete(DeliveryNoteItem).where(DeliveryNoteItem.delivery_note_id == dn.id))
+    for row in item_rows:
+        db.add(DeliveryNoteItem(delivery_note_id=dn.id, **row))
+    await db.flush()
+    db.expire(dn, ["items"])
+    await db.flush()
+    await log_audit(
+        db, doctype="Delivery Note", document_id=dn.id, action="UPDATE",
+        user_id=user.id, company_id=user.company_id, data_before=before,
+        data_after={"grand_total": str(dn.grand_total), "customer_id": str(dn.customer_id)},
+    )
+    await db.commit()
+    return await get_delivery_note(db, dn.id, user.company_id)
 
 
 async def get_delivery_note(

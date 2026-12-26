@@ -20,6 +20,7 @@ from app.schemas.secretarial_governance import (
     CirculationRecipientOut,
     DocumentListItem,
     GeneratePackIn,
+    LibraryInsertIn,
     MeetingCreate,
     MeetingListItem,
     MeetingTransitionIn,
@@ -191,6 +192,29 @@ async def set_agenda(
     return [AgendaItemOut.model_validate(r) for r in rows]
 
 
+@router.post(
+    "/{meeting_id}/agenda/library",
+    response_model=list[AgendaItemOut],
+    summary="Add a resolution from the library",
+    description=(
+        "Appends a published library entry with its blanks filled from `values`: the title, the "
+        "resolution, its kind, the note on agenda (board) or the s.102 explanatory statement "
+        "(general meeting). Refused for a draft entry, for a missing required blank, and where the "
+        "entry does not fit the meeting or the class of company. Returns the whole agenda."
+    ),
+)
+async def add_from_library(
+    meeting_id: uuid.UUID,
+    payload: LibraryInsertIn,
+    current_user: Annotated[CurrentUser, Depends(require_permission(DOCTYPE, "write"))],
+    db: Annotated[AsyncSession, Depends(get_tenant_db)],
+) -> list[AgendaItemOut]:
+    from app.services.secretarial import resolution_library
+
+    rows = await resolution_library.insert(db, meeting_id, payload.pack_code, payload.values, current_user)
+    return [AgendaItemOut.model_validate(r) for r in rows]
+
+
 # --- Attendance -------------------------------------------------------------------
 
 
@@ -239,7 +263,9 @@ async def set_attendance(
     response_model=list[DocumentListItem],
     summary="Generate notice, minutes and attendance",
     description="All three render from the same agenda, which is what keeps their "
-    "numbering and wording identical.",
+    "numbering and wording identical. A general meeting's template (version 3) also offers "
+    "`proxy_form` (MGT-11), `attendance_slip`, `route_map`, `evoting_notes`, `vc_notes`, "
+    "`scrutinizer_report` and `voting_results`; `values` fills what the meeting record does not hold.",
 )
 async def generate_pack(
     meeting_id: uuid.UUID,
@@ -247,7 +273,7 @@ async def generate_pack(
     current_user: Annotated[CurrentUser, Depends(require_permission(DOCTYPE, "create"))],
     db: Annotated[AsyncSession, Depends(get_tenant_db)],
 ) -> list[DocumentListItem]:
-    docs = await service.generate_pack(db, meeting_id, current_user, payload.fragments)
+    docs = await service.generate_pack(db, meeting_id, current_user, payload.fragments, payload.values)
     return [DocumentListItem.model_validate(d) for d in docs]
 
 

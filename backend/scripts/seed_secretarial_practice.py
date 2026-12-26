@@ -357,6 +357,26 @@ async def seed_clients(api: Api) -> dict[str, str]:
 
     # Kestrel's figures are typed in and cross the CSR threshold; Riverdale's are NOT entered, so its
     # CSR row is created and flagged "could not be decided" -- the honest-about-doubt demo.
+    # s.135 and the small-company turnover test (s.2(85)(ii)) read the *preceding* year, so Kestrel
+    # needs FY 2024-25 as well: Rs 5.6 cr net profit puts CSR on it, and Rs 2 cr paid-up with Rs 28 cr
+    # turnover keeps it a small company (MGT-7A, two board meetings).
+    # Rule 9B asks whether it was a small company at every year end from 31 March 2023, and the first
+    # of those tests reads FY 2021-22's turnover, so the three years before are entered too (small under
+    # G.S.R. 700(E): Rs 4 cr / Rs 40 cr). Without them the Demat screen can only say "cannot tell".
+    # Net profit stays under Rs 5 cr, so no earlier CSR year.
+    for fy, turnover, profit, worth, reserves in (("2021-22", "180000000", "30000000", "95000000", "40000000"),
+                                                  ("2022-23", "220000000", "38000000", "110000000", "50000000"),
+                                                  ("2023-24", "250000000", "42000000", "130000000", "65000000")):
+        await api.call(
+            "PUT", f"/secretarial/entities/{kest}/facts", CS,
+            json={"fy": fy, "turnover": turnover, "net_profit": profit, "net_worth": worth,
+                  "paid_up_capital": "20000000", "free_reserves": reserves},
+        )
+    await api.call(
+        "PUT", f"/secretarial/entities/{kest}/facts", CS,
+        json={"fy": "2024-25", "turnover": "280000000", "net_profit": "56000000", "net_worth": "150000000",
+              "paid_up_capital": "20000000", "free_reserves": "80000000"},
+    )
     await api.call(
         "PUT", f"/secretarial/entities/{kest}/facts", CS,
         json={"fy": FY, "turnover": "310000000", "net_profit": "62000000", "net_worth": "180000000",

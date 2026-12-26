@@ -96,9 +96,11 @@ def _validate_return_qty(
             )
 
 
-async def create_purchase_receipt(
+async def _prepare_purchase_receipt(
     db: AsyncSession, payload: PurchaseReceiptCreate, user: CurrentUser
-) -> PurchaseReceipt:
+):
+    """Validations, rates and row values shared by create and update.
+    Returns (company, header, item_rows, charge_rows)."""
     company = await get_company(db, user.company_id)
     supplier = await get_supplier(db, payload.supplier_id, company.id)
     currency = (payload.currency or company.default_currency).upper()
@@ -138,26 +140,8 @@ async def create_purchase_receipt(
         ]),
     )
 
-    name = await get_next_name(db, STOCK_NAMING_SERIES["Purchase Receipt"], company.id)
-    pr = PurchaseReceipt(
-        id=uuid.uuid4(),
-        company_id=company.id,
-        name=name,
-        supplier_id=supplier.id,
-        posting_date=payload.posting_date,
-        currency=currency,
-        conversion_rate=payload.conversion_rate,
-        set_warehouse_id=payload.set_warehouse_id,
-        is_return=payload.is_return,
-        return_against_id=return_against_id,
-        supplier_delivery_note=payload.supplier_delivery_note,
-        remarks=payload.remarks,
-        owner=user.id,
-        modified_by=user.id,
-    )
-    db.add(pr)
-    await db.flush()
-
+    item_rows: list[dict] = []
+    charge_rows: list[dict] = []
     total_qty = ZERO
     grand_total = ZERO
     return_qty: dict[tuple[uuid.UUID, uuid.UUID], Decimal] = {}
@@ -214,9 +198,8 @@ async def create_purchase_receipt(
         amount = row.qty * rate
         total_qty += row.qty
         grand_total += amount
-        db.add(
-            PurchaseReceiptItem(
-                receipt_id=pr.id,
+        item_rows.append(
+            dict(
                 idx=idx,
                 item_id=item.id,
                 warehouse_id=warehouse_id,
@@ -244,19 +227,47 @@ async def create_purchase_receipt(
             "Landed-cost charges are not allowed on a return", field="charges"
         )
     for cidx, charge in enumerate(payload.charges, start=1):
-        db.add(
-            PurchaseReceiptCharge(
-                receipt_id=pr.id,
+        charge_rows.append(
+            dict(
                 idx=cidx,
                 description=charge.description,
                 account_id=charge.account_id,
                 amount=charge.amount,
             )
         )
-    pr.total_qty = total_qty
-    pr.grand_total = grand_total
-    pr.base_total = grand_total * payload.conversion_rate
-    pr.base_grand_total = grand_total * payload.conversion_rate
+    header = dict(
+        supplier_id=supplier.id,
+        posting_date=payload.posting_date,
+        currency=currency,
+        conversion_rate=payload.conversion_rate,
+        set_warehouse_id=payload.set_warehouse_id,
+        is_return=payload.is_return,
+        return_against_id=return_against_id,
+        supplier_delivery_note=payload.supplier_delivery_note,
+        remarks=payload.remarks,
+        total_qty=total_qty,
+        grand_total=grand_total,
+        base_total=grand_total * payload.conversion_rate,
+        base_grand_total=grand_total * payload.conversion_rate,
+    )
+    return company, header, item_rows, charge_rows
+
+
+async def create_purchase_receipt(
+    db: AsyncSession, payload: PurchaseReceiptCreate, user: CurrentUser
+) -> PurchaseReceipt:
+    company, header, item_rows, charge_rows = await _prepare_purchase_receipt(db, payload, user)
+    name = await get_next_name(db, STOCK_NAMING_SERIES["Purchase Receipt"], company.id)
+    pr = PurchaseReceipt(
+        id=uuid.uuid4(), company_id=company.id, name=name,
+        owner=user.id, modified_by=user.id, **header,
+    )
+    db.add(pr)
+    await db.flush()
+    for row in item_rows:
+        db.add(PurchaseReceiptItem(receipt_id=pr.id, **row))
+    for row in charge_rows:
+        db.add(PurchaseReceiptCharge(receipt_id=pr.id, **row))
     await db.flush()
     await log_audit(
         db, doctype="Purchase Receipt", document_id=pr.id, action="INSERT",
@@ -264,6 +275,38 @@ async def create_purchase_receipt(
     )
     await db.commit()
     return await get_purchase_receipt(db, pr.id, company.id)
+
+
+async def update_purchase_receipt(
+    db: AsyncSession, doc_id: uuid.UUID, payload: PurchaseReceiptCreate, user: CurrentUser
+) -> PurchaseReceipt:
+    """Rewrite a DRAFT in place: same id, number, attachments and audit trail."""
+    from sqlalchemy import delete
+
+    from app.services.draft_documents import load_editable_draft
+
+    pr = await load_editable_draft(db, PurchaseReceipt, "Purchase Receipt", doc_id, user)
+    _company, header, item_rows, charge_rows = await _prepare_purchase_receipt(db, payload, user)
+    before = {"grand_total": str(pr.grand_total), "supplier_id": str(pr.supplier_id)}
+    for key, value in header.items():
+        setattr(pr, key, value)
+    pr.modified_by = user.id
+    await db.execute(delete(PurchaseReceiptItem).where(PurchaseReceiptItem.receipt_id == pr.id))
+    await db.execute(delete(PurchaseReceiptCharge).where(PurchaseReceiptCharge.receipt_id == pr.id))
+    for row in item_rows:
+        db.add(PurchaseReceiptItem(receipt_id=pr.id, **row))
+    for row in charge_rows:
+        db.add(PurchaseReceiptCharge(receipt_id=pr.id, **row))
+    await db.flush()
+    db.expire(pr, ["items", "charges"])
+    await db.flush()
+    await log_audit(
+        db, doctype="Purchase Receipt", document_id=pr.id, action="UPDATE",
+        user_id=user.id, company_id=user.company_id, data_before=before,
+        data_after={"grand_total": str(pr.grand_total), "supplier_id": str(pr.supplier_id)},
+    )
+    await db.commit()
+    return await get_purchase_receipt(db, pr.id, user.company_id)
 
 
 async def get_purchase_receipt(

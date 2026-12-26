@@ -136,6 +136,12 @@ export interface ComplianceRule {
   reviewed_on: string | null;
   is_active: boolean;
   is_system: boolean;
+  /** When this version may be used. */
+  effective_from?: string | null;
+  /** The day the law this wording states was last checked. */
+  law_as_at?: string | null;
+  /** Set once an amended version has been published in its place. */
+  superseded_by_id?: string | null;
 }
 
 export interface GenerateCalendarResult {
@@ -462,9 +468,70 @@ export interface AgendaItem {
   body: string | null;
   resolution_text: string | null;
   resolution_kind: string | null;
+  business?: string | null;
+  explanatory_statement?: string | null;
   source: string;
+  pack_code?: string | null;
   circular_id: string | null;
   is_passed: boolean | null;
+  // What became of the item; is_passed is kept in step for a resolution.
+  outcome?: AgendaOutcome | null;
+  // Board and committee meetings: directors interested in the item (s.184(2)).
+  interests?: AgendaInterest[] | null;
+  // Board and committee meetings: directors who dissented or abstained (s.118(4)(b)).
+  dissents?: AgendaDissent[] | null;
+  // General meetings: how the resolution was voted on and the votes cast (s.114).
+  votes?: AgendaVotes | null;
+}
+
+export interface AgendaVotes {
+  method: "show_of_hands" | "poll" | "e_voting" | "e_voting_and_poll" | "postal_ballot";
+  votes_for: number;
+  votes_against: number;
+  invalid: number;
+}
+
+export type AgendaOutcome = "passed" | "not_passed" | "noted" | "deferred" | "withdrawn";
+
+export interface AgendaInterest {
+  person_id: string;
+  withdrew: boolean;
+  nature?: string | null;
+}
+
+export interface AgendaDissent {
+  person_id: string;
+  kind: "dissent" | "abstain";
+}
+
+export interface LibraryEntry {
+  code: string;
+  version: number;
+  title: string;
+  category: string;
+  meeting_types: string[];
+  resolution_kind: string | null;
+  business: string | null;
+  agenda_title: string;
+  circulation: boolean | null;
+  classes: string[] | null;
+  class_note: string | null;
+  mgt14: string | null;
+  act_sections: string[];
+  triggered_filings: string[];
+  variables: { name: string; label: string; required: boolean; hint?: string }[];
+  has_statement: boolean;
+  source_ref: string | null;
+  law_as_at: string | null;
+  reviewer_name: string | null;
+  reviewed_on: string | null;
+  does_not_fit: string | null;
+}
+
+export interface LibraryListing {
+  items: LibraryEntry[];
+  categories: string[];
+  awaiting_review: number;
 }
 
 export interface Attendance {
@@ -734,6 +801,11 @@ export interface ShareTransfer {
   stamp_duty: string | null;
   executed_on: string;
   lodged_on: string | null;
+  /** "demat" once Rule 9A/9B is in force: no SH-4 and no certificate. */
+  mode: "physical" | "demat";
+  depository_ref: string | null;
+  /** "SH-4/3" or "Demat/3". */
+  instrument_label: string;
   distinctive_from: number | null;
   distinctive_to: number | null;
   board_meeting_id: string | null;
@@ -805,11 +877,14 @@ export interface CapTableRow {
   pct: string | null;
   certificates: number;
   distinctive_ranges: string[];
+  /** Set when the table comes from the register of members (source "members"). */
+  demat_shares?: string | null;
+  physical_shares?: string | null;
 }
 
 export interface CapTable {
   entity_id: string;
-  source: "ledger" | "register" | "opening";
+  source: "ledger" | "register" | "opening" | "members";
   total_shares: string;
   rows: CapTableRow[];
   unissued_from: number | null;
@@ -828,6 +903,8 @@ export interface S186Limit {
   effective_limit: string | null;
   special_resolution_meeting_id: string | null;
   special_resolution_on: string | null;
+  special_resolution_amount?: string | null;
+  approved_limit?: string | null;
   source: string;
   computed_on: string | null;
   gaps: string[] | null;

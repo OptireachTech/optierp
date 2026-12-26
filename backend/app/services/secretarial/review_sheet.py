@@ -325,6 +325,11 @@ async def build(db: AsyncSession, entity_id: uuid.UUID, company_id: uuid.UUID, f
 
     # ---- Money -------------------------------------------------------------------
     facts = await financial_facts.get_facts(db, entity, fy)
+    # CSR (s.135(1)), the small company's turnover (s.2(85)(ii)) and internal audit (r.13) read the
+    # immediately preceding financial year.
+    from app.services.secretarial.compliance import prior_year_facts
+
+    prev_facts, first_year = await prior_year_facts(db, entity, fy)
 
     # ---- The year in one list ----------------------------------------------------
     timeline: list[dict[str, Any]] = []
@@ -369,7 +374,9 @@ async def build(db: AsyncSession, entity_id: uuid.UUID, company_id: uuid.UUID, f
         if not any(a["type"] == "statutory" and a["in_office_at_year_end"] for a in auditors_out):
             flag("warn", "No statutory auditor in office at year end.")
     if not any(facts.get(f) is not None for f in financial_facts.FACT_FIELDS):
-        flag("warn", "No financial figures recorded for this year; size tests (MGT-7A, CSR, XBRL) will say cannot tell.")
+        flag("warn", "No financial figures recorded for this year; size tests (MGT-7A, XBRL, MR-3) will say cannot tell.")
+    if not first_year and not any((prev_facts or {}).get(f) is not None for f in financial_facts.FACT_FIELDS):
+        flag("warn", "No financial figures recorded for the preceding year; CSR (s.135(1)), the small company's turnover (s.2(85)) and internal audit (r.13) read that year, so they will say cannot tell.")
     if not members_out:
         flag("warn", "No members on the register at year end.")
     if any(d["kyc_status"] not in ("verified", "submitted") for d in directors_at_end):
@@ -400,6 +407,11 @@ async def build(db: AsyncSession, entity_id: uuid.UUID, company_id: uuid.UUID, f
             "due_by": next((i["due_on"] for i in deadlines if i["code"] == "AGM"), None),
         },
         "financials": {k: facts.get(k) for k in ("fy", "source", *financial_facts.FACT_FIELDS)},
+        "financials_prev": (
+            None if first_year
+            else {k: (prev_facts or {}).get(k) for k in ("fy", "source", *financial_facts.FACT_FIELDS)}
+        ),
+        "first_year": first_year,
         "directors": directors_at_end,
         "kmp": kmp_at_end,
         "appointed_in_year": appointed_in_year,
@@ -480,12 +492,23 @@ def to_blocks(sheet: dict[str, Any]) -> list[dict[str, Any]]:
     )
 
     f = sheet["financials"]
-    money = [[k.replace("_", " ").capitalize(), f.get(k)] for k in financial_facts.FACT_FIELDS]
-    if money:
+    p = sheet.get("financials_prev") or {}
+    if sheet.get("financials_prev") is not None:
+        money = [
+            [k.replace("_", " ").capitalize(), f.get(k), p.get(k)] for k in financial_facts.FACT_FIELDS
+        ]
+        h("Financial figures")
+        table(["Figure", f"FY {f.get('fy') or sheet['fy']}", f"FY {p.get('fy') or 'preceding'}"], money, "")
+    else:
+        money = [[k.replace("_", " ").capitalize(), f.get(k)] for k in financial_facts.FACT_FIELDS]
         h("Financial figures")
         table(["Figure", "Amount"], money, "")
-        if f.get("source"):
-            out.append({"type": "paragraph", "text": f"Source: {f['source']}."})
+    sources = [f"this year: {f['source']}" if f.get("source") else None,
+               f"preceding year: {p['source']}" if p.get("source") else None]
+    if any(sources):
+        out.append({"type": "paragraph", "text": "Source: " + "; ".join(x for x in sources if x) + "."})
+    if sheet.get("first_year"):
+        out.append({"type": "paragraph", "text": "This is the company's first financial year, so there is no preceding year."})
 
     h("Directors and partners at year end")
     table(

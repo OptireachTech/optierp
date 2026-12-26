@@ -24,10 +24,18 @@ from app.models.secretarial import SecretarialDocument, SecretarialMeeting
 from app.services.secretarial import documents as document_service
 from app.services.secretarial import meeting as meeting_service
 from app.services.secretarial import render_docx, render_html
-from app.services.secretarial.common import get_entity
+from app.services.secretarial.common import get_entity, india_time
 
 _DOCTYPE = "Secretarial Meeting"
 _HELD = ("held", "minutes_draft", "minutes_signed", "closed")
+
+_OUTCOME_LABELS = {
+    "passed": "Passed",
+    "not_passed": "Not passed",
+    "noted": "Noted",
+    "deferred": "Deferred",
+    "withdrawn": "Withdrawn",
+}
 
 
 # --- The usual agenda items ------------------------------------------------------------
@@ -96,6 +104,7 @@ async def suggested_items(db: AsyncSession, meeting: SecretarialMeeting) -> list
                 "body": "To receive, consider and adopt the audited financial statements for the financial "
                 "year together with the reports of the Board of Directors and the Auditors (sections 129, 134).",
                 "resolution_kind": "ordinary",
+                "business": "ordinary",
             }
         )
         items.append(
@@ -104,6 +113,7 @@ async def suggested_items(db: AsyncSession, meeting: SecretarialMeeting) -> list
                 "body": "To appoint or re-appoint the Statutory Auditors where their term or the "
                 "casual vacancy requires it (section 139).",
                 "resolution_kind": "ordinary",
+                "business": "ordinary",
             }
         )
     return [{**i, "source": "predefined"} for i in items]
@@ -120,18 +130,7 @@ async def add_suggested_items(
     fresh = [i for i in await suggested_items(db, meeting) if i["title"].strip().lower() not in have]
     if not fresh:
         return []
-    kept = [
-        {
-            "title": a.title,
-            "body": a.body,
-            "resolution_text": a.resolution_text,
-            "resolution_kind": a.resolution_kind,
-            "source": a.source,
-            "pack_code": a.pack_code,
-        }
-        for a in existing
-        if a.circular_id is None
-    ]
+    kept = [meeting_service.agenda_row(a) for a in existing if a.circular_id is None]
     # Statutory housekeeping goes first, business after it, as the Secretarial Standard orders it.
     await meeting_service.set_agenda(db, meeting_id, fresh + kept, user)
     return fresh
@@ -156,13 +155,13 @@ async def generate_shorter_notice_consent(
         fragment="letter",
         form_data={
             "meeting_description": f"{ordinal} {label}",
-            "meeting_date": meeting.scheduled_at.strftime("%d %B %Y"),
+            "meeting_date": india_time(meeting.scheduled_at).strftime("%d %B %Y"),
             "consent_date": (meeting.notice_sent_on or date.today()).strftime("%d %B %Y"),
         },
         title=f"Consent to shorter notice — {ordinal} {label}",
         source_doctype=_DOCTYPE,
         source_id=meeting.id,
-        document_date=meeting.scheduled_at.date(),
+        document_date=india_time(meeting.scheduled_at).date(),
     )
 
 
@@ -192,7 +191,7 @@ async def summary_blocks(
     def day(value: Any) -> str:
         return value.strftime("%d %B %Y") if value else "—"
 
-    held = meeting.held_at.strftime("%d %B %Y, %I:%M %p") if meeting.held_at else "Not held yet"
+    held = india_time(meeting.held_at).strftime("%d %B %Y, %I:%M %p") if meeting.held_at else "Not held yet"
     notice_line = f"{day(meeting.notice_sent_on)} ({meeting.notice_days_required} days required)"
     if meeting.shorter_notice:
         notice_line += " — shorter notice, with consent"
@@ -202,7 +201,7 @@ async def summary_blocks(
             "pairs": [
                 ["Meeting", f"{ordinal} {label}"],
                 ["Financial year", meeting.fy],
-                ["Scheduled", meeting.scheduled_at.strftime("%d %B %Y, %I:%M %p")],
+                ["Scheduled", india_time(meeting.scheduled_at).strftime("%d %B %Y, %I:%M %p")],
                 ["Held", held],
                 ["Venue", meeting.venue or "Registered office"],
                 ["Mode", meeting.mode],
@@ -236,7 +235,10 @@ async def summary_blocks(
                     str(a.seq),
                     a.title,
                     (a.resolution_kind or "—").title(),
-                    "Passed" if a.is_passed else ("Not passed" if a.is_passed is False else "Pending"),
+                    _OUTCOME_LABELS.get(
+                        a.outcome or ("passed" if a.is_passed else "not_passed" if a.is_passed is False else ""),
+                        "Pending",
+                    ),
                 ]
                 for a in agenda
             ],

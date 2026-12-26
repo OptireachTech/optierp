@@ -8,12 +8,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.permissions import require_permission
 from app.core.security import CurrentUser, get_tenant_db
-from app.schemas.common import ListResponse
+from app.schemas.common import ListResponse, MessageResponse
 from app.schemas.secretarial import (
     AppointmentCreate,
     AppointmentResponse,
     AppointmentUpdate,
     CeaseAppointmentIn,
+    KycChangeFiledIn,
+    KycChangeIn,
     PersonCreate,
     PersonEntityLink,
     PersonListItem,
@@ -230,8 +232,10 @@ async def appointment_bundle(
     summary="Director KYC across the practice",
     description=(
         "Every serving director once, with the companies they sit on, their recorded KYC status, "
-        "when it was last verified, and the due date from the DIR-3 KYC row on the calendar. "
-        "Filter by `status` or search by name, DIN, email or company."
+        "when it was last verified, and the due date from the DIR-3 KYC row on the calendar. A new DIN "
+        "with no filing yet is dated from its allotment (`next_due_to_confirm`: the module's reading of "
+        "Rule 12A, for a CS to confirm). Each director's changes of particulars are listed with the "
+        "thirty-day filing they need (Rule 12A(2)). Filter by `status` or search by name, DIN, email or company."
     ),
 )
 async def kyc_tracker(
@@ -244,3 +248,57 @@ async def kyc_tracker(
 
     assert current_user.company_id is not None
     return await tracker_service.tracker(db, current_user.company_id, status=status, search=search)
+
+
+@router.post(
+    "/persons/{person_id}/kyc-changes",
+    status_code=201,
+    summary="Record a change of a director's particulars",
+    description=(
+        "A change in a DIN holder's personal mobile number, email address or residential address, dated by "
+        "when it happened. Rule 12A(2) (G.S.R. 943(E)) asks for Form DIR-3 KYC Web within thirty days of it; "
+        "the row carries that date. Refused for a person with no DIN, a date in the future, and a second "
+        "change on the same day."
+    ),
+)
+async def record_kyc_change(
+    person_id: uuid.UUID,
+    payload: KycChangeIn,
+    current_user: Annotated[CurrentUser, Depends(require_permission(PERSON_DOCTYPE, "write"))],
+    db: Annotated[AsyncSession, Depends(get_tenant_db)],
+) -> dict[str, object]:
+    from app.services.secretarial import kyc_tracker as tracker_service
+
+    return await tracker_service.record_change(db, current_user, person_id, payload)
+
+
+@router.post(
+    "/kyc-changes/{change_id}/filed",
+    summary="Record the DIR-3 KYC Web filed for a change of particulars",
+)
+async def file_kyc_change(
+    change_id: uuid.UUID,
+    payload: KycChangeFiledIn,
+    current_user: Annotated[CurrentUser, Depends(require_permission(PERSON_DOCTYPE, "write"))],
+    db: Annotated[AsyncSession, Depends(get_tenant_db)],
+) -> dict[str, object]:
+    from app.services.secretarial import kyc_tracker as tracker_service
+
+    return await tracker_service.file_change(db, current_user, change_id, payload)
+
+
+@router.delete(
+    "/kyc-changes/{change_id}",
+    response_model=MessageResponse,
+    summary="Remove a change of particulars recorded by mistake",
+    description="Only while it has not been filed: a filed change stays on record.",
+)
+async def delete_kyc_change(
+    change_id: uuid.UUID,
+    current_user: Annotated[CurrentUser, Depends(require_permission(PERSON_DOCTYPE, "write"))],
+    db: Annotated[AsyncSession, Depends(get_tenant_db)],
+) -> MessageResponse:
+    from app.services.secretarial import kyc_tracker as tracker_service
+
+    await tracker_service.delete_change(db, current_user, change_id)
+    return MessageResponse(message="Change of particulars removed")

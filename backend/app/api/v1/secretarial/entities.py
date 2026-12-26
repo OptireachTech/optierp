@@ -10,6 +10,7 @@ from app.core.permissions import require_permission
 from app.core.security import CurrentUser, get_tenant_db
 from app.schemas.common import ListResponse, MessageResponse
 from app.schemas.secretarial import (
+    DematSetup,
     EntityCreate,
     EntityListItem,
     EntityResponse,
@@ -124,6 +125,45 @@ async def update_entity(
     return EntityResponse.model_validate(
         await service.update_entity(db, entity_id, payload, current_user)
     )
+
+
+@router.get(
+    "/entities/{entity_id}/demat",
+    summary="Demat: whether the company must hold its securities in demat, and whether it does",
+    description=(
+        "Rule 9A (unlisted public companies) and Rule 9B (private companies other than small "
+        "companies, eighteen months after the first year end from 31 March 2023 at which they are "
+        "not small) of the Companies (Prospectus and Allotment of Securities) Rules, 2014. Returns "
+        "the scope with its compliance date, the company's setup (RTA, depositories, ISINs, fees and "
+        "deposit), every member's physical holding with promoters, directors and KMP marked, and the gaps."
+    ),
+)
+async def demat_overview(
+    entity_id: uuid.UUID,
+    current_user: Annotated[CurrentUser, Depends(require_permission(DOCTYPE, "read"))],
+    db: Annotated[AsyncSession, Depends(get_tenant_db)],
+) -> dict:
+    from app.services.secretarial import demat as demat_service
+
+    assert current_user.company_id is not None
+    return await demat_service.overview(db, current_user.company_id, entity_id)
+
+
+@router.put(
+    "/entities/{entity_id}/demat",
+    summary="Record the company's demat setup",
+    description="RTA, depositories, ISIN per class of shares, whether fees and the security deposit are paid up, and whether it is a government company.",
+)
+async def save_demat(
+    entity_id: uuid.UUID,
+    payload: DematSetup,
+    current_user: Annotated[CurrentUser, Depends(require_permission(DOCTYPE, "write"))],
+    db: Annotated[AsyncSession, Depends(get_tenant_db)],
+) -> dict:
+    from app.services.secretarial import demat as demat_service
+
+    assert current_user.company_id is not None
+    return await demat_service.save_setup(db, current_user.company_id, entity_id, payload, current_user)
 
 
 @router.delete(

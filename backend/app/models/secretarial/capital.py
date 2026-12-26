@@ -27,6 +27,7 @@ from typing import Any
 
 from sqlalchemy import (
     Boolean,
+    CheckConstraint,
     Date,
     ForeignKey,
     Index,
@@ -82,6 +83,11 @@ class SecretarialShareTransferDetail(Base, DocumentMixin, CompanyScopedMixin):
     ``share_transfer_id`` points at the accounts-side ledger row that actually moves the
     shares. It is nullable on purpose: a managed client has no books in this tenant, and
     a legal register that refused to exist without them would be useless to a practice.
+
+    ``mode`` is ``demat`` for a transfer made while Rule 9A or 9B is in force: the shares
+    move between demat accounts through the depository, so there is no SH-4 (s.56(1)
+    excepts a transfer between beneficial owners in a depository's records) and no
+    certificate moves (s.45 proviso). ``depository_ref`` then evidences it instead.
     """
 
     __tablename__ = "secretarial_share_transfer_details"
@@ -89,6 +95,7 @@ class SecretarialShareTransferDetail(Base, DocumentMixin, CompanyScopedMixin):
         UniqueConstraint("entity_id", "instrument_no", name="uq_secretarial_sh4_no"),
         Index("ix_secretarial_sh4_entity", "entity_id", "executed_on"),
         Index("ix_secretarial_sh4_status", "company_id", "status"),
+        CheckConstraint("mode IN ('physical', 'demat')", name="ck_secretarial_sh4_mode"),
     )
 
     entity_id: Mapped[uuid.UUID] = mapped_column(
@@ -121,12 +128,16 @@ class SecretarialShareTransferDetail(Base, DocumentMixin, CompanyScopedMixin):
     consideration: Mapped[Decimal] = mapped_column(
         Numeric(21, 4), nullable=False, server_default=text("0")
     )
-    # 0.25% of consideration under Art. 62(a) of the Stamp Act — recorded, not computed,
-    # because the rate is state-dependent and the client has the franked instrument.
+    # Recorded, not computed: the client has the stamped instrument. Since 1 July 2020 (Indian Stamp
+    # Act as amended by the Finance Act, 2019) a transfer otherwise than through a depository bears
+    # 0.015% of the consideration, the same in every State.
     stamp_duty: Mapped[Decimal | None] = mapped_column(Numeric(21, 4))
 
-    executed_on: Mapped[date] = mapped_column(Date, nullable=False)  # date on the SH-4
+    executed_on: Mapped[date] = mapped_column(Date, nullable=False)  # date on the SH-4, or of the demat transfer
     lodged_on: Mapped[date | None] = mapped_column(Date)  # delivered to the company
+    mode: Mapped[str] = mapped_column(String(10), nullable=False, server_default=text("'physical'"))
+    # The delivery instruction or the depository's transaction number, for a transfer in demat.
+    depository_ref: Mapped[str | None] = mapped_column(String(80))
 
     distinctive_from: Mapped[int | None] = mapped_column(Integer)
     distinctive_to: Mapped[int | None] = mapped_column(Integer)
@@ -159,6 +170,11 @@ class SecretarialShareTransferDetail(Base, DocumentMixin, CompanyScopedMixin):
     # reason is exactly the entry an inspection asks about.
     reverted_reason: Mapped[str | None] = mapped_column(Text)
     notes: Mapped[str | None] = mapped_column(Text)
+
+    @property
+    def instrument_label(self) -> str:
+        """How the register names this transfer: an SH-4 instrument, or a transfer in demat."""
+        return f"{'Demat' if self.mode == 'demat' else 'SH-4'}/{self.instrument_no}"
 
 
 class SecretarialShareCertificate(Base, DocumentMixin, CompanyScopedMixin):
@@ -353,11 +369,14 @@ class SecretarialS186Limit(Base, DocumentMixin, CompanyScopedMixin):
     limit_hundred_pct: Mapped[Decimal | None] = mapped_column(Numeric(21, 4))
     effective_limit: Mapped[Decimal | None] = mapped_column(Numeric(21, 4))
 
-    # A special resolution under s.186(3) lifts the cap entirely.
+    # A special resolution under s.186(3) authorises going above the s.186(2) ceiling, but
+    # only up to the total amount it states (rule 13 of the Companies (Meetings of Board and
+    # its Powers) Rules, 2014). It replaces the ceiling with that amount; it does not remove it.
     special_resolution_meeting_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("secretarial_meetings.id", ondelete="SET NULL")
     )
     special_resolution_on: Mapped[date | None] = mapped_column(Date)
+    special_resolution_amount: Mapped[Decimal | None] = mapped_column(Numeric(21, 4))
 
     source: Mapped[str] = mapped_column(String(10), nullable=False, server_default=text("'manual'"))
     computed_on: Mapped[date | None] = mapped_column(Date)

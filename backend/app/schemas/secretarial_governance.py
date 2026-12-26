@@ -72,6 +72,9 @@ class ContentPackOut(ORMModel):
     reviewed_on: date | None
     is_system: bool
     fragments: dict[str, Any] | None = None
+    effective_from: date | None = None
+    law_as_at: date | None = None
+    superseded_by_id: uuid.UUID | None = None
 
 
 # --- Meetings (Phase 3) -----------------------------------------------------------
@@ -140,13 +143,54 @@ class MeetingTransitionIn(BaseModel):
     pages: int = Field(default=1, ge=1, le=200)
 
 
+AgendaOutcome = Literal["passed", "not_passed", "noted", "deferred", "withdrawn"]
+
+
+class AgendaInterest(BaseModel):
+    """A director interested in an item (s.184(2)). ``withdrew``: left for the discussion and vote. A
+    private company may let an interested director take part after disclosure (G.S.R. 464(E))."""
+
+    person_id: uuid.UUID
+    withdrew: bool = True
+    nature: str | None = Field(default=None, max_length=300)
+
+
+class AgendaDissent(BaseModel):
+    """A director who dissented from, or abstained on, a board resolution (s.118(4)(b))."""
+
+    person_id: uuid.UUID
+    kind: Literal["dissent", "abstain"] = "dissent"
+
+
+class AgendaVotes(BaseModel):
+    """How a resolution at a general meeting was decided (s.107 show of hands, s.109 poll, r.20
+    e-voting, s.110 postal ballot) and the votes cast. On a poll or e-voting a vote is a share's vote."""
+
+    method: Literal["show_of_hands", "poll", "e_voting", "e_voting_and_poll", "postal_ballot"]
+    votes_for: int = Field(ge=0)
+    votes_against: int = Field(ge=0)
+    invalid: int = Field(default=0, ge=0)
+
+
 class AgendaItemIn(BaseModel):
     title: str = Field(min_length=1, max_length=400)
     body: str | None = None
     resolution_text: str | None = None
     resolution_kind: Literal["ordinary", "special", "board"] | None = None
+    # General meetings only: ordinary business is the four s.102(2)(a) matters at an AGM.
+    business: Literal["ordinary", "special"] | None = None
+    explanatory_statement: str | None = None
     source: Literal["predefined", "library", "manual", "ratification"] = "manual"
     pack_code: str | None = None
+    # Recorded once the meeting is held; None until then. ``outcome`` says more than ``is_passed``
+    # (noted, deferred, withdrawn); for a resolution the two are kept in step.
+    is_passed: bool | None = None
+    outcome: AgendaOutcome | None = None
+    # Board and committee meetings only.
+    interests: list[AgendaInterest] = Field(default_factory=list)
+    dissents: list[AgendaDissent] = Field(default_factory=list)
+    # General meetings only.
+    votes: AgendaVotes | None = None
 
 
 class AgendaItemOut(ORMModel):
@@ -157,9 +201,23 @@ class AgendaItemOut(ORMModel):
     body: str | None
     resolution_text: str | None
     resolution_kind: str | None
+    business: str | None = None
+    explanatory_statement: str | None = None
     source: str
+    pack_code: str | None = None
     circular_id: uuid.UUID | None
     is_passed: bool | None
+    outcome: str | None = None
+    interests: list[dict[str, Any]] | None = None
+    dissents: list[dict[str, Any]] | None = None
+    votes: dict[str, Any] | None = None
+
+
+class LibraryInsertIn(BaseModel):
+    """Add one resolution from the library to a meeting's agenda, with its blanks filled."""
+
+    pack_code: str = Field(min_length=1, max_length=80)
+    values: dict[str, str] = Field(default_factory=dict)
 
 
 class AttendanceIn(BaseModel):
@@ -182,6 +240,41 @@ class AttendanceOut(ORMModel):
 
 class GeneratePackIn(BaseModel):
     fragments: list[str] | None = None
+    # General meetings: values the papers take that the meeting record does not hold (the landmark
+    # and route map, e-voting agency, dates and cut-off, the scrutinizer, the MCA circular for a
+    # meeting by video conference). Anything left out shows on the paper as a visible gap.
+    values: dict[str, str] = Field(default_factory=dict)
+
+
+class BoardsReportGenerateIn(BaseModel):
+    """The Board's report for one company and year (workbench plan 1.5). ``values`` are what the CS
+    typed, by the field names the checklist gives; ``nil`` the items whose "nil" wording is wanted;
+    ``sections`` items taken out of the report (false) or put into it (true)."""
+
+    entity_id: uuid.UUID
+    fy: str = Field(pattern=r"^\d{4}-\d{2}$")
+    regime: Literal["full", "abridged"] | None = None
+    values: dict[str, str] = Field(default_factory=dict)
+    nil: list[str] = Field(default_factory=list)
+    sections: dict[str, bool] = Field(default_factory=dict)
+
+
+class Aoc4HeadsIn(BaseModel):
+    """Place ledger accounts under Schedule III heads (workbench plan 2.3): {account id: head code,
+    "exclude" to leave it out, or null to hand it back to the module's own placing}."""
+
+    entity_id: uuid.UUID
+    fy: str = Field(pattern=r"^\d{4}-\d{2}$")
+    account_heads: dict[str, str | None] = Field(min_length=1)
+
+
+class Aoc4UploadIn(BaseModel):
+    """The figures of a company whose books are kept elsewhere: the module's template, as .csv or .xlsx."""
+
+    entity_id: uuid.UUID
+    fy: str = Field(pattern=r"^\d{4}-\d{2}$")
+    file_name: str = Field(min_length=1, max_length=255)
+    content_base64: str = Field(min_length=1)
 
 
 # --- Circular resolutions ---------------------------------------------------------
@@ -194,6 +287,13 @@ class CircularCreate(BaseModel):
     description: str | None = None
     consent_rule: Literal["majority", "unanimous", "two_thirds"] = "majority"
     reference_no: str | None = Field(default=None, max_length=80)
+
+
+class CircularFromLibraryIn(BaseModel):
+    entity_id: uuid.UUID
+    pack_code: str = Field(min_length=1, max_length=80)
+    values: dict[str, str] = Field(default_factory=dict)
+    consent_rule: Literal["majority", "unanimous", "two_thirds"] = "majority"
 
 
 class CircularCirculateIn(BaseModel):

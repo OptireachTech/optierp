@@ -58,6 +58,7 @@ const limitForm = ref({
   securities_premium: "",
   paid_up_capital: "",
   special_resolution_meeting_id: "",
+  special_resolution_amount: "",
 });
 
 const VERDICT_TONE: Record<string, string> = {
@@ -70,7 +71,7 @@ const VERDICT_TONE: Record<string, string> = {
 const VERDICT_WORDS: Record<string, string> = {
   within: "Within the s.186(2) ceiling",
   exceeded: "Above the s.186(2) ceiling",
-  lifted: "Ceiling lifted by special resolution under s.186(3)",
+  lifted: "Within the amount approved by special resolution under s.186(3)",
   unknown: "Cannot be judged — a figure the ceiling depends on is missing",
 };
 
@@ -86,8 +87,9 @@ const num = (v: string | null | undefined): string =>
 
 // How much of the ceiling the register uses, capped at 100 so an overrun still renders.
 const usedPct = computed(() => {
-  if (!limit.value?.effective_limit || !limit.value.exposure) return 0;
-  const pct = (Number(limit.value.exposure) / Number(limit.value.effective_limit)) * 100;
+  const ceiling = limit.value?.approved_limit ?? limit.value?.effective_limit;
+  if (!ceiling || !limit.value?.exposure) return 0;
+  const pct = (Number(limit.value.exposure) / Number(ceiling)) * 100;
   return Math.min(Math.round(pct), 100);
 });
 
@@ -155,6 +157,8 @@ async function saveLimit(): Promise<void> {
         securities_premium: limitForm.value.securities_premium || null,
         paid_up_capital: limitForm.value.paid_up_capital || null,
         special_resolution_meeting_id: limitForm.value.special_resolution_meeting_id || null,
+        special_resolution_amount:
+          (limitForm.value.special_resolution_meeting_id && limitForm.value.special_resolution_amount) || null,
       },
       { params: { entity_id: store.entityId } },
     );
@@ -222,6 +226,7 @@ function openLimitEditor(): void {
     securities_premium: limit.value?.securities_premium ?? "",
     paid_up_capital: limit.value?.paid_up_capital ?? "",
     special_resolution_meeting_id: limit.value?.special_resolution_meeting_id ?? "",
+    special_resolution_amount: limit.value?.special_resolution_amount ?? "",
   };
   editingLimit.value = true;
 }
@@ -303,7 +308,12 @@ store.load().then(load);
         </div>
       </div>
 
-      <div v-if="limit.effective_limit" class="mt-3">
+      <p v-if="limit.special_resolution_amount" class="mt-2 text-sm">
+        Approved by special resolution: <strong>{{ num(limit.special_resolution_amount) }}</strong>
+        <span class="text-xs opacity-70"> — this replaces the s.186(2) ceiling above</span>
+      </p>
+
+      <div v-if="limit.approved_limit ?? limit.effective_limit" class="mt-3">
         <div class="h-2 w-full overflow-hidden rounded bg-white/60">
           <div
             class="h-full rounded"
@@ -312,8 +322,8 @@ store.load().then(load);
           />
         </div>
         <p class="mt-1 text-xs">
-          Committed {{ num(limit.exposure) }} of {{ num(limit.effective_limit) }}
-          <span v-if="limit.headroom"> · headroom {{ num(limit.headroom) }}</span>
+          Committed {{ num(limit.exposure) }} of {{ num(limit.approved_limit ?? limit.effective_limit) }}
+          <span v-if="limit.headroom !== null && limit.headroom !== undefined"> · headroom {{ num(limit.headroom) }}</span>
         </p>
         <p class="mt-0.5 text-xs opacity-70">
           Committed is every outstanding entry on the register, whenever it was made —
@@ -356,6 +366,10 @@ store.load().then(load);
           </option>
         </select>
       </label>
+      <label v-if="limitForm.special_resolution_meeting_id" class="text-xs text-gray-500">
+        Amount the resolution approves (₹)
+        <input v-model="limitForm.special_resolution_amount" type="number" step="0.01" min="1" required class="mt-1 w-full rounded border border-gray-300 px-2 py-1.5 text-sm" />
+      </label>
       <div class="flex items-end gap-2">
         <button class="flex-1 rounded bg-gray-900 px-3 py-2 text-sm text-white hover:bg-gray-800 disabled:opacity-50" :disabled="busy !== ''">
           Save
@@ -366,7 +380,8 @@ store.load().then(load);
       </div>
       <p class="col-span-full text-xs text-gray-500">
         A special resolution is passed by the members, so only general meetings are offered here — a
-        board cannot lift its own ceiling.
+        board cannot lift its own ceiling. The resolution must state the total amount it approves
+        (rule 13); that amount becomes the ceiling.
       </p>
     </form>
 

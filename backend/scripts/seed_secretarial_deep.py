@@ -36,10 +36,14 @@ What it leaves behind, per submodule:
   challan) and one deliberately missing its challan, so "on what authority?" has
   something to report.
 * **Facts** - three financial years, so the figures have history.
-* **Capital (Phase 5)** - certificates tiling the issued capital with distinctive
-  numbers, an SH-4 transfer taken through board approval to posting with the certificate
-  cancelled and reissued over the same range, a rights issue allotted with certificates
-  cut, an ESOP grant, and a declared dividend that passed the s.123 test.
+* **Capital (Phase 5)** - certificates issued in 2019 tiling the issued capital with
+  distinctive numbers, an ESOP grant, and a declared dividend that passed the s.123 test.
+  Mango has a holding company, so it is never a small company and Rule 9B reached it on
+  30 June 2025. The seed records its demat setup and has each certificate dematerialised
+  in June 2025 (cancelled, its shares credited to the holder's demat holding). From then
+  on nothing is on paper: the 2026 transfer is a transfer in demat (no SH-4, no
+  certificate) taken through board consent to posting, and the rights issue is allotted
+  in demat with no certificate cut. Sunrise Textiles keeps physical certificates.
 * **s.186** - a register with an exempt wholly-owned-subsidiary loan, entries inside the
   ceiling, one refused for breaching it, and the special resolution that then allows it.
 """
@@ -97,11 +101,13 @@ from app.models.secretarial import (  # noqa: E402
     SecretarialShareTransferDetail,
 )
 from app.schemas.attachments import AttachmentUploadIn  # noqa: E402
+from app.schemas.secretarial import DematSetup  # noqa: E402
 from app.services import attachments as attachment_service  # noqa: E402
 from app.services.secretarial import capital as capital_service  # noqa: E402
 from app.services.secretarial import circular as circular_service  # noqa: E402
 from app.services.secretarial import circulation as circulation_service  # noqa: E402
 from app.services.secretarial import ctc as ctc_service  # noqa: E402
+from app.services.secretarial import demat as demat_service  # noqa: E402
 from app.services.secretarial import filings as filing_service  # noqa: E402
 from app.services.secretarial import financial_facts as facts_service  # noqa: E402
 from app.services.secretarial import meeting as meeting_service  # noqa: E402
@@ -637,6 +643,66 @@ async def _event(
     return event
 
 
+async def _dematerialise(db, actor, entity: SecretarialEntity, members) -> None:
+    """Mango's side of Rule 9B, and its members' holdings in demat.
+
+    Mango Holdings holds 60% of Mango (the group register), so Mango is never a small company
+    (s.2(85) proviso). Rule 9B therefore reached it at the year end of 31 March 2023, with
+    30 June 2025 to comply (G.S.R. 802(E), 2023; G.S.R. 131(E), 2025). Without this the
+    2026 transfer is refused, rightly: a holder must dematerialise before transferring.
+    Each live certificate is dematerialised (cancelled, its shares credited to the holder's demat
+    holding), because once the shares are in demat the paper is gone: leaving it live would count
+    the same shares twice. Idempotent: only live certificates are touched, and holdings are only
+    raised to match what is held."""
+    if not (entity.demat or {}).get("depositories"):
+        await demat_service.save_setup(
+            db, entity.company_id, entity.id,
+            DematSetup(
+                rta_name="Sahyadri Share Registry Pvt Ltd",
+                rta_sebi_registration_no="INR000009901",
+                depositories=["NSDL"],
+                isins=[{"share_class": "Equity", "isin": "INE0MAP01012", "activated_on": date(2025, 5, 20)}],
+                fees_paid_up=True,
+                security_deposit_maintained=True,
+                notes="Dematerialised in June 2025 to meet Rule 9B: Mango Holdings holds 60%, so "
+                      "Mango is never a small company. Fictional RTA, ISIN and demat request numbers for the demo.",
+            ),
+            actor,
+        )
+        print("  demat: setup recorded (NSDL, ISIN INE0MAP01012, fees paid)")
+    live = list(
+        (
+            await db.execute(
+                select(SecretarialShareCertificate).where(
+                    SecretarialShareCertificate.entity_id == entity.id,
+                    SecretarialShareCertificate.status == "issued",
+                    SecretarialShareCertificate.member_id.in_([m.id for m in members]),
+                )
+            )
+        ).scalars()
+    )
+    for certificate in live:
+        await capital_service.dematerialise_certificate(
+            db, actor, certificate.id,
+            dematerialised_on=max(date(2025, 6, 20), certificate.issued_on or date(2025, 6, 20)),
+            reference=f"DRN 2025{certificate.certificate_no:04d}",
+        )
+    if live:
+        await db.commit()
+        print(f"  demat: {len(live)} certificate(s) dematerialised and cancelled")
+    moved = 0
+    for member in members:
+        await db.refresh(member)
+        held = Decimal(member.shares_held or 0)
+        if held and Decimal(member.demat_shares or 0) < held:
+            member.demat_shares = held
+            member.depository = member.depository or "NSDL"
+            moved += 1
+    if moved:
+        await db.commit()
+        print(f"  demat: {moved} holding(s) recorded as fully in demat")
+
+
 async def _seed_capital(db, actor, entity: SecretarialEntity, mango: Company, board: SecretarialMeeting) -> None:
     priya = await _member(db, entity.id, "M-001")
     rahul = await _member(db, entity.id, "M-002")
@@ -669,7 +735,10 @@ async def _seed_capital(db, actor, entity: SecretarialEntity, mango: Company, bo
         await db.commit()
         print("  certificates: 3 issued, distinctive numbers 1-100000 with no gaps")
 
-    # --- SH-4: 5,000 shares, board-approved, posted, certificate cancelled/reissued
+    await _dematerialise(db, actor, entity, (priya, rahul))
+
+    # --- A transfer in demat: 5,000 shares, board consent under the articles, posted. Rule 9B is
+    # in force, so no SH-4 is lodged and no certificate moves (s.56(1); s.45 proviso).
     transfer = await db.scalar(
         select(SecretarialShareTransferDetail).where(
             SecretarialShareTransferDetail.entity_id == entity.id,
@@ -689,9 +758,10 @@ async def _seed_capital(db, actor, entity: SecretarialEntity, mango: Company, bo
             no_of_shares=Decimal(5_000),
             face_value=FACE_VALUE,
             consideration=Decimal(750_000),
-            stamp_duty=Decimal("1875"),  # 0.25% under Art. 62(a)
+            # 0.015% of the consideration (since 1 July 2020); on a demat transfer the depository collects it.
+            stamp_duty=Decimal("112.50"),
             executed_on=date(2026, 5, 2),
-            lodged_on=date(2026, 5, 6),
+            depository_ref="NSDL off-market transfer, DIS 0412377 (fictional)",
             notes="Founder rebalancing agreed in the shareholders' agreement.",
         )
         await db.commit()
@@ -703,14 +773,16 @@ async def _seed_capital(db, actor, entity: SecretarialEntity, mango: Company, bo
         await db.commit()
 
     if transfer.status == "board_approved":
-        surrender = await db.scalar(
-            select(SecretarialShareCertificate).where(
-                SecretarialShareCertificate.entity_id == entity.id,
-                SecretarialShareCertificate.member_id == priya.id,
-                SecretarialShareCertificate.no_of_shares == Decimal(5_000),
-                SecretarialShareCertificate.status == "issued",
+        surrender = None
+        if transfer.mode == "physical":
+            surrender = await db.scalar(
+                select(SecretarialShareCertificate).where(
+                    SecretarialShareCertificate.entity_id == entity.id,
+                    SecretarialShareCertificate.member_id == priya.id,
+                    SecretarialShareCertificate.no_of_shares == Decimal(5_000),
+                    SecretarialShareCertificate.status == "issued",
+                )
             )
-        )
         transfer = await capital_service.post_transfer(
             db,
             actor,
@@ -719,13 +791,19 @@ async def _seed_capital(db, actor, entity: SecretarialEntity, mango: Company, bo
             surrender_certificate_id=surrender.id if surrender else None,
         )
         await db.commit()
-        print(
-            f"  transfer: SH-4/{transfer.instrument_no} posted - distinctive "
-            f"{transfer.distinctive_from}-{transfer.distinctive_to} moved to Rahul Mehta, "
-            "old certificate cancelled and reissued"
-        )
+        if transfer.mode == "demat":
+            print(
+                f"  transfer: {transfer.instrument_label} posted - 5,000 shares moved in demat to "
+                "Rahul Mehta, no SH-4 and no certificate"
+            )
+        else:
+            print(
+                f"  transfer: {transfer.instrument_label} posted - distinctive "
+                f"{transfer.distinctive_from}-{transfer.distinctive_to} moved to Rahul Mehta, "
+                "old certificate cancelled and reissued"
+            )
 
-    # --- Rights issue, allotted, certificates cut in the same step
+    # --- Rights issue, allotted in demat: Rule 9B in force, so no certificate is cut
     right = await db.scalar(
         select(SecretarialCapitalEvent).where(
             SecretarialCapitalEvent.entity_id == entity.id,
@@ -770,7 +848,14 @@ async def _seed_capital(db, actor, entity: SecretarialEntity, mango: Company, bo
             db, actor, right.id, allotted_on=date(2026, 6, 24)
         )
         await db.commit()
-        print(f"  rights issue: allotted, {len(certs)} certificates cut")
+        print(
+            f"  rights issue: allotted, {len(certs)} certificates cut"
+            if certs
+            else "  rights issue: allotted in demat (Rule 9B), no certificates; holdings credited"
+        )
+    # The allotment itself raises each member's holding and, Rule 9B being in force on 24 June 2026,
+    # credits it to demat. This only tops up a holding the allotment did not reach.
+    await _dematerialise(db, actor, entity, (priya, rahul))
 
     # --- ESOP grant: approved but not allotted, because options are not shares yet
     esop = await _event(
@@ -914,7 +999,10 @@ async def _seed_s186(db, actor, entity: SecretarialEntity, egm: SecretarialMeeti
             "fy": fy,
             "special_resolution_meeting_id": egm_id,
             "special_resolution_on": egm_held_on,
-            "notes": "Ceiling lifted by special resolution passed at the EGM.",
+            # Rule 13: the resolution states the total it approves. 2.5 crore covers the
+            # 2.2 crore the register reaches, so a further 50 lakh is refused in the demo.
+            "special_resolution_amount": Decimal("25000000"),
+            "notes": "Special resolution at the EGM approves loans, guarantees and investments up to 2,50,00,000.",
         },
     )
     await db.commit()
@@ -1133,14 +1221,21 @@ async def main() -> None:
             agenda=[
                 {"title": "Leave of absence", "body": "None sought."},
                 {
-                    "title": "Registration of transfer of shares",
-                    "body": "Consider the instrument of transfer in Form SH-4 lodged by Priya Sharma.",
-                    "pack_code": "share-transfer-sh4",
+                    # The shares are in demat (Rule 9B), so there is no SH-4 to register and no
+                    # certificate to issue: what the board gives is the consent the articles ask
+                    # for before a member transfers, and the depository effects the transfer.
+                    "title": "Transfer of shares held in demat",
+                    "body": (
+                        "Consider the proposed off-market transfer of 5,000 equity shares, held in "
+                        "demat with NSDL, from Priya Sharma to Rahul Mehta, under the restriction on "
+                        "transfer in the Articles of Association."
+                    ),
                     "resolution_text": (
-                        "RESOLVED THAT the transfer of 5,000 equity shares bearing distinctive "
-                        "numbers 55001 to 60000 from Priya Sharma to Rahul Mehta be and is hereby "
-                        "approved and registered, and that a fresh share certificate be issued to "
-                        "the transferee."
+                        "RESOLVED THAT, under the Articles of Association of the Company, the Board "
+                        "consents to the transfer of 5,000 equity shares of the Company held in "
+                        "dematerialised form from Priya Sharma to Rahul Mehta through the depository, "
+                        "and that the register of members be updated from the depository's records "
+                        "once the transfer is effected."
                     ),
                 },
                 {
@@ -1227,7 +1322,7 @@ async def main() -> None:
         "  /secretarial/circulars    - one carried by consents and ratified, one Rule-5 blocked\n"
         "  /secretarial/ctcs         - an issuance superseded with a reason\n"
         "  /secretarial/filings      - one complete chain, one with a visible gap\n"
-        "  /secretarial/capital      - cap table, certificates, a posted SH-4, a rights issue\n"
+        "  /secretarial/capital      - cap table, dematerialised certificates, a transfer and a rights issue in demat\n"
         "  /secretarial/s186         - a register against a ceiling that a resolution lifted\n"
     )
 

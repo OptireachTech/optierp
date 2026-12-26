@@ -26,7 +26,9 @@ const form = ref({
   is_chairperson: false,
 });
 
-const newPerson = ref({ full_name: "", din: "", pan: "", email: "" });
+// The DIN-allotment date dates a new DIN's first DIR-3 KYC (Rule 12A) until a filing is recorded.
+const newPerson = ref({ full_name: "", din: "", pan: "", email: "", din_allotted_on: "" });
+const today = new Date().toISOString().slice(0, 10);
 
 const ROLES_BY_KIND: Record<string, string[]> = {
   company: ["director", "kmp", "auditor", "secretary"],
@@ -83,11 +85,12 @@ async function createPerson(): Promise<void> {
         din: newPerson.value.din || null,
         pan: newPerson.value.pan || null,
         email: newPerson.value.email || null,
+        din_allotted_on: (newPerson.value.din && newPerson.value.din_allotted_on) || null,
       })
     ).data;
     people.value.push(person);
     form.value.person_id = person.id;
-    newPerson.value = { full_name: "", din: "", pan: "", email: "" };
+    newPerson.value = { full_name: "", din: "", pan: "", email: "", din_allotted_on: "" };
   } catch (e) {
     error.value = (e as { response?: { data: ErrorEnvelope } }).response?.data ?? (e as ErrorEnvelope);
   }
@@ -205,11 +208,21 @@ async function cease(row: Appointment): Promise<void> {
           People are shared across every company in this account, so a director sitting on three
           boards is one record — that is what makes batch declarations possible.
         </p>
-        <div class="grid gap-2 sm:grid-cols-4">
+        <div class="grid gap-2 sm:grid-cols-5">
           <input v-model="newPerson.full_name" class="rounded border border-gray-300 px-2 py-1.5 text-sm" placeholder="Full name" />
           <input v-model="newPerson.din" class="rounded border border-gray-300 px-2 py-1.5 text-sm" placeholder="DIN / DPIN" />
           <input v-model="newPerson.pan" class="rounded border border-gray-300 px-2 py-1.5 text-sm" placeholder="PAN" />
           <input v-model="newPerson.email" class="rounded border border-gray-300 px-2 py-1.5 text-sm" placeholder="Email" />
+          <label class="text-xs text-gray-500">
+            DIN allotted on (a new DIN)
+            <input
+              v-model="newPerson.din_allotted_on"
+              type="date"
+              :max="today"
+              :disabled="!newPerson.din"
+              class="block w-full rounded border border-gray-300 px-2 py-1 text-sm"
+            />
+          </label>
         </div>
         <button
           class="mt-2 rounded border border-gray-300 px-3 py-1.5 text-sm hover:bg-white"
