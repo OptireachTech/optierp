@@ -204,13 +204,13 @@ async def _receivables(c: Ctx) -> CardResult:
     rows = await receivables.accounts_receivable(c.db, c.company_id, as_of=c.today)
     detail = ageing(_open_invoices(rows), c.today)
     # No previous value: invoices carry today's outstanding, so a past balance cannot be rebuilt.
-    return sum((Decimal(r.outstanding_amount) for r in rows), ZERO), None, {**detail, "overdue_basis": "due date"}
+    return money(sum((Decimal(r.outstanding_amount) for r in rows), ZERO)), None, {**detail, "overdue_basis": "due date"}
 
 
 async def _payables(c: Ctx) -> CardResult:
     rows = await receivables.accounts_payable(c.db, c.company_id, as_of=c.today)
     detail = ageing(_open_invoices(rows), c.today)
-    return sum((Decimal(r.outstanding_amount) for r in rows), ZERO), None, {**detail, "overdue_basis": "due date"}
+    return money(sum((Decimal(r.outstanding_amount) for r in rows), ZERO)), None, {**detail, "overdue_basis": "due date"}
 
 
 async def _low_stock(c: Ctx) -> CardResult:

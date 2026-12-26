@@ -7,6 +7,7 @@ import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { api } from "@/api/client";
 import { brand } from "@/brand";
+import HomeCards from "@/views/dashboard/HomeCards.vue";
 import type { PracticeClient } from "@/types/practice";
 import { useAccessStore } from "@/stores/access";
 import { useAuthStore } from "@/stores/auth";
@@ -143,6 +144,8 @@ async function logout(): Promise<void> {
       </span>
       <span class="text-sm font-medium text-emerald-900">Continue →</span>
     </button>
+
+    <HomeCards />
 
     <div class="mx-auto grid max-w-4xl grid-cols-2 gap-6 sm:grid-cols-3 lg:grid-cols-4">
       <button
