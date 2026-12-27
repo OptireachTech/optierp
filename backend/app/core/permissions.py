@@ -53,13 +53,14 @@ def applicable_rows(company_id: uuid.UUID | None):
 async def get_user_roles(
     db: AsyncSession, user_id: uuid.UUID, company_id: uuid.UUID | None
 ) -> list[str]:
-    """Roles assigned to the user globally or for the given company."""
+    """Roles assigned to the user globally or for the given company, each name once (a platform
+    admin who also created the company holds System Manager both ways)."""
     stmt = select(UserRole.role).where(UserRole.user_id == user_id)
     if company_id is not None:
         stmt = stmt.where((UserRole.company_id == company_id) | (UserRole.company_id.is_(None)))
     else:
         stmt = stmt.where(UserRole.company_id.is_(None))
-    return list((await db.execute(stmt)).scalars().all())
+    return list(dict.fromkeys((await db.execute(stmt)).scalars().all()))
 
 
 async def is_platform_admin(db: AsyncSession, user_id: uuid.UUID) -> bool:

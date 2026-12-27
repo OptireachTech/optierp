@@ -154,6 +154,15 @@ const routes: RouteRecordRaw[] = [
         component: () => import("@/views/organisation/GettingStartedView.vue"),
       },
       { path: "team", name: "team", component: () => import("@/views/organisation/TeamView.vue") },
+      // Reminders and notifications (docs/REMINDERS_AND_NOTIFICATIONS_PLAN.md): every company's
+      // notifications for the signed-in person, their own reminder choices, and their drafts.
+      { path: "notifications", name: "notifications", component: () => import("@/views/notifications/NotificationsView.vue") },
+      {
+        path: "notifications/settings",
+        name: "reminder-settings",
+        component: () => import("@/views/notifications/ReminderSettingsView.vue"),
+      },
+      { path: "my-drafts", name: "my-drafts", component: () => import("@/views/notifications/MyDraftsView.vue") },
       { path: "no-access", name: "no-access", component: () => import("@/views/core/NoAccessView.vue") },
       { path: "advisors", name: "advisors", component: () => import("@/views/organisation/AdvisorsView.vue") },
       {
@@ -206,6 +215,11 @@ const routes: RouteRecordRaw[] = [
         path: "settings",
         name: "settings",
         component: () => import("@/views/core/SettingsView.vue"),
+      },
+      {
+        path: "settings/reminders",
+        name: "company-reminders",
+        component: () => import("@/views/settings/CompanyRemindersView.vue"),
       },
       {
         path: "settings/print",

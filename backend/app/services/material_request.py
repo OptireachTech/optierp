@@ -46,43 +46,48 @@ def set_material_request_status(mr: MaterialRequest) -> None:
         mr.status = "Pending"
 
 
-async def create_material_request(
+async def _prepare_material_request(
     db: AsyncSession, payload: MaterialRequestCreate, user: CurrentUser
-) -> MaterialRequest:
+) -> tuple:
+    """What create and edit share: (company, header fields, line rows)."""
     company = await get_company(db, user.company_id)
     items = await get_items(db, {row.item_id for row in payload.items}, company.id)
-
-    name = await get_next_name(db, STOCK_NAMING_SERIES["Material Request"], company.id)
-    mr = MaterialRequest(
-        id=uuid.uuid4(),
-        company_id=company.id,
-        name=name,
+    header = dict(
         posting_date=payload.posting_date,
         material_request_type=payload.material_request_type,
         schedule_date=payload.schedule_date,
         remarks=payload.remarks,
-        owner=user.id,
-        modified_by=user.id,
     )
-    db.add(mr)
-    await db.flush()
+    item_rows: list[dict] = []
     for idx, row in enumerate(payload.items, start=1):
         item = items[row.item_id]
         uom = row.uom or item.stock_uom
         factor = resolve_conversion_factor(item, uom)
-        db.add(
-            MaterialRequestItem(
-                material_request_id=mr.id,
-                idx=idx,
-                item_id=row.item_id,
-                warehouse_id=row.warehouse_id or item.default_warehouse_id,
-                qty=row.qty,
-                uom=uom,
-                conversion_factor=factor,
-                stock_qty=row.qty * factor,
-                schedule_date=row.schedule_date or payload.schedule_date,
-            )
-        )
+        item_rows.append(dict(
+            idx=idx,
+            item_id=row.item_id,
+            warehouse_id=row.warehouse_id or item.default_warehouse_id,
+            qty=row.qty,
+            uom=uom,
+            conversion_factor=factor,
+            stock_qty=row.qty * factor,
+            schedule_date=row.schedule_date or payload.schedule_date,
+        ))
+    return company, header, item_rows
+
+
+async def create_material_request(
+    db: AsyncSession, payload: MaterialRequestCreate, user: CurrentUser
+) -> MaterialRequest:
+    company, header, item_rows = await _prepare_material_request(db, payload, user)
+    name = await get_next_name(db, STOCK_NAMING_SERIES["Material Request"], company.id)
+    mr = MaterialRequest(
+        id=uuid.uuid4(), company_id=company.id, name=name, owner=user.id, modified_by=user.id, **header,
+    )
+    db.add(mr)
+    await db.flush()
+    for row in item_rows:
+        db.add(MaterialRequestItem(material_request_id=mr.id, **row))
     await db.flush()
     await log_audit(
         db, doctype="Material Request", document_id=mr.id, action="INSERT",
@@ -90,6 +95,36 @@ async def create_material_request(
     )
     await db.commit()
     return await get_material_request(db, mr.id, company.id)
+
+
+async def update_material_request(
+    db: AsyncSession, doc_id: uuid.UUID, payload: MaterialRequestCreate, user: CurrentUser
+) -> MaterialRequest:
+    """Rewrite a DRAFT in place: same id, number, attachments and audit trail."""
+    from sqlalchemy import delete  # noqa: PLC0415
+
+    from app.services.draft_documents import load_editable_draft  # noqa: PLC0415
+
+    mr = await load_editable_draft(db, MaterialRequest, "Material Request", doc_id, user)
+    _company, header, item_rows = await _prepare_material_request(db, payload, user)
+    before = {"material_request_type": mr.material_request_type, "posting_date": str(mr.posting_date)}
+    for key, value in header.items():
+        setattr(mr, key, value)
+    mr.modified_by = user.id
+    await db.execute(delete(MaterialRequestItem).where(MaterialRequestItem.material_request_id == mr.id))
+    for row in item_rows:
+        db.add(MaterialRequestItem(material_request_id=mr.id, **row))
+    await db.flush()
+    db.expire(mr, ["items"])
+    await db.flush()
+    await log_audit(
+        db, doctype="Material Request", document_id=mr.id, action="UPDATE",
+        user_id=user.id, company_id=user.company_id, data_before=before,
+        data_after={"material_request_type": mr.material_request_type, "posting_date": str(mr.posting_date),
+                    "lines": len(item_rows)},
+    )
+    await db.commit()
+    return await get_material_request(db, mr.id, user.company_id)
 
 
 async def get_material_request(

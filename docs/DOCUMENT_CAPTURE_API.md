@@ -1,6 +1,7 @@
 # Document capture and visiting cards: backend and API
 
-> **Status:** built 2026-12-23 (migration `0137_document_captures`). Backend only; no screen yet.
+> **Status:** built 2026-12-23 (migrations `0137_document_captures`, `0140` for several pages); web screens
+> Capture and Business contacts added since; checked live with Clairic on 2026-12-27 (§7).
 > Design: [DOCUMENT_CAPTURE_AND_EXTRACTION_PLAN.md](DOCUMENT_CAPTURE_AND_EXTRACTION_PLAN.md).
 > The older synchronous `POST /ocr/extract` (line items for the Import dialog) is unchanged.
 
@@ -146,15 +147,23 @@ phone or email already exists; resend with `allow_duplicate: true` to keep both.
 
 ## 7. Not done, and open decisions
 
-- **Phase-0 bake-off not run.** It needs 100+ real photos (Hindi cards, invoices, handwritten bills),
-  and none are in the repo. Until it is, Clairic's language support and invoice table output are
+- **Phase-0 bake-off not run** (the owner deferred it again on 2026-12-27). It needs 100+ real photos (Hindi cards,
+  invoices, handwritten bills), and none are in the repo. Until it is, Clairic's language support and invoice table output are
   unverified and Clairic's results should be checked by eye. The fallback reader works without it.
-- **Response envelope.** The model page does not show whether the REST reply is wrapped in
-  `{"result": ...}`; the client accepts both. Confirm with one real call.
+- **Response envelope: settled.** Real calls (2026-12-23 and 2026-12-27) come back without a `{"result": ...}`
+  wrapper; the client accepts both.
+- **Live check, 2026-12-27.** The three demo images in `docs/demo-data/capture/` were run through a real server
+  (scratch database, row-level security on) with the mobile app's headers, Clairic reading: the two-sided card was
+  read in about 6 s and the supplier bill in about 7 s, both `provider: clairic`. Every card field was right; the
+  three the reader was unsure of (company 0.46, email 0.51, website 0.63) came back flagged `uncertain`. The bill's
+  header fields, GST split and all three lines were right; validation passed totals, GST arithmetic and the
+  duplicate check; approve created the draft purchase invoice and the supplier; a repeated `save-contact` with the
+  same `Idempotency-Key` returned the same answer and saved one contact. This is not the bake-off: three clean demo
+  images say nothing about real photos.
 - **Decided by the owner, 2026-12-23:** Cloudflare is an approved vendor and card and document images may leave India
-  (Cloudflare picks the region). **Still to decide:** the retention period. The mechanism is built and off
-  (`CAPTURE_UNSAVED_RETENTION_DAYS`); the period for an image that has been saved to a contact or invoice is the
-  attachment's, kept until that record is deleted.
+  (Cloudflare picks the region). **Decided 2026-12-27:** captures nobody saved are **kept**
+  (`CAPTURE_UNSAVED_RETENTION_DAYS` stays `0`); the purge job is there if that changes. An image saved to a contact
+  or invoice is the attachment's, kept until that record is deleted.
 - **Per-company switch and monthly cap are built.** Settings has an "Enable Document Capture" switch per company
   (`PUT /settings/module-flags {"document_capture": false}`; default on; uploads then get 403 and the menu entry and
   Home tile disappear). `CAPTURE_MONTHLY_LIMIT` caps uploads per company. Access to the screens is still granted by role.

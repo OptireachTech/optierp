@@ -40,6 +40,14 @@ SCHEDULED_JOBS: list[dict[str, Any]] = [
     {"func": "app.jobs.capture_reaper.run_reaper", "trigger": "interval", "minutes": 10},
     # Remove the images of captures nobody saved, once CAPTURE_UNSAVED_RETENTION_DAYS is set (0 = keep).
     {"func": "app.jobs.capture_retention.run_retention", "trigger": "cron", "hour": 3, "minute": 30},
+    # Reminders and notifications (docs/REMINDERS_AND_NOTIFICATIONS_PLAN.md §8.6). Idempotent via
+    # the delivery log's unique key; each takes an advisory lock so two servers don't both run it.
+    {"func": "app.jobs.reminders.run_daily", "trigger": "cron", "hour": 7, "timezone": "Asia/Kolkata"},
+    {"func": "app.jobs.reminders.wake_snoozed", "trigger": "interval", "minutes": 5},
+    {"func": "app.jobs.reminders.send_digests", "trigger": "interval", "minutes": 15},
+    {"func": "app.jobs.reminders.run_weekly", "trigger": "cron", "day_of_week": "mon", "hour": 8,
+     "timezone": "Asia/Kolkata"},
+    {"func": "app.jobs.reminders.cleanup", "trigger": "cron", "hour": 3, "minute": 45, "timezone": "Asia/Kolkata"},
 ]
 
 scheduler = AsyncIOScheduler()

@@ -678,6 +678,13 @@ async def change_member(
     await db.commit()
     member = await db.get(User, member_id)
     assert member is not None
+    if member_id != user.id and sorted(wanted) != before:
+        from app.models.core import Company  # noqa: PLC0415
+        from app.services.reminders import alerts  # noqa: PLC0415
+
+        company = await db.get(Company, company_id)
+        await alerts.role_changed(company_id, company.company_name if company else "your company", member_id,
+                                  sorted(wanted))
     return TeamMemberOut(user_id=member.id, full_name=member.full_name, email=member.email, profile=key,
                          roles=sorted(wanted), is_active=member.is_active, is_me=member.id == user.id)
 

@@ -124,6 +124,18 @@ async function saveSecretarialFlag(): Promise<void> {
     <section class="rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
       <div class="flex items-center justify-between">
         <div>
+          <h2 class="text-sm font-semibold text-gray-900">Reminders</h2>
+          <p class="mt-1 text-sm text-gray-500">
+            Reminders compulsory for a role, how clients are chased, a preview of a day's run, the sending log and returns marked filed.
+          </p>
+        </div>
+        <RouterLink to="/settings/reminders" class="btn-secondary" data-testid="settings-reminders">Configure</RouterLink>
+      </div>
+    </section>
+
+    <section class="rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
+      <div class="flex items-center justify-between">
+        <div>
           <h2 class="text-sm font-semibold text-gray-900">Taxation (GST & Income Tax)</h2>
           <p class="mt-1 text-sm text-gray-500">
             GST settings, returns, TDS returns, and income-tax computation live in the Taxation module.

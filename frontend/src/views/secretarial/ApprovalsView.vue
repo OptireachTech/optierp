@@ -10,10 +10,12 @@
 // UI says so rather than letting someone press a button that will 403.
 import { computed, ref } from "vue";
 import { api } from "@/api/client";
+import { useRowHighlight } from "@/composables/useRowHighlight";
 import { useAuthStore } from "@/stores/auth";
 import type { ErrorEnvelope, ListResponse } from "@/types/core";
 import type { SecretarialApproval } from "@/types/secretarial";
 
+useRowHighlight("approval");
 const auth = useAuthStore();
 const pending = ref<SecretarialApproval[]>([]);
 const granted = ref<SecretarialApproval[]>([]);
@@ -183,6 +185,7 @@ async function toggleGate(action: string): Promise<void> {
       <div
         v-for="a in pending"
         :key="a.id"
+        :data-row-id="a.id"
         class="rounded-lg border border-amber-200 bg-white p-3 shadow-sm"
       >
         <p class="text-sm font-medium text-gray-900">
@@ -230,6 +233,7 @@ async function toggleGate(action: string): Promise<void> {
         <div
           v-for="a in granted"
           :key="a.id"
+          :data-row-id="a.id"
           class="rounded-lg border border-green-200 bg-white p-3 shadow-sm"
         >
           <p class="text-sm font-medium text-gray-900">{{ ACTION_LABEL[a.action] ?? a.action }}</p>

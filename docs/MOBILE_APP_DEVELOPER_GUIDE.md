@@ -1,12 +1,15 @@
 # Mobile app: developer guide (roles, flows, API, scope)
 
 > **Audience:** the developer building the OptiReach ERP mobile front end. **Status:** written
-> 2026-12-09 against `main` with the access-management work (migrations up to 0133) in place. The
+> 2026-12-09 against `main` with the access-management work (migrations up to 0133) in place; the
+> session (§4.2), the mobile endpoints (§4.5.1) and the gap list (§5.4) were brought up to date on
+> 2026-12-27 (migration head `0154_reminders`). What is built and what is still open for the mobile
+> app is tracked in [MOBILE_BACKEND_REQUIREMENTS_STATUS.md](MOBILE_BACKEND_REQUIREMENTS_STATUS.md). The
 > backend is the authority: where this guide and the code disagree, the code wins. Two appendices are
 > **generated from the code** and must be regenerated, not hand-edited
 > (`cd backend && python -m scripts.export_mobile_reference`):
 > [MOBILE_PERMISSION_MATRIX.md](MOBILE_PERMISSION_MATRIX.md) (every role × document type × action) and
-> [MOBILE_API_REFERENCE_INDEX.md](MOBILE_API_REFERENCE_INDEX.md) (all 732 API operations with the
+> [MOBILE_API_REFERENCE_INDEX.md](MOBILE_API_REFERENCE_INDEX.md) (all 882 API operations with the
 > permission each checks). Background reading: [USER_AND_ACCESS_MANAGEMENT_PLAN.md](USER_AND_ACCESS_MANAGEMENT_PLAN.md),
 > [CA_CS_ADVISOR_CONSENT_PLAN.md](CA_CS_ADVISOR_CONSENT_PLAN.md), [PRD_BACKEND_API.md](PRD_BACKEND_API.md).
 
@@ -663,24 +666,29 @@ Each journey lists the home dashboard, tabs, main tasks and what the role must *
 | Format | JSON; UUID ids; `snake_case` fields; dates `YYYY-MM-DD`; timestamps ISO-8601 UTC |
 | Liveness | `GET /health` → `{"status":"ok"}` |
 | Tracing | Every response has `X-Trace-Id`; include it in bug reports |
-| Full endpoint list | [MOBILE_API_REFERENCE_INDEX.md](MOBILE_API_REFERENCE_INDEX.md) (732 operations, with permissions) |
+| Full endpoint list | [MOBILE_API_REFERENCE_INDEX.md](MOBILE_API_REFERENCE_INDEX.md) (882 operations, with permissions); request and response bodies in [openapi.json](openapi.json) |
 
 ### 4.2 Authentication
 
 **Model:** short-lived **access token** (JWT, HS256, 15 minutes) sent as `Authorization: Bearer <token>`;
-long-lived **refresh token** (7 days, rotated on every use) held in an **httpOnly cookie**
-`optireach_refresh`, path `/api/v1/auth`, `SameSite=Lax`, `Secure` in production. Reusing a rotated
-refresh token revokes every session of the account.
+long-lived **refresh token** (7 days, rotated on every use). The browser gets it in an **httpOnly
+cookie** `optireach_refresh` (path `/api/v1/auth`, `SameSite=Lax`, `Secure` in production); the
+mobile app gets it **in the response body** (below). Reusing a rotated refresh token revokes every
+session of the account.
 
 Access token claims: `sub` (user id), `email`, `company_id` (active company), `roles` (snapshot; the
 server ignores it and re-reads roles per request), `acting_company_id` (the firm, during a client
 visit), `type`, `iat`, `exp`.
 
-**Mobile implication.** The refresh token is only ever delivered as a cookie. A native app must keep a
-persistent cookie jar for the API host (e.g. `react-native-cookies` / `NSHTTPCookieStorage` /
-OkHttp `CookieJar` backed by encrypted storage) and send it on `/auth/refresh`, `/auth/logout` and
-`/auth/switch-company`. Recommended backend change (§5.4 B1): also accept and return the refresh
-token in the body for clients that identify as mobile, so it can live in the Keychain / Keystore.
+**Mobile session (built, 2026-12-23).** Send `X-Client: mobile` on login, signup, refresh,
+change-password, switch-company and invite accept. The response then carries `refresh_token` in the
+body and **no cookie is set**; keep it in the Keychain / Keystore. Send it back in the body:
+`POST /auth/refresh {"refresh_token": "…"}`, `POST /auth/logout {"refresh_token": "…"}`, and
+`POST /auth/switch-company {"company_id": "…", "refresh_token": "…"}`; each returns the new one. Also send
+`X-Device-Id` (a stable id per install): login and refresh rate limits are then counted per IP **and**
+device, so phones behind one carrier address do not lock each other out. Without `X-Client: mobile`
+nothing changes (the web keeps its cookie, `refresh_token` is `null`). Checked end to end against a
+running server on 2026-12-27.
 
 `TokenResponse` (login, signup, refresh, switch-company, change-password, invite accept):
 
@@ -694,19 +702,23 @@ token in the body for clients that identify as mobile, so it can live in the Key
   "full_name": "Sara Iyer",
   "company_id": "9a07…",
   "roles": ["Sales User", "Stock User"],
-  "must_change_password": false
+  "must_change_password": false,
+  "refresh_token": "kq3…"
 }
 ```
+
+`refresh_token` is filled only for `X-Client: mobile` (it is `null` for the browser). `roles` lists
+each role name once.
 
 | Method | Path | Body | Notes |
 |---|---|---|---|
 | GET | `/auth/signup-options` | — | `{open, code_required}` |
 | POST | `/auth/signup` | `SignupIn` | creates org + owner, signs in (201) |
 | POST | `/auth/login` | `{email, password, company_id?}` | rate-limited; lockout after 5 failures/15 min |
-| POST | `/auth/refresh` | — (cookie) | rotates; returns a token for the **default** company: switch back if you were elsewhere (the web client does this) |
-| POST | `/auth/switch-company` | `{company_id}` | 403 if no role there |
+| POST | `/auth/refresh` | mobile: `{refresh_token}` (browser: cookie) | rotates; returns a token for the **default** company: switch back if you were elsewhere (the web client does this) |
+| POST | `/auth/switch-company` | `{company_id, refresh_token?}` | 403 if no role there; mobile gets a new `refresh_token` |
 | POST | `/auth/change-password` | `{current_password, new_password}` | revokes other sessions |
-| POST | `/auth/logout` | — | revokes refresh token |
+| POST | `/auth/logout` | mobile: `{refresh_token}` | revokes refresh token |
 | GET | `/auth/me` | — | profile + `role_names` |
 | GET | `/auth/me/access` | — | §4.3 |
 | GET | `/auth/permissions/{doctype}` | — | `{doctype, actions[]}` for one doctype |
@@ -950,6 +962,26 @@ paths here) is in the generated index.
 | POST | `/consent/resolve`, `/details`, `/decide`, `/report` | consent by link |
 | POST | `/practice-invites/resolve`, `/claim` | practice invitation |
 
+### 4.5.1 Added for the mobile app (December 2026)
+
+Built after this guide was first written. Shapes and examples are in the linked documents and in
+[openapi.json](openapi.json); status and open items are in
+[MOBILE_BACKEND_REQUIREMENTS_STATUS.md](MOBILE_BACKEND_REQUIREMENTS_STATUS.md).
+
+| Feature | Endpoints | Permission | Detail |
+|---|---|---|---|
+| Home cards | `GET /dashboard?period=today\|month\|fy&compare=` | each card needs read on the documents behind it | [DASHBOARD_API.md](DASHBOARD_API.md) |
+| Waiting for approval | `GET /me/pending`, `GET /me/pending/count` | Submit on each document type | status doc §2.3 |
+| Edit a draft | `PUT /{collection}/{id}` (body = the create body) for quotations, sales-orders, sales-invoices, delivery-notes, purchase-orders, purchase-invoices, purchase-receipts, payment-entries, journal-entries, stock-entries, material-requests, stock-reconciliations | Write (own drafts only for an own-documents grant) | status doc §2.4 |
+| Delete a draft | `DELETE /{collection}/{id}`, same 12 collections | Delete | status doc §2.4 |
+| Barcode / serial / batch scan | `GET /stock/scan?code=` | Item: read | status doc §2.1 |
+| Visiting cards and document capture | `POST/GET /captures`, `GET/PATCH /captures/{id}`, `/validate`, `/approve`, `/save-contact`, `/retry`, `/reject`, `/image` | Document Capture | [DOCUMENT_CAPTURE_API.md](DOCUMENT_CAPTURE_API.md) |
+| Contacts list | `GET/POST /business-contacts`, `GET/PATCH/DELETE /business-contacts/{id}` | Business Contact | [DOCUMENT_CAPTURE_API.md](DOCUMENT_CAPTURE_API.md) §6 |
+| Phone registration | `POST /devices`, `DELETE /devices?token=` | signed in | push sending is not switched on yet |
+| Alerts | `GET /notifications`, `/unread-count`, `/companies`, `POST /notifications/{id}/read`, `/unread`, `/snooze`, `/mute`, `/read-all`, `GET /notifications/{id}/group`, `/why` | signed in (own alerts) | [REMINDERS_AND_NOTIFICATIONS_PLAN.md](REMINDERS_AND_NOTIFICATIONS_PLAN.md) §9 |
+| My reminder settings | `GET /me/reminders`, `PUT/DELETE /me/reminders/types/{key}`, `PUT /me/reminders/general`, mutes, `PUT /me/mobile`, `POST /me/mobile/verify` | signed in | same, §9.4 |
+| Returns filed | `GET /compliance/returns-filed`, `POST /compliance/filing-marks`, `DELETE /compliance/filing-marks/{id}` | GST / TDS Return: submit or write | marks a GST or TDS return filed; stops its reminders and its "overdue" on Home |
+
 ### 4.6 Role-based API access
 
 The API does not take a role parameter: the same endpoint serves every role and refuses those
@@ -1026,20 +1058,21 @@ Typical default reach (summary; details in the matrix):
 
 ### 5.4 Backend gaps to close for the mobile app
 
-These are not built. Each needs a design decision and backend work before the matching app feature.
+Status on 2026-12-27. The full list of the mobile developer's requests, with what is left, is in
+[MOBILE_BACKEND_REQUIREMENTS_STATUS.md](MOBILE_BACKEND_REQUIREMENTS_STATUS.md).
 
-| # | Gap | Proposed change | Blocks |
+| # | Gap | Change | Status |
 |---|---|---|---|
-| B1 | Refresh token only in an httpOnly cookie | Accept/return refresh token in the body for a mobile client (header `X-Client: mobile`), same rotation and reuse detection | clean native token storage |
-| B2 | No push infrastructure | `device_tokens` table; `POST/DELETE /devices`; FCM/APNs sender; respect company and permission when targeting | M10 |
-| B3 | No notification feed | `notifications` table + `GET /notifications`, mark read; publish from consent, approvals, assignments, compliance due, document submit | in-app inbox |
-| B4 | No edit or delete for draft transactions | `PATCH /{resource}/{id}` and `DELETE /{resource}/{id}` while `docstatus = 0` (write / delete permission; own-document policy already covers UPDATE/DELETE) | correcting a draft |
-| B5 | No "drafts awaiting my submit" query across doctypes | `GET /me/pending` listing drafts in doctypes the person can submit | owner / accountant home |
-| B6 | Email links point at the web origin | Use universal-link domains (apple-app-site-association, assetlinks.json) on `PUBLIC_BASE_URL` | M2 |
-| B7 | Rate limits per IP | Key login limits on IP + device id for mobile, keep per-email lockout | M12 |
-| B8 | No MFA (security audit item) | TOTP for owners/partners at least | Phase 2 |
-| B9 | WebSocket manager unused | Expose `/ws` (token-authenticated, per company) if live updates are wanted; otherwise remove | live dashboards |
-| B10 | CORS / cookie flags tuned for the browser | Not needed for native, needed if the app is a webview/PWA: add origins, `SameSite=None; Secure` | hybrid builds |
+| B1 | Refresh token only in an httpOnly cookie | Accept/return the refresh token in the body for `X-Client: mobile`, same rotation and reuse detection | **Built** (§4.2) |
+| B2 | No push infrastructure | `device_tokens` table; `POST/DELETE /devices`; FCM/APNs sender | **Half built**: phones register; nothing is sent until a push provider (Firebase) is set up |
+| B3 | No notification feed | `notifications` + `GET /notifications`, mark read, fed by events | **Built**: reminders and event alerts (approvals, consent, client team, role change, client uploads, invite accepted) write to it |
+| B4 | No edit or delete for draft transactions | `PUT` and `DELETE /{collection}/{id}` while a draft | **Built** for 12 document types (§4.5.1) |
+| B5 | No "drafts awaiting my submit" query across doctypes | `GET /me/pending` | **Built** |
+| B6 | Email links point at the web origin | Universal-link domains (apple-app-site-association, assetlinks.json) on `PUBLIC_BASE_URL` | Open |
+| B7 | Rate limits per IP | Login limits on IP + device id for mobile, keep per-email lockout | **Built** (`X-Device-Id`) |
+| B8 | No MFA (security audit item) | TOTP for owners/partners at least | Open |
+| B9 | WebSocket manager unused | Expose `/ws` if live updates are wanted; otherwise remove | Open (the app polls every 60 s) |
+| B10 | CORS / cookie flags tuned for the browser | Only for a webview/PWA build: origins, `SameSite=None; Secure` | Open, not needed for a native app |
 
 ### 5.5 Decisions for the product owner
 

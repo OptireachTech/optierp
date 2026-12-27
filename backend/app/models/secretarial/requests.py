@@ -50,6 +50,8 @@ class SecretarialClientRequest(Base, DocumentMixin, CompanyScopedMixin):
     status: Mapped[str] = mapped_column(String(20), nullable=False, server_default=text("'draft'"))
     recipient_email: Mapped[str | None] = mapped_column(String(140))
     recipient_name: Mapped[str | None] = mapped_column(String(200))
+    # For WhatsApp chasers once switched on (migration 0154); email is the channel today.
+    recipient_mobile: Mapped[str | None] = mapped_column(String(20))
     sent_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
     closed_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
     notes: Mapped[str | None] = mapped_column(Text)

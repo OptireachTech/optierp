@@ -242,6 +242,9 @@ async def request_access(db: AsyncSession, payload: AccessRequestIn, user: Curre
                     company_id=firm_id, data_after=serialize_document(inv))
     sent = await send_letter(db, inv, created_by=user.id)
     await db.commit()
+    from app.services.reminders import alerts  # noqa: PLC0415
+
+    await alerts.consent_requested(inv.id)
     return _out(inv, letter_sent=sent)
 
 
@@ -282,6 +285,9 @@ async def resend(db: AsyncSession, invitation_id: uuid.UUID, user: CurrentUser) 
     await email_tokens.close_subject(db, inv.id, PURPOSE, used=False)
     sent = await send_letter(db, inv, created_by=user.id)
     await db.commit()
+    from app.services.reminders import alerts  # noqa: PLC0415
+
+    await alerts.consent_requested(inv.id)
     return _out(inv, letter_sent=sent)
 
 
@@ -512,6 +518,7 @@ async def _decide(
                         company_id=inv.issued_by_company_id, data_before=before, data_after=serialize_document(inv))
         await db.commit()
         await _notify_refused(db, inv)
+        await _close_reminder(inv, "Declined")
         return ConsentResultOut(state="refused", firm_name=firm_name)
 
     if not (payload.declared_authority and payload.agreed_terms):
@@ -593,8 +600,16 @@ async def _decide(
                                 "include_banking": terms["include_banking"], "terms_version": legal.version})
     await db.commit()
     await _notify_live(db, inv, consent)
+    await _close_reminder(inv, "Approved")
     return ConsentResultOut(state="authorised", reference=consent.reference, firm_name=firm_name,
                             client_name=company.company_name, engagement_id=engagement.id)
+
+
+async def _close_reminder(inv: EngagementInvitation, reason: str) -> None:
+    """Resolve the owner's "practice asks to see my books" notification at once (reminders plan §8.3)."""
+    from app.services.reminders import alerts  # noqa: PLC0415
+
+    await alerts.consent_decided(None, inv.id, reason, recipient_email=inv.recipient_email)
 
 
 async def close_consent_tokens(db: AsyncSession, invitation_id: uuid.UUID) -> None:

@@ -84,8 +84,13 @@ async def _remind_tenant(db: AsyncSession, company_id: uuid.UUID, today: date) -
     The client gets one email per filing; each member of staff gets one digest listing every row
     that needs them today. Every row is then logged once against (row, lead time) with everyone
     it went to, so a re-run sends nothing and a row nobody could be told about is visible."""
+    from app.core.config import get_settings
     from app.services.secretarial import reminders as reminders_service
 
+    # The new reminders (docs/REMINDERS_AND_NOTIFICATIONS_PLAN.md §12) tell the firm's own people
+    # in the app, by their own choices; this job keeps the client's email and the extra addresses.
+    settings = get_settings()
+    moved_to_app = settings.reminders_enabled and settings.reminders_replace_secretarial_staff_digest
     prefs = await reminders_service.preferences(db, company_id)
     due = await compliance_service.due_reminders(
         db, company_id, on=today, chase_days=prefs.overdue_chase_days
@@ -104,12 +109,14 @@ async def _remind_tenant(db: AsyncSession, company_id: uuid.UUID, today: date) -
         people = await reminders_service.recipients_for(db, item, entity, prefs, overdue=offset < 0)
         client = [p for p in people if p.role == "client"]
         staff = [p for p in people if p.role != "client"]
+        in_app = [p for p in staff if p.role != "extra"] if moved_to_app else []
+        staff = [p for p in staff if p not in in_app]
         for person in staff:
             digest = digests.setdefault(
                 person.email.lower(), reminders_service.Digest(person.email, person.name)
             )
             digest.add(item, entity_name, offset, person.role)
-        plans.append((item, offset, entity_name, client, staff))
+        plans.append((item, offset, entity_name, client, staff, in_app))
 
     sent = 0
     digest_error: dict[str, str | None] = {}
@@ -126,8 +133,8 @@ async def _remind_tenant(db: AsyncSession, company_id: uuid.UUID, today: date) -
         if log.status == "Sent":
             sent += 1
 
-    for item, offset, entity_name, client, staff in plans:
-        delivered: list[str] = []
+    for item, offset, entity_name, client, staff, in_app in plans:
+        delivered: list[str] = [p.email for p in in_app]
         failures: list[str] = []
         if client:
             to = [p.email for p in client]
@@ -151,7 +158,7 @@ async def _remind_tenant(db: AsyncSession, company_id: uuid.UUID, today: date) -
                 failures.append(f"{person.email}: {error}")
             else:
                 delivered.append(person.email)
-        everyone = [p.email for p in client + staff]
+        everyone = [p.email for p in client + staff + in_app]
         if not everyone:
             await compliance_service.record_reminder(db, item, offset, [], error=NO_ONE)
         elif not delivered:

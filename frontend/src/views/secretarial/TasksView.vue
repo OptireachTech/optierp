@@ -10,11 +10,13 @@
 // partner actually asks on a Monday is "what is stuck", and a list sorted by due
 // date answers a different one.
 import { computed, ref, watch } from "vue";
+import { useRowHighlight } from "@/composables/useRowHighlight";
 import { api } from "@/api/client";
 import { useSecretarialStore } from "@/stores/secretarial";
 import type { ErrorEnvelope, ListResponse } from "@/types/core";
 import type { ChecklistItem, SecretarialTask, TaskTemplate } from "@/types/secretarial";
 
+useRowHighlight("task");
 const store = useSecretarialStore();
 const tasks = ref<SecretarialTask[]>([]);
 const templates = ref<TaskTemplate[]>([]);
@@ -292,6 +294,7 @@ watch(() => [store.entityId, scopeAll.value], load);
           <div
             v-for="task in col.items"
             :key="task.id"
+            :data-row-id="task.id"
             class="rounded-lg border-l-4 bg-white p-3 shadow-sm"
             :class="col.tone"
           >

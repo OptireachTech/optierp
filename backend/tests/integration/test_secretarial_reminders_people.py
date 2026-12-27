@@ -23,6 +23,15 @@ async def _schema(ctx):  # noqa: ARG001 - depended on for ordering; it builds th
     return None
 
 
+@pytest.fixture(autouse=True)
+def _legacy_staff_digest(monkeypatch):
+    """These tests are about the staff digest email, which the new reminders replace by default
+    (docs/REMINDERS_AND_NOTIFICATIONS_PLAN.md §8.7); the last test checks the switch itself."""
+    from app.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "reminders_replace_secretarial_staff_digest", False)
+
+
 @pytest.fixture
 def outbox(monkeypatch):
     """Capture what the job would send; every send succeeds unless the address says otherwise."""
@@ -194,3 +203,26 @@ async def test_a_row_with_no_one_to_tell_is_logged_as_failed_and_a_bounce_as_par
 
     overview = (await client.get(f"{API}/secretarial/compliance/reminders", params={"entity_id": silent}, headers=headers)).json()
     assert overview["preferences"]["assignee"] is True
+
+
+async def test_with_the_new_reminders_staff_hear_in_the_app_and_the_client_still_gets_email(ctx, outbox, monkeypatch):
+    from app.core.config import get_settings
+    from app.jobs.secretarial_reminders import process_secretarial_reminders
+
+    monkeypatch.setattr(get_settings(), "reminders_replace_secretarial_staff_digest", True)
+    client, company, headers = ctx
+    resp = await client.patch(
+        f"{API}/secretarial/settings",
+        json={"reminder_recipients": {"extra_emails": ["partner@firm.example"]}},
+        headers=headers,
+    )
+    assert resp.status_code == 200, resp.text
+    entity_id = await _entity(client, headers, email="accounts@kestrel.example")
+    staff, _ = await _setup(company["id"], entity_id, items=[("AOC-4", 7)])
+
+    await process_secretarial_reminders()
+    # No staff digest: the assignee, task holder and reviewer get cosec.filing_due in the app instead.
+    assert {m["to"][0] for m in outbox} == {"accounts@kestrel.example", "partner@firm.example"}
+    log = await _log(company["id"])
+    assert [(o, s) for o, s, _to, _e in log] == [(7, "sent")]
+    assert set(staff.values()) <= set(log[0][2]), "the row still records who was told"

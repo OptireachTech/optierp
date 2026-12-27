@@ -5,6 +5,7 @@
 // accepted here: a document's file then moves to the client's records, and a figure is written into the
 // client's financial figures for the year, which is where the applicability tests read it.
 import { computed, ref, watch } from "vue";
+import { useRoute } from "vue-router";
 import { api } from "@/api/client";
 import { useSecretarialStore } from "@/stores/secretarial";
 import type { ErrorEnvelope } from "@/types/core";
@@ -27,6 +28,7 @@ interface RequestDetail extends RequestSummary {
   items: Item[];
   link: { expires_at: string | null; last_used_at: string | null; use_count: number };
 }
+interface ChaserRow { sent_on: string; at: string; stage: string; status: string; to: string; reason: string | null; manual: boolean }
 interface LandedFile { id: string; file_name: string; category: string | null; description: string | null; file_size: number; creation: string }
 
 const FIGURES: [string, string][] = [
@@ -44,6 +46,9 @@ const error = ref<ErrorEnvelope | null>(null);
 const busy = ref(false);
 const issuedLink = ref<string | null>(null);
 const emailStatus = ref<string | null>(null);
+const chasers = ref<ChaserRow[]>([]);
+const remindNote = ref<string | null>(null);
+const route = useRoute();
 
 function defaultFy(): string {
   const now = new Date();
@@ -112,6 +117,8 @@ async function open(id: string): Promise<void> {
   emailStatus.value = null;
   await run(async () => {
     current.value = (await api.get<RequestDetail>(`/secretarial/client-requests/${id}`)).data;
+    remindNote.value = null;
+    chasers.value = (await api.get<ChaserRow[]>(`/secretarial/client-requests/${id}/reminders`)).data;
     send.value.recipient_email = current.value.recipient_email ?? "";
     send.value.recipient_name = current.value.recipient_name ?? "";
   });
@@ -151,6 +158,29 @@ async function sendList(): Promise<void> {
     emailStatus.value = resp.data.email_status;
   });
   await load();
+}
+
+// Reminders: the 7:00 run chases the client on the company's schedule (Settings → Reminders). This sends
+// one now, with a fresh link; at most once a day.
+async function remindNow(): Promise<void> {
+  if (!current.value) return;
+  const id = current.value.id;
+  remindNote.value = null;
+  await run(async () => {
+    const resp = await api.post<{ sent: boolean; reminder_no: number; history: ChaserRow[] }>(`/secretarial/client-requests/${id}/remind`);
+    chasers.value = resp.data.history;
+    remindNote.value = resp.data.sent
+      ? `Reminder ${resp.data.reminder_no} sent with a fresh link.`
+      : "The reminder could not be emailed. See the history below.";
+  });
+}
+
+function chaserLabel(c: ChaserRow): string {
+  if (c.manual) return "Sent by hand";
+  if (c.stage.startsWith("before_")) return `${c.stage.slice(7)} days before the due date`;
+  if (c.stage === "due") return "On the due date";
+  if (c.stage.startsWith("after_")) return `${c.stage.slice(6)} days late`;
+  return c.stage;
 }
 
 async function accept(item: Item): Promise<void> {
@@ -218,6 +248,9 @@ watch(entityId, () => {
 (async () => {
   await store.load();
   await load();
+  // A reminder opens /secretarial/client-requests?id=… (the list's own id).
+  const wanted = typeof route.query.id === "string" ? route.query.id : null;
+  if (wanted) await open(wanted);
 })();
 </script>
 
@@ -347,6 +380,29 @@ watch(entityId, () => {
                 {{ current.status === "sent" ? "Send a fresh link" : "Send to the client" }}
               </button>
               <p v-if="current.status === 'sent' && !isClosed" class="mt-1 text-xs text-gray-500">A fresh link stops the earlier one.</p>
+              <div v-if="current.status === 'sent'" class="mt-3 border-t border-gray-100 pt-3">
+                <div class="flex flex-wrap items-center gap-2">
+                  <h3 class="text-sm font-semibold text-gray-900">Reminders to the client</h3>
+                  <button
+                    class="rounded border border-gray-300 px-2 py-1 text-xs hover:bg-gray-50 disabled:opacity-50"
+                    :disabled="busy || !current.progress.outstanding"
+                    data-testid="remind-now"
+                    @click="remindNow"
+                  >
+                    Remind now
+                  </button>
+                  <RouterLink to="/settings/reminders" class="text-xs text-gray-500 hover:underline">Schedule</RouterLink>
+                </div>
+                <p v-if="remindNote" class="mt-1 text-xs text-green-700">{{ remindNote }}</p>
+                <p v-if="!chasers.length" class="mt-1 text-xs text-gray-500">None yet. The client is reminded automatically before and after the due date.</p>
+                <ul v-else class="mt-1 space-y-0.5 text-xs text-gray-600">
+                  <li v-for="c in chasers" :key="c.at">
+                    {{ pretty(c.sent_on) }} · {{ chaserLabel(c) }} · {{ c.to }}
+                    <span :class="c.status === 'sent' ? 'text-green-700' : 'text-red-700'">· {{ c.status }}</span>
+                    <span v-if="c.reason" class="text-gray-400"> · {{ c.reason }}</span>
+                  </li>
+                </ul>
+              </div>
               <div v-if="issuedLink" class="mt-3 rounded border border-green-300 bg-green-50 p-3">
                 <p class="text-sm text-gray-700">
                   The client's link. It is shown once.

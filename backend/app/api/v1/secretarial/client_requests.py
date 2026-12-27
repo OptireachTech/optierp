@@ -259,3 +259,34 @@ async def waive_item(
     await service.waive_item(db, current_user, request_id, item_id, reason=payload.reason)
     await db.commit()
     return await service.detail(db, current_user.company_id, request_id)
+
+
+@router.post(
+    "/{request_id}/remind",
+    summary="Remind the client now",
+    description=(
+        "Emails the client a fresh upload link (earlier links stop working). At most once a day: 409 "
+        "ERR_ALREADY_REMINDED. Returns the reminder history."
+    ),
+)
+async def remind_now(
+    request_id: uuid.UUID,
+    current_user: Annotated[CurrentUser, Depends(require_permission(ENTITY_DOCTYPE, "write"))],
+    db: Annotated[AsyncSession, Depends(get_tenant_db)],
+) -> dict:
+    from app.services.reminders import requests as chasers  # noqa: PLC0415
+
+    assert current_user.company_id is not None
+    return await chasers.remind_now(db, current_user.company_id, request_id, current_user.id)
+
+
+@router.get("/{request_id}/reminders", summary="Reminders sent to the client for this list")
+async def reminder_history(
+    request_id: uuid.UUID,
+    current_user: Annotated[CurrentUser, Depends(require_permission(ENTITY_DOCTYPE, "read"))],
+    db: Annotated[AsyncSession, Depends(get_tenant_db)],
+) -> list[dict]:
+    from app.services.reminders import requests as chasers  # noqa: PLC0415
+
+    assert current_user.company_id is not None
+    return await chasers.history(db, current_user.company_id, request_id)

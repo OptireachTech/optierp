@@ -5,6 +5,7 @@ import { brand } from "@/brand";
 import ApprovalToast from "@/components/secretarial/ApprovalToast.vue";
 import DelegatedBanner from "@/components/secretarial/DelegatedBanner.vue";
 import EntitySwitcher from "@/components/secretarial/EntitySwitcher.vue";
+import NotificationBell from "@/components/notifications/NotificationBell.vue";
 import PracticeBanner from "@/components/practice/PracticeBanner.vue";
 import VerifyEmailBanner from "@/components/auth/VerifyEmailBanner.vue";
 import { useOrganisationStore } from "@/stores/organisation";
@@ -143,7 +144,7 @@ const filteredGlobalNav = computed<WsNavGroup[]>(() => {
 const MODULE_KEYS = Object.keys(WORKSPACES);
 const GLOBAL_PREFIXES = [
   "/companies", "/attachments", "/captures", "/business-contacts", "/users", "/roles", "/settings", "/team", "/advisors", "/getting-started",
-  "/platform",
+  "/platform", "/notifications", "/my-drafts",
 ];
 
 // Which module(s) list each route path (from the workspace configs). A path in
@@ -261,6 +262,7 @@ async function logout(): Promise<void> {
           <div class="truncate text-sm font-semibold text-gray-900">{{ headerTitle }}</div>
           <div class="truncate text-xs text-gray-500">{{ headerSubtitle }}</div>
         </div>
+        <NotificationBell />
         <button
           type="button"
           class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-gray-500 hover:bg-gray-100 hover:text-gray-800"

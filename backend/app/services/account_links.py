@@ -292,4 +292,7 @@ async def accept_invite(db: AsyncSession, raw: str, password: str, request: Requ
     await log_audit(db, doctype="Team Member", document_id=user.id, action="UPDATE", user_id=user.id,
                     company_id=token.company_id, data_after={"invitation_accepted": True})
     await db.commit()
+    from app.services.reminders import alerts  # noqa: PLC0415
+
+    await alerts.invite_accepted(token.company_id, user.full_name, user.id)
     return user

@@ -82,9 +82,12 @@ async def preview_quotation(db: AsyncSession, payload: QuotationCreate, user: Cu
     )
 
 
-async def create_quotation(
-    db: AsyncSession, payload: QuotationCreate, user: CurrentUser
-) -> Quotation:
+async def _prepare_quotation(
+    db: AsyncSession, payload: QuotationCreate, user: CurrentUser, *, editing: bool = False
+) -> tuple:
+    """What create and edit share: rates, pricing rules, coupon, taxes and totals, returned as
+    (company, header fields, line rows, tax rows). ``editing`` reads a coupon without using it
+    up a second time."""
     company = await get_company(db, user.company_id)
     customer = await get_customer(db, payload.customer_id, company.id)
     currency = (payload.currency or customer.default_currency or company.default_currency).upper()
@@ -115,7 +118,7 @@ async def create_quotation(
     additional_discount_pct = payload.additional_discount_percentage
     if payload.coupon_code:
         additional_discount_pct = await resolve_and_consume_coupon(
-            db, company.id, payload.coupon_code, payload.posting_date
+            db, company.id, payload.coupon_code, payload.posting_date, consume=not editing
         )
 
     tax_rows_in = await _load_tax_rows(db, payload, customer)
@@ -160,11 +163,7 @@ async def create_quotation(
         discount_amount=payload.discount_amount,
     )
 
-    name = await get_next_name(db, STOCK_NAMING_SERIES["Quotation"], company.id)
-    quotation = Quotation(
-        id=uuid.uuid4(),
-        company_id=company.id,
-        name=name,
+    header = dict(
         customer_id=customer.id,
         posting_date=payload.posting_date,
         valid_till=payload.valid_till,
@@ -197,54 +196,63 @@ async def create_quotation(
         base_grand_total=totals.base_grand_total,
         rounded_total=totals.rounded_total,
         rounding_adjustment=totals.rounding_adjustment,
-        owner=user.id,
-        modified_by=user.id,
+    )
+
+    item_rows: list[dict] = []
+    for idx, (row, engine_item) in enumerate(zip(payload.items, engine_items), start=1):
+        item = items.get(row.item_id) if row.item_id else None
+        item_rows.append(dict(
+            idx=idx,
+            item_id=item.id if item else None,
+            item_code=item.item_code if item else None,
+            item_name=item.item_name if item else row.item_name,
+            description=row.description or (item.description if item else None),
+            qty=engine_item.qty,
+            uom=row.uom or (item.stock_uom if item else None),
+            price_list_rate=engine_item.price_list_rate or engine_item.rate,
+            base_price_list_rate=engine_item.base_price_list_rate,
+            discount_percentage=engine_item.discount_percentage,
+            discount_amount=engine_item.discount_amount,
+            rate=engine_item.rate,
+            amount=engine_item.amount,
+            base_rate=engine_item.base_rate,
+            base_amount=engine_item.base_amount,
+            net_amount=engine_item.net_amount,
+            base_net_amount=engine_item.base_net_amount,
+            cost_center_id=row.cost_center_id,
+        ))
+    tax_rows: list[dict] = []
+    for idx, (tax_in, engine_tax) in enumerate(zip(tax_rows_in, engine_taxes), start=1):
+        tax_rows.append(dict(
+            idx=idx,
+            charge_type=engine_tax.charge_type,
+            row_id=engine_tax.row_id,
+            rate=engine_tax.rate,
+            account_head_id=tax_in.account_head_id,
+            cost_center_id=tax_in.cost_center_id,
+            description=tax_in.description,
+            tax_amount=engine_tax.tax_amount,
+            total=engine_tax.total,
+            base_tax_amount=engine_tax.base_tax_amount,
+            base_total=engine_tax.base_total,
+        ))
+    return company, header, item_rows, tax_rows
+
+
+async def create_quotation(
+    db: AsyncSession, payload: QuotationCreate, user: CurrentUser
+) -> Quotation:
+    company, header, item_rows, tax_rows = await _prepare_quotation(db, payload, user)
+    name = await get_next_name(db, STOCK_NAMING_SERIES["Quotation"], company.id)
+    quotation = Quotation(
+        id=uuid.uuid4(), company_id=company.id, name=name, owner=user.id, modified_by=user.id, **header,
     )
     db.add(quotation)
     await db.flush()
-
-    for idx, (row, engine_item) in enumerate(zip(payload.items, engine_items), start=1):
-        item = items.get(row.item_id) if row.item_id else None
-        db.add(
-            QuotationItem(
-                quotation_id=quotation.id,
-                idx=idx,
-                item_id=item.id if item else None,
-                item_code=item.item_code if item else None,
-                item_name=item.item_name if item else row.item_name,
-                description=row.description or (item.description if item else None),
-                qty=engine_item.qty,
-                uom=row.uom or (item.stock_uom if item else None),
-                price_list_rate=engine_item.price_list_rate or engine_item.rate,
-                base_price_list_rate=engine_item.base_price_list_rate,
-                discount_percentage=engine_item.discount_percentage,
-                discount_amount=engine_item.discount_amount,
-                rate=engine_item.rate,
-                amount=engine_item.amount,
-                base_rate=engine_item.base_rate,
-                base_amount=engine_item.base_amount,
-                net_amount=engine_item.net_amount,
-                base_net_amount=engine_item.base_net_amount,
-                cost_center_id=row.cost_center_id,
-            )
-        )
-    for idx, (tax_in, engine_tax) in enumerate(zip(tax_rows_in, engine_taxes), start=1):
-        db.add(
-            QuotationTax(
-                quotation_id=quotation.id,
-                idx=idx,
-                charge_type=engine_tax.charge_type,
-                row_id=engine_tax.row_id,
-                rate=engine_tax.rate,
-                account_head_id=tax_in.account_head_id,
-                cost_center_id=tax_in.cost_center_id,
-                description=tax_in.description,
-                tax_amount=engine_tax.tax_amount,
-                total=engine_tax.total,
-                base_tax_amount=engine_tax.base_tax_amount,
-                base_total=engine_tax.base_total,
-            )
-        )
+    for row in item_rows:
+        db.add(QuotationItem(quotation_id=quotation.id, **row))
+    for row in tax_rows:
+        db.add(QuotationTax(quotation_id=quotation.id, **row))
     await db.flush()
     await log_audit(
         db, doctype="Quotation", document_id=quotation.id, action="INSERT",
@@ -252,6 +260,38 @@ async def create_quotation(
     )
     await db.commit()
     return await get_quotation(db, quotation.id, company.id)
+
+
+async def update_quotation(
+    db: AsyncSession, doc_id: uuid.UUID, payload: QuotationCreate, user: CurrentUser
+) -> Quotation:
+    """Rewrite a DRAFT in place: same id, number, attachments and audit trail."""
+    from sqlalchemy import delete  # noqa: PLC0415
+
+    from app.services.draft_documents import load_editable_draft  # noqa: PLC0415
+
+    quotation = await load_editable_draft(db, Quotation, "Quotation", doc_id, user)
+    _company, header, item_rows, tax_rows = await _prepare_quotation(db, payload, user, editing=True)
+    before = {"grand_total": str(quotation.grand_total), "customer_id": str(quotation.customer_id)}
+    for key, value in header.items():
+        setattr(quotation, key, value)
+    quotation.modified_by = user.id
+    await db.execute(delete(QuotationItem).where(QuotationItem.quotation_id == quotation.id))
+    await db.execute(delete(QuotationTax).where(QuotationTax.quotation_id == quotation.id))
+    for row in item_rows:
+        db.add(QuotationItem(quotation_id=quotation.id, **row))
+    for row in tax_rows:
+        db.add(QuotationTax(quotation_id=quotation.id, **row))
+    await db.flush()
+    db.expire(quotation, ["items", "taxes"])
+    await db.flush()
+    await log_audit(
+        db, doctype="Quotation", document_id=quotation.id, action="UPDATE",
+        user_id=user.id, company_id=user.company_id, data_before=before,
+        data_after={"grand_total": str(quotation.grand_total), "customer_id": str(quotation.customer_id)},
+    )
+    await db.commit()
+    return await get_quotation(db, quotation.id, user.company_id)
 
 
 async def get_quotation(

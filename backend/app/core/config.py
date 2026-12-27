@@ -166,9 +166,23 @@ class Settings(BaseSettings):
     # Cost control: captures one company may upload per calendar month (UTC). 0 = no limit.
     capture_monthly_limit: int = 0
     # Privacy: a capture nobody saved (ready, failed or rejected) loses its stored images and what was read
-    # from them this many days after upload. 0 = keep them. A saved card or bill keeps its image on the
-    # contact or invoice, like any other attachment.
+    # from them this many days after upload. 0 = keep them (the owner's choice, 2026-12-27). A saved card or
+    # bill keeps its image on the contact or invoice, like any other attachment.
     capture_unsaved_retention_days: int = 0
+
+    # Reminders and notifications (docs/REMINDERS_AND_NOTIFICATIONS_PLAN.md). During development
+    # everything stays inside the application: the in-app list and email through our own mail
+    # server. WhatsApp is built ready and switched off (§8.10); switching it on also needs a provider
+    # adapter (decision D9) and approved templates. Push (Firebase) is not built (decision D1).
+    reminders_enabled: bool = True
+    whatsapp_enabled: bool = False
+    whatsapp_provider: str = ""  # meta_cloud | gupshup | ... (D9); empty = none
+    whatsapp_monthly_cap: int = 1000  # messages per company per month while OptiReach pays (D10)
+    push_enabled: bool = False
+    # §8.7: once on, the secretarial nightly job stops emailing its staff digest to team members;
+    # they get cosec.filing_due / cosec.filing_overdue through the reminders instead. Client emails
+    # and extra addresses keep their old path.
+    reminders_replace_secretarial_staff_digest: bool = True
 
     @property
     def cors_origins(self) -> list[str]:

@@ -40,7 +40,7 @@ from app.schemas.dashboard import DashboardCard, DashboardOut, DashboardPeriod
 from app.services import manufacturing_reports, stock_reorder
 from app.services.financial_reports import receivables, statements
 from app.services.reports import cash as cash_reports
-from app.services.reports import common
+from app.services.reports import common, financials
 from app.services.reports.common import ZERO, money
 from app.services.reports.compliance_ops import statutory_calendar
 from app.services.reports.sales import _sales_filters  # the reports' own definition of "a sale"
@@ -200,17 +200,35 @@ def _open_invoices(rows) -> list[tuple[date | None, date, Decimal]]:
     return [(r.due_date, r.posting_date, Decimal(r.outstanding_amount)) for r in rows]
 
 
+async def _ledger_change(c: Ctx, side: str) -> Decimal:
+    """How much the receivable (or payable) accounts moved from the end of the previous period
+    to today, from the ledger (``financials.position``, the balance-sheet figures)."""
+    now = await financials.position(c.db, c.company_id, c.today)
+    then = await financials.position(c.db, c.company_id, c.prev.to_date)
+    return getattr(now, side) - getattr(then, side)
+
+
+async def _outstanding_card(c: Ctx, rows, side: str) -> CardResult:
+    """Total outstanding with ageing. The previous value is today's outstanding less what the
+    ledger moved since the previous period's end date: invoices only carry today's outstanding, so
+    the past figure is rebuilt from the ledger's movement rather than from the invoices."""
+    value = money(sum((Decimal(r.outstanding_amount) for r in rows), ZERO))
+    detail: dict[str, Any] = {**ageing(_open_invoices(rows), c.today), "overdue_basis": "due date"}
+    prev = None
+    if c.compare:
+        prev = money(value - await _ledger_change(c, side))
+        detail["previous_basis"] = f"today's outstanding less the change in the {side} accounts since {c.prev.to_date}"
+    return value, prev, detail
+
+
 async def _receivables(c: Ctx) -> CardResult:
     rows = await receivables.accounts_receivable(c.db, c.company_id, as_of=c.today)
-    detail = ageing(_open_invoices(rows), c.today)
-    # No previous value: invoices carry today's outstanding, so a past balance cannot be rebuilt.
-    return money(sum((Decimal(r.outstanding_amount) for r in rows), ZERO)), None, {**detail, "overdue_basis": "due date"}
+    return await _outstanding_card(c, rows, "receivables")
 
 
 async def _payables(c: Ctx) -> CardResult:
     rows = await receivables.accounts_payable(c.db, c.company_id, as_of=c.today)
-    detail = ageing(_open_invoices(rows), c.today)
-    return money(sum((Decimal(r.outstanding_amount) for r in rows), ZERO)), None, {**detail, "overdue_basis": "due date"}
+    return await _outstanding_card(c, rows, "payables")
 
 
 async def _low_stock(c: Ctx) -> CardResult:
@@ -244,20 +262,64 @@ async def _production(c: Ctx) -> CardResult:
 # --- tax due ---------------------------------------------------------------------------------
 
 _GST, _TDS = "GST", ("TDS / TCS", "TDS")
+RETURN_LOOKBACK_DAYS = 120  # as far back as the reminders chase a late GST return
+
+
+def _month_start(d: date) -> date:
+    return d.replace(day=1)
+
+
+def _return_in_scope(key: str, since: date) -> bool:
+    """The reminders' rule: only returns for periods from the month the company was set up, so
+    a company created this year is not told it missed last year's returns."""
+    kind, _, period = key.partition(":")
+    if kind in ("GSTR1", "GSTR3B"):
+        year, month = (int(x) for x in period.split("-"))
+        return date(year, month, 1) >= since
+    if kind == "TDSRET":
+        fy, quarter = (int(x) for x in period.split("-Q"))
+        end_month = {1: 6, 2: 9, 3: 12, 4: 3}[quarter]
+        return date(fy + (quarter == 4), end_month, 28) >= since
+    return True
 
 
 async def _tax_raw(db: AsyncSession, company_id: uuid.UUID, today: date) -> list[dict]:
-    """Deadlines worth showing, from the statutory calendar. GST and TDS-return dates are
-    rule-based and the books keep no record of a GST return being filed, so those count only while
-    still ahead; the TDS still to deposit is worked out from the ledger, so it can be overdue."""
-    cal = await statutory_calendar(db, company_id, as_of=today, days_ahead=PRACTICE_WINDOW_DAYS, days_back=60)
+    """Deadlines worth showing, from the statutory calendar (the same rows and "Filed" marks the
+    reminders use, docs/REMINDERS_AND_NOTIFICATIONS_PLAN.md §8.8).
+
+    * A GST or TDS return is **overdue** once its due date has passed and nobody has marked it
+      filed; one marked filed is done and is left out. Only the returns this company files count
+      (GST: a GSTIN and not composition; TDS returns: a TAN), for periods from the month the company
+      was set up.
+    * TDS still to deposit is worked out from the ledger, so it is overdue on fact.
+    * The calendar's general "deposit TDS by the 7th" line has no record behind it, so it shows only
+      while still ahead.
+    """
+    from app.models.core import Company  # noqa: PLC0415
+    from app.services.reminders import filing  # noqa: PLC0415
+
+    files_gst, files_tds = await filing.applies(db, company_id)
+    company = await db.get(Company, company_id)
+    created = getattr(company, "creation", None)
+    since = _month_start(created.date() if isinstance(created, datetime) else today)
+    cal = await statutory_calendar(db, company_id, as_of=today, days_ahead=PRACTICE_WINDOW_DAYS,
+                                   days_back=RETURN_LOOKBACK_DAYS)
     out = []
     for e in cal.rows:
         if e["area"] != _GST and e["area"] not in _TDS:
             continue
-        factual = e["amount"] is not None
-        if e["days_left"] < 0 and not factual:
-            continue
+        if e["status"] == "Filed":
+            continue  # marked filed: nothing left to do
+        key = e.get("obligation_key")
+        if key:
+            gst_return = key.startswith("GSTR")
+            if (gst_return and not files_gst) or (not gst_return and not files_tds):
+                continue
+            if not _return_in_scope(key, since):
+                continue
+        elif e["amount"] is None:
+            if e["days_left"] < 0 or not files_tds:
+                continue
         out.append({**e, "area": "GST" if e["area"] == _GST else "TDS"})
     return out
 
@@ -270,10 +332,13 @@ def _tax_card_from(entries: list[dict], perms_gst: bool, perms_tds: bool) -> Car
     detail: dict[str, Any] = {
         "overdue": len(overdue),
         "due_within_7_days": len(soon),
-        "gst_overdue": None,  # unknown by design: no GST filing record is kept
+        "gst_overdue": sum(1 for e in overdue if e["area"] == "GST") if perms_gst else None,
+        "tds_overdue": sum(1 for e in overdue if e["area"] == "TDS") if perms_tds else None,
+        "overdue_items": [{k: e[k] for k in ("due_date", "area", "obligation", "days_left", "obligation_key")}
+                          for e in overdue[:8]],
         "next_due": None if nxt is None else {k: nxt[k] for k in ("due_date", "area", "obligation", "days_left")},
-        "note": "GST dates are rule-based and cannot show as overdue because filings are not recorded here; "
-        "TDS to deposit is from the ledger.",
+        "note": "A GST or TDS return counts as overdue once its due date has passed and nobody has marked it "
+        "filed (Settings → Reminders → Returns filed, or Mark filed on the reminder). TDS to deposit is from the ledger.",
     }
     if perms_tds:
         detail["tds_still_to_deposit"] = money(sum((e["amount"] for e in shown if e["amount"] is not None), ZERO))

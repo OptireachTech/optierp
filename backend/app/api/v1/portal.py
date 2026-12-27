@@ -25,6 +25,7 @@ from sqlalchemy import select
 from app.core.portal import PortalSession, portal_session
 from app.models.secretarial import (
     SecretarialCirculation,
+    SecretarialClientRequestItem,
     SecretarialCirculationRecipient,
     SecretarialCircular,
     SecretarialConsentResponse,
@@ -396,6 +397,18 @@ async def client_request_view(
     return data
 
 
+async def _tell_firm(session: PortalSession, item_id: uuid.UUID) -> None:
+    """The client answered: alert the firm (reminders plan §5.6). Never fails the upload."""
+    from app.services.reminders import alerts  # noqa: PLC0415
+
+    try:
+        item = await session.db.get(SecretarialClientRequestItem, item_id)
+        if item is not None:
+            await alerts.client_responded(session.token.company_id, item.request_id)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 @router.post("/u/{token}/items/{item_id}/file", summary="Send a file for one item")
 async def client_request_file(
     item_id: uuid.UUID,
@@ -413,6 +426,7 @@ async def client_request_file(
         http_request=session.request,
     )
     await session.db.commit()
+    await _tell_firm(session, item_id)
     return out
 
 
@@ -426,6 +440,7 @@ async def client_request_figure(
         session.db, session.token, item_id, value=payload.value, note=payload.note, http_request=session.request
     )
     await session.db.commit()
+    await _tell_firm(session, item_id)
     return out
 
 

@@ -68,9 +68,10 @@ TRANSFER_PURPOSES = frozenset(
 )
 
 
-async def create_stock_entry(
+async def _prepare_stock_entry(
     db: AsyncSession, payload: StockEntryCreate, user: CurrentUser
-) -> StockEntry:
+) -> tuple:
+    """What create and edit share: every check, and the header fields and line rows to write."""
     company = await get_company(db, user.company_id)
     items = await get_items(db, {row.item_id for row in payload.items}, company.id)
 
@@ -88,26 +89,7 @@ async def create_stock_entry(
         needs_source = False
         needs_target = False
 
-    name = await get_next_name(db, STOCK_NAMING_SERIES["Stock Entry"], company.id)
-    entry = StockEntry(
-        id=uuid.uuid4(),
-        company_id=company.id,
-        name=name,
-        posting_date=payload.posting_date,
-        purpose=payload.purpose,
-        from_warehouse_id=payload.from_warehouse_id,
-        to_warehouse_id=payload.to_warehouse_id,
-        operating_cost=payload.operating_cost if payload.purpose == "Repack" else ZERO,
-        operating_cost_account_id=(
-            payload.operating_cost_account_id if payload.purpose == "Repack" else None
-        ),
-        remarks=payload.remarks,
-        owner=user.id,
-        modified_by=user.id,
-    )
-    db.add(entry)
-    await db.flush()
-
+    item_rows: list[dict] = []
     total_amount = ZERO
     for idx, row in enumerate(payload.items, start=1):
         item = items[row.item_id]
@@ -165,24 +147,47 @@ async def create_stock_entry(
         # Repack finished rows keep basic_rate as an optional value WEIGHT until submit.
         amount = row.qty * basic_rate
         total_amount += amount
-        db.add(
-            StockEntryItem(
-                stock_entry_id=entry.id,
-                idx=idx,
-                item_id=row.item_id,
-                source_warehouse_id=source_id,
-                target_warehouse_id=target_id,
-                qty=row.qty,
-                uom=uom,
-                conversion_factor=factor,
-                stock_qty=stock_qty,
-                basic_rate=basic_rate,
-                amount=amount,
-                serial_nos=serials_to_text(serials),
-                batch_no=batch_no,
-            )
-        )
-    entry.total_amount = total_amount
+        item_rows.append(dict(
+            idx=idx,
+            item_id=row.item_id,
+            source_warehouse_id=source_id,
+            target_warehouse_id=target_id,
+            qty=row.qty,
+            uom=uom,
+            conversion_factor=factor,
+            stock_qty=stock_qty,
+            basic_rate=basic_rate,
+            amount=amount,
+            serial_nos=serials_to_text(serials),
+            batch_no=batch_no,
+        ))
+    header = dict(
+        posting_date=payload.posting_date,
+        purpose=payload.purpose,
+        from_warehouse_id=payload.from_warehouse_id,
+        to_warehouse_id=payload.to_warehouse_id,
+        operating_cost=payload.operating_cost if payload.purpose == "Repack" else ZERO,
+        operating_cost_account_id=(
+            payload.operating_cost_account_id if payload.purpose == "Repack" else None
+        ),
+        remarks=payload.remarks,
+        total_amount=total_amount,
+    )
+    return company, header, item_rows
+
+
+async def create_stock_entry(
+    db: AsyncSession, payload: StockEntryCreate, user: CurrentUser
+) -> StockEntry:
+    company, header, item_rows = await _prepare_stock_entry(db, payload, user)
+    name = await get_next_name(db, STOCK_NAMING_SERIES["Stock Entry"], company.id)
+    entry = StockEntry(
+        id=uuid.uuid4(), company_id=company.id, name=name, owner=user.id, modified_by=user.id, **header,
+    )
+    db.add(entry)
+    await db.flush()
+    for row in item_rows:
+        db.add(StockEntryItem(stock_entry_id=entry.id, **row))
     await db.flush()
     await log_audit(
         db,
@@ -194,6 +199,42 @@ async def create_stock_entry(
     )
     await db.commit()
     return await get_stock_entry(db, entry.id, company.id)
+
+
+async def update_stock_entry(
+    db: AsyncSession, doc_id: uuid.UUID, payload: StockEntryCreate, user: CurrentUser
+) -> StockEntry:
+    """Rewrite a DRAFT in place: same id, number, attachments and audit trail. An entry a Work
+    Order or a subcontract job made is changed through that flow, not here."""
+    from sqlalchemy import delete  # noqa: PLC0415
+
+    from app.services.draft_documents import load_editable_draft  # noqa: PLC0415
+
+    entry = await load_editable_draft(db, StockEntry, "Stock Entry", doc_id, user)
+    if entry.work_order_id is not None or entry.subcontract_job_id is not None:
+        raise ValidationError(
+            f"{entry.name} was made by a {'Work Order' if entry.work_order_id else 'subcontract job'}. "
+            "Delete it and make it again from there.",
+            field="purpose",
+        )
+    _company, header, item_rows = await _prepare_stock_entry(db, payload, user)
+    before = {"purpose": entry.purpose, "total_amount": str(entry.total_amount)}
+    for key, value in header.items():
+        setattr(entry, key, value)
+    entry.modified_by = user.id
+    await db.execute(delete(StockEntryItem).where(StockEntryItem.stock_entry_id == entry.id))
+    for row in item_rows:
+        db.add(StockEntryItem(stock_entry_id=entry.id, **row))
+    await db.flush()
+    db.expire(entry, ["items"])
+    await db.flush()
+    await log_audit(
+        db, doctype="Stock Entry", document_id=entry.id, action="UPDATE",
+        user_id=user.id, company_id=user.company_id, data_before=before,
+        data_after={"purpose": entry.purpose, "total_amount": str(entry.total_amount)},
+    )
+    await db.commit()
+    return await get_stock_entry(db, entry.id, user.company_id)
 
 
 async def _validate_repack_create(

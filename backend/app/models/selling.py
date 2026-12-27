@@ -48,6 +48,9 @@ class Customer(Base, DocumentMixin, CompanyScopedMixin):
     )  # Company | Individual
     tax_id: Mapped[str | None] = mapped_column(String(80))
     email_id: Mapped[str | None] = mapped_column(String(140))  # for emailing invoices/statements
+    # Where payment reminders go, when different from email_id (migration 0154, reminders plan §7.5).
+    reminder_email: Mapped[str | None] = mapped_column(String(140))
+    reminder_mobile: Mapped[str | None] = mapped_column(String(20))
     default_currency: Mapped[str | None] = mapped_column(String(3))
     # Overrides the company default receivable account when set
     receivable_account_id: Mapped[uuid.UUID | None] = mapped_column(

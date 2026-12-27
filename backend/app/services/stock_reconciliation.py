@@ -48,30 +48,22 @@ from app.services.stock_ledger import (
 ZERO = Decimal("0")
 
 
-async def create_stock_reconciliation(
+async def _prepare_stock_reconciliation(
     db: AsyncSession, payload: StockReconciliationCreate, user: CurrentUser
-) -> StockReconciliation:
+) -> tuple:
+    """What create and edit share: every check, and (company, header fields, line rows)."""
     company = await get_company(db, user.company_id)
     items = await get_items(db, {r.item_id for r in payload.items}, company.id)
 
     # one row per (item, warehouse) — duplicate targets would be ambiguous
     seen: set[tuple[uuid.UUID, uuid.UUID | None]] = set()
-
-    name = await get_next_name(db, STOCK_NAMING_SERIES["Stock Reconciliation"], company.id)
-    recon = StockReconciliation(
-        id=uuid.uuid4(),
-        company_id=company.id,
-        name=name,
+    header = dict(
         posting_date=payload.posting_date,
         purpose=payload.purpose,
         set_warehouse_id=payload.set_warehouse_id,
         remarks=payload.remarks,
-        owner=user.id,
-        modified_by=user.id,
     )
-    db.add(recon)
-    await db.flush()
-
+    item_rows: list[dict] = []
     for idx, row in enumerate(payload.items, start=1):
         item = items[row.item_id]
         require_stock_item(item)
@@ -87,17 +79,29 @@ async def create_stock_reconciliation(
                 f"Item '{item.item_code}' appears twice for the same warehouse", field="items"
             )
         seen.add(key)
-        db.add(
-            StockReconciliationItem(
-                reconciliation_id=recon.id,
-                idx=idx,
-                item_id=item.id,
-                warehouse_id=warehouse_id,
-                qty=row.qty,
-                uom=row.uom or item.stock_uom,
-                valuation_rate=row.valuation_rate or ZERO,
-            )
-        )
+        item_rows.append(dict(
+            idx=idx,
+            item_id=item.id,
+            warehouse_id=warehouse_id,
+            qty=row.qty,
+            uom=row.uom or item.stock_uom,
+            valuation_rate=row.valuation_rate or ZERO,
+        ))
+    return company, header, item_rows
+
+
+async def create_stock_reconciliation(
+    db: AsyncSession, payload: StockReconciliationCreate, user: CurrentUser
+) -> StockReconciliation:
+    company, header, item_rows = await _prepare_stock_reconciliation(db, payload, user)
+    name = await get_next_name(db, STOCK_NAMING_SERIES["Stock Reconciliation"], company.id)
+    recon = StockReconciliation(
+        id=uuid.uuid4(), company_id=company.id, name=name, owner=user.id, modified_by=user.id, **header,
+    )
+    db.add(recon)
+    await db.flush()
+    for row in item_rows:
+        db.add(StockReconciliationItem(reconciliation_id=recon.id, **row))
     await db.flush()
     await log_audit(
         db, doctype="Stock Reconciliation", document_id=recon.id, action="INSERT",
@@ -105,6 +109,35 @@ async def create_stock_reconciliation(
     )
     await db.commit()
     return await get_stock_reconciliation(db, recon.id, company.id)
+
+
+async def update_stock_reconciliation(
+    db: AsyncSession, doc_id: uuid.UUID, payload: StockReconciliationCreate, user: CurrentUser
+) -> StockReconciliation:
+    """Rewrite a DRAFT in place: same id, number, attachments and audit trail."""
+    from sqlalchemy import delete  # noqa: PLC0415
+
+    from app.services.draft_documents import load_editable_draft  # noqa: PLC0415
+
+    recon = await load_editable_draft(db, StockReconciliation, "Stock Reconciliation", doc_id, user)
+    _company, header, item_rows = await _prepare_stock_reconciliation(db, payload, user)
+    before = {"purpose": recon.purpose, "posting_date": str(recon.posting_date)}
+    for key, value in header.items():
+        setattr(recon, key, value)
+    recon.modified_by = user.id
+    await db.execute(delete(StockReconciliationItem).where(StockReconciliationItem.reconciliation_id == recon.id))
+    for row in item_rows:
+        db.add(StockReconciliationItem(reconciliation_id=recon.id, **row))
+    await db.flush()
+    db.expire(recon, ["items"])
+    await db.flush()
+    await log_audit(
+        db, doctype="Stock Reconciliation", document_id=recon.id, action="UPDATE",
+        user_id=user.id, company_id=user.company_id, data_before=before,
+        data_after={"purpose": recon.purpose, "posting_date": str(recon.posting_date), "lines": len(item_rows)},
+    )
+    await db.commit()
+    return await get_stock_reconciliation(db, recon.id, user.company_id)
 
 
 async def get_stock_reconciliation(

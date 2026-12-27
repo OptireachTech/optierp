@@ -67,8 +67,56 @@ async def test_owner_sees_every_non_practice_card_with_correct_numbers(ctx):
     assert float(recv["value"]) > 0 and recv["detail"]["overdue_basis"] == "due date"
     assert recv["detail"]["overdue_count"] == 1
     assert float(recv["detail"]["ageing"]["overdue_31_60"]) > 0 and float(recv["detail"]["ageing"]["current"]) > 0
-    assert cards["receivables"]["previous_value"] is None  # a past balance cannot be rebuilt
+    # Both invoices were raised after the same date last year, so a year ago nothing was owed:
+    # today's outstanding less the ledger's movement since then.
+    assert float(recv["previous_value"]) == 0 and "previous_basis" in recv["detail"]
+    assert float(cards["payables"]["previous_value"]) == 0
     assert cards["production"]["value"] is None and cards["production"]["detail"]["open_orders"] == 0
+
+
+async def test_a_gst_return_is_overdue_until_someone_marks_it_filed(ctx):
+    from datetime import datetime, timezone
+
+    from app.models.core import Company
+    from app.services import dashboard as dashboard_service
+    from app.services.reminders import filing
+    from tests.integration.analytics_helpers import tenant_session
+
+    client, company, admin = ctx
+    today = date.today()
+    set_up = datetime.now(timezone.utc) - timedelta(days=400)
+    async with tenant_session(company["id"]) as db:  # a GST-registered company set up over a year ago
+        row = await db.get(Company, company["id"])
+        row.tax_id, row.creation = "27AAACD1234F1Z5", set_up
+        await db.commit()
+    late = filing.gst_obligations(today - timedelta(days=dashboard_service.RETURN_LOOKBACK_DAYS),
+                                  today - timedelta(days=1), not_before=set_up.date())
+    assert late, "the window always holds past GSTR-1 / GSTR-3B due dates"
+
+    dashboard_service.clear_cache()
+    card = _cards((await client.get(f"{API}/dashboard", headers=admin)).json())["tax_due"]
+    assert card["detail"]["gst_overdue"] == len(late)
+    assert card["detail"]["overdue_items"][0]["area"] == "GST"
+
+    newest = max(late, key=lambda o: o.due_on)
+    r = await client.post(f"{API}/compliance/filing-marks", headers=admin,
+                          json={"obligation_key": newest.key, "filed_on": today.isoformat(), "reference": "ARN-TEST"})
+    assert r.status_code == 201, r.text
+    dashboard_service.clear_cache()
+    card = _cards((await client.get(f"{API}/dashboard", headers=admin)).json())["tax_due"]
+    assert card["detail"]["gst_overdue"] == len(late) - 1  # marked filed: no longer chased
+    assert newest.key not in {i["obligation_key"] for i in card["detail"]["overdue_items"]}
+
+
+async def test_a_company_without_a_gstin_is_not_shown_gst_dates(ctx):
+    client, _company, admin = ctx
+    from app.services import dashboard as dashboard_service
+
+    dashboard_service.clear_cache()
+    card = _cards((await client.get(f"{API}/dashboard", headers=admin)).json())["tax_due"]
+    assert card["detail"]["gst_overdue"] == 0
+    assert all(i["area"] != "GST" for i in card["detail"]["overdue_items"])
+    assert card["detail"]["next_due"] is None or card["detail"]["next_due"]["area"] != "GST"
 
 
 async def test_compare_is_off_by_default(ctx):

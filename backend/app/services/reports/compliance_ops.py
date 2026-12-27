@@ -271,21 +271,25 @@ async def statutory_calendar(
     lo, hi = as_of - timedelta(days=days_back), as_of + timedelta(days=days_ahead)
     entries: list[dict] = []
 
-    def add(due: date, area: str, what: str, consequence: str, amount: Decimal | None = None) -> None:
+    def add(due: date, area: str, what: str, consequence: str, amount: Decimal | None = None, key: str | None = None) -> None:
         if lo <= due <= hi:
             entries.append({"due_date": due, "area": area, "obligation": what, "amount": None if amount is None else money(amount),
-                            "consequence": consequence})
+                            "consequence": consequence, "obligation_key": key, "filed": None})
 
     for month in _months_between(lo - timedelta(days=62), hi):
         previous = date(month.year - (month.month == 1), (month.month - 2) % 12 + 1, 1)
         period = f"{_MONTHS[previous.month - 1]} {previous.year}"
         add(month.replace(day=7), "TDS / TCS", f"Deposit TDS / TCS deducted in {period}",
             "Interest at 1.5% a month on the tax; disallowance of 30% of the expense if deposited after the due date")
-        add(month.replace(day=11), "GST", f"GSTR-1 for {period} (monthly filers)", "Late fee per day, and the buyer's credit is delayed")
-        add(month.replace(day=20), "GST", f"GSTR-3B for {period} (monthly filers)", "Late fee per day and 18% a year interest on tax paid late")
+        add(month.replace(day=11), "GST", f"GSTR-1 for {period} (monthly filers)", "Late fee per day, and the buyer's credit is delayed",
+            key=f"GSTR1:{previous:%Y-%m}")
+        add(month.replace(day=20), "GST", f"GSTR-3B for {period} (monthly filers)", "Late fee per day and 18% a year interest on tax paid late",
+            key=f"GSTR3B:{previous:%Y-%m}")
     for year in range(lo.year, hi.year + 1):
-        for m, d, quarter in _QUARTER_RETURNS:
-            add(date(year, m, d), "TDS", f"TDS return {quarter}", "Late fee of ₹200 a day (Section 234E) up to the TDS amount")
+        for number, (m, d, quarter) in enumerate(_QUARTER_RETURNS, start=1):
+            fy_start = year if number <= 2 else year - 1
+            add(date(year, m, d), "TDS", f"TDS return {quarter}", "Late fee of ₹200 a day (Section 234E) up to the TDS amount",
+                key=f"TDSRET:{fy_start}-Q{number}")
         for m, d, share in _ADVANCE_TAX:
             add(date(year, m, d), "Income tax", f"Advance tax instalment: {share} of the year's tax", "Interest under Sections 234B and 234C")
         add(date(year, 7, 31), "Income tax", "Income-tax return (individuals and firms not needing audit)", "Late fee under Section 234F and interest")
@@ -300,10 +304,19 @@ async def statutory_calendar(
         add(due, "TDS / TCS", f"TDS still to deposit for {r['month']:%B %Y} ({r['sections']})",
             "Interest at 1.5% a month; expense disallowed", amount=r["unpaid"])
 
+    # Returns someone marked filed (Settings → Reminders → Returns filed, or "Mark filed" on a reminder).
+    from app.services.reminders.filing import marks as filing_marks  # noqa: PLC0415
+
+    filed = await filing_marks(db, company_id, [e["obligation_key"] for e in entries if e["obligation_key"]])
     for e in entries:
         left = (e["due_date"] - as_of).days
         e["days_left"] = left
-        e["status"] = "Overdue" if left < 0 else "Due within 7 days" if left <= 7 else "Upcoming"
+        mark = filed.get(e["obligation_key"]) if e["obligation_key"] else None
+        if mark is not None:
+            e["status"] = "Filed"
+            e["filed"] = f"{mark.filed_on:%d %b %Y}" + (f" · {mark.reference}" if mark.reference else "")
+        else:
+            e["status"] = "Overdue" if left < 0 else "Due within 7 days" if left <= 7 else "Upcoming"
     entries.sort(key=lambda e: (e["due_date"], e["area"], e["obligation"]))
     return ReportResult(
         id="statutory-calendar",
@@ -318,6 +331,7 @@ async def statutory_calendar(
             Column(key="obligation", label="What is due"),
             Column(key="amount", label="Amount owed", type="money"),
             Column(key="consequence", label="If missed"),
+            Column(key="filed", label="Filed (date · ARN)"),
         ],
         rows=entries,
         totals={"deadlines": len(entries), "overdue": sum(1 for e in entries if e["status"] == "Overdue"),
@@ -332,5 +346,7 @@ async def statutory_calendar(
             "amount because the tax to pay for GST and income tax is computed in the GST and tax workspaces.",
             "The 'if missed' column is a summary of the main consequence; rates and limits change, so confirm with your CA. "
             "Company law (ROC) and PF / ESI dates are not included here.",
+            "GST and TDS returns show 'Filed' once someone marks them filed (Settings → Reminders → Returns filed); that also "
+            "stops their reminders. Nothing is fetched from the GST or TRACES portals.",
         ],
     )

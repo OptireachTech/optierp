@@ -183,6 +183,9 @@ async def guard(
             data_after=serialize_document(existing),
         )
         await db.commit()
+        from app.services.reminders import alerts  # noqa: PLC0415
+
+        await alerts.approval_requested(user.company_id, existing.id)
     raise ApprovalRequired(existing)
 
 
@@ -238,6 +241,9 @@ async def decide(
         data_after=serialize_document(approval),
     )
     await db.commit()
+    from app.services.reminders import alerts  # noqa: PLC0415
+
+    await alerts.approval_decided(user.company_id, approval.id)
     return approval
 
 
@@ -255,6 +261,10 @@ async def withdraw(
     approval.modified_by = user.id
     await db.flush()
     await db.commit()
+    from app.services.reminders import alerts  # noqa: PLC0415
+
+    await alerts.resolve(user.company_id, f"Secretarial Approval:{approval.id}", "Withdrawn",
+                         kinds=["cosec.approval_waiting"])
     return approval
 
 

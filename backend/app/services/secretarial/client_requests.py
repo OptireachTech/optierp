@@ -490,6 +490,90 @@ async def send(
     return request, link, email_status
 
 
+async def open_items(db: AsyncSession, request_id: uuid.UUID) -> tuple[int, int]:
+    """(items still to send — pending or returned, all items)."""
+    items = await _items(db, request_id)
+    return sum(1 for i in items if i.status in ("pending", "returned")), len(items)
+
+
+async def remind(
+    db: AsyncSession,
+    company_id: uuid.UUID,
+    request_id: uuid.UUID,
+    *,
+    actor_id: uuid.UUID | None,
+    reminder_no: int,
+) -> tuple[str, str | None]:
+    """Chase the client for what is still to send (reminders plan §5.6, ``ext.client_documents``).
+
+    Like sending again, it replaces the link (one live link per list), so the email says earlier
+    links no longer work. Returns the email status (Sent / Failed) and the error, if any. The caller
+    commits and records the delivery."""
+    from app.services.email import send_document_email  # noqa: PLC0415
+
+    request = await _request(db, request_id, company_id)
+    if request.status != "sent" or not request.recipient_email:
+        raise ValidationError("Only a sent list with a recipient can be chased", field="status")
+    still, total = await open_items(db, request.id)
+    if not still:
+        raise ValidationError("Nothing is left to send on this list", field="items")
+    entity = await get_entity(db, request.entity_id, company_id)
+
+    await _revoke_links(db, request, "Replaced by a reminder")
+    raw, hashed = generate_token()
+    db.add(
+        SecretarialPortalToken(
+            company_id=request.company_id,
+            purpose=PURPOSE,
+            token_hash=hashed,
+            entity_id=request.entity_id,
+            target_doctype=TARGET_DOCTYPE,
+            target_id=request.id,
+            expires_at=_link_expiry(request.due_on),
+        )
+    )
+    await db.flush()
+    link = f"{get_settings().public_base_url.rstrip('/')}/p/u/{raw}"
+    firm = await db.get(Company, company_id)
+    today = date.today()
+    if request.due_on is None:
+        when = ""
+    elif request.due_on > today:
+        when = f"It is due on {request.due_on:%d %B %Y}.\n"
+    elif request.due_on == today:
+        when = "It is due today.\n"
+    else:
+        when = f"It was due on {request.due_on:%d %B %Y}.\n"
+    body = (
+        f"Dear {request.recipient_name or 'Sir or Madam'},\n\n"
+        f"A reminder about \"{request.title}\": {still} of {total} item{'s' if total != 1 else ''} "
+        f"{'are' if still != 1 else 'is'} still to send.\n{when}\n"
+        f"Please use this link (earlier links no longer work):\n{link}\n\n"
+        f"The link needs no login and works for this list only.\n\n"
+        f"— {firm.company_name if firm else ''}, for {entity.entity_name}"
+    )
+    log = await send_document_email(
+        db,
+        company_id=company_id,
+        to=[request.recipient_email],
+        subject=f"Reminder {reminder_no}: {entity.entity_name}: {request.title}",
+        body=body,
+        reference_doctype=_DOCTYPE,
+        reference_id=request.id,
+        user_id=actor_id,
+    )
+    await log_audit(
+        db,
+        doctype=_DOCTYPE,
+        document_id=request.id,
+        action="UPDATE",
+        user_id=actor_id,
+        company_id=company_id,
+        data_after={"reminder": reminder_no, "to": request.recipient_email, "email": log.status},
+    )
+    return log.status, log.error_message
+
+
 async def close(
     db: AsyncSession, user: CurrentUser, request_id: uuid.UUID, *, cancel: bool = False
 ) -> SecretarialClientRequest:

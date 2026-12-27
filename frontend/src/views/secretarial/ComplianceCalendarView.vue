@@ -4,11 +4,13 @@
 // work in progress — so the button carries no warning.
 import { computed, ref, watch } from "vue";
 import { RouterLink, useRouter } from "vue-router";
+import { useRowHighlight } from "@/composables/useRowHighlight";
 import { api, downloadFile } from "@/api/client";
 import { useSecretarialStore } from "@/stores/secretarial";
 import type { ErrorEnvelope, ListResponse } from "@/types/core";
 import type { ComplianceItem, GenerateCalendarResult } from "@/types/secretarial";
 
+useRowHighlight("item");
 const store = useSecretarialStore();
 const router = useRouter();
 const items = ref<ComplianceItem[]>([]);
@@ -483,7 +485,7 @@ async function copyPack(): Promise<void> {
       <div class="overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm">
         <table class="min-w-full divide-y divide-gray-200 text-sm">
           <tbody class="divide-y divide-gray-100">
-            <tr v-for="item in rows" :key="item.id" class="hover:bg-gray-50">
+            <tr v-for="item in rows" :key="item.id" :data-row-id="item.id" class="hover:bg-gray-50">
               <td class="w-24 px-3 py-2 text-gray-500">{{ item.due_on }}</td>
               <td class="px-3 py-2">
                 <p class="font-medium text-gray-900">{{ item.title }}</p>

@@ -21,6 +21,10 @@ SELF = "about the signed-in user or their own organisation; returns nothing role
 OWNER = "owner / partner only, checked in the service (organisation.is_admin, appointments.require_requester)"
 PLATFORM = "platform admin only (permissions.is_platform_admin)"
 HELPER = "checks the doctype's own permission through a helper (registry descriptor / report registry)"
+DRAFT_EDIT = (
+    "checks Write in the service, per document (draft_documents.load_editable_draft), so an if_owner "
+    "grant covers the person's own drafts; a route-level check would refuse those grants"
+)
 
 ALLOWLIST: dict[tuple[str, str], str] = {
     ("GET", "/health"): PUBLIC,
@@ -42,6 +46,22 @@ ALLOWLIST: dict[tuple[str, str], str] = {
     ("GET", "/notifications/unread-count"): SELF,
     ("POST", "/notifications/read-all"): SELF,
     ("POST", "/notifications/{notification_id}/read"): SELF,
+    # Reminders (docs/REMINDERS_AND_NOTIFICATIONS_PLAN.md §9.2, §9.4): the caller's own notifications
+    # and settings; which types they see is worked out from the roles they hold now.
+    ("GET", "/notifications/companies"): SELF,
+    ("POST", "/notifications/{notification_id}/unread"): SELF,
+    ("POST", "/notifications/{notification_id}/snooze"): SELF,
+    ("POST", "/notifications/{notification_id}/mute"): SELF,
+    ("GET", "/notifications/{notification_id}/group"): SELF,
+    ("GET", "/notifications/{notification_id}/why"): SELF,
+    ("GET", "/me/reminders"): SELF,
+    ("PUT", "/me/reminders/types/{key}"): SELF,
+    ("DELETE", "/me/reminders/types/{key}"): SELF,
+    ("PUT", "/me/reminders/general"): SELF,
+    ("GET", "/me/reminders/mutes"): SELF,
+    ("DELETE", "/me/reminders/mutes/{mute_id}"): SELF,
+    ("PUT", "/me/mobile"): SELF,
+    ("POST", "/me/mobile/verify"): SELF,
     **{("POST", f"/auth/{p}"): SELF for p in (
         "change-password", "logout", "switch-company", "verify-email", "verify-email/resend",
     )},
@@ -112,6 +132,13 @@ ALLOWLIST: dict[tuple[str, str], str] = {
     ("PATCH", "/registry/{doctype}/{doc_id}"): HELPER,
     ("DELETE", "/registry/{doctype}/{doc_id}"): HELPER,
     ("GET", "/meta/{doctype}"): HELPER,
+    # Edit a draft: the same body as create, rewritten in place (mobile item 7).
+    **{("PUT", path): DRAFT_EDIT for path in (
+        "/quotations/{doc_id}", "/sales-orders/{doc_id}", "/sales-invoices/{invoice_id}",
+        "/delivery-notes/{doc_id}", "/purchase-orders/{doc_id}", "/purchase-invoices/{invoice_id}",
+        "/purchase-receipts/{doc_id}", "/payment-entries/{doc_id}", "/journal-entries/{doc_id}",
+        "/stock-entries/{doc_id}", "/material-requests/{doc_id}", "/stock-reconciliations/{doc_id}",
+    )},
     ("GET", "/analytics/reports/{report_id}"): HELPER,
     ("GET", "/analytics/reports/{report_id}/export"): HELPER,
     # --- small reads every signed-in user needs to draw the app -------------------------

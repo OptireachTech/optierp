@@ -1,6 +1,6 @@
 # Mobile app: API endpoint index (generated)
 
-> **Generated** 2026-12-23 by `backend/scripts/export_mobile_reference.py` from the running FastAPI app (790 operations). Do not edit by hand: rerun the script. Request and response bodies are in the live OpenAPI document (`/openapi.json`, `/docs`). Conventions, auth and errors: [MOBILE_APP_DEVELOPER_GUIDE.md](MOBILE_APP_DEVELOPER_GUIDE.md) §4.
+> **Generated** 2026-12-27 by `backend/scripts/export_mobile_reference.py` from the running FastAPI app (882 operations). Do not edit by hand: rerun the script. Request and response bodies are in the live OpenAPI document (`/openapi.json`, `/docs`). Conventions, auth and errors: [MOBILE_APP_DEVELOPER_GUIDE.md](MOBILE_APP_DEVELOPER_GUIDE.md) §4.
 
 **Permission** is what the server checks before the handler runs, as `Document type: action`. `A or B` means either is enough. An owner (System Manager) passes every document-type check.
 
@@ -75,6 +75,7 @@
 | Method | Path | What it does | Permission |
 |---|---|---|---|
 | POST | `/api/v1/journal-entries` | Create a Journal Entry (draft) | Journal Entry: create |
+| PUT | `/api/v1/journal-entries/{doc_id}` | Edit a draft Journal Entry | checks Write in the service, per document (draft_documents.load_editable_draft), so an if_owner grant covers the person's own drafts; a route-level check would refuse those grants |
 | GET | `/api/v1/journal-entries` | List Journal Entries | Journal Entry: read |
 | GET | `/api/v1/journal-entries/{entry_id}` | Get a Journal Entry | Journal Entry: read |
 | POST | `/api/v1/journal-entries/{entry_id}/submit` | Submit a Journal Entry | Journal Entry: submit |
@@ -105,6 +106,7 @@
 | Method | Path | What it does | Permission |
 |---|---|---|---|
 | POST | `/api/v1/payment-entries` | Create a Payment Entry (draft) | Payment Entry: create |
+| PUT | `/api/v1/payment-entries/{doc_id}` | Edit a draft Payment Entry | checks Write in the service, per document (draft_documents.load_editable_draft), so an if_owner grant covers the person's own drafts; a route-level check would refuse those grants |
 | GET | `/api/v1/payment-entries` | List Payment Entries | Payment Entry: read |
 | GET | `/api/v1/payment-entries/{entry_id}` | Get a Payment Entry | Payment Entry: read |
 | POST | `/api/v1/payment-entries/{entry_id}/submit` | Submit a Payment Entry | Payment Entry: submit |
@@ -135,7 +137,7 @@
 | POST | `/api/v1/purchase-invoices/preview` | Preview GST + totals for a draft (nothing is saved) | Purchase Invoice: create |
 | GET | `/api/v1/purchase-invoices` | List Purchase Invoices | Purchase Invoice: read |
 | GET | `/api/v1/purchase-invoices/{invoice_id}` | Get a Purchase Invoice | Purchase Invoice: read |
-| PUT | `/api/v1/purchase-invoices/{invoice_id}` | Edit a draft Purchase Invoice | — |
+| PUT | `/api/v1/purchase-invoices/{invoice_id}` | Edit a draft Purchase Invoice | checks Write in the service, per document (draft_documents.load_editable_draft), so an if_owner grant covers the person's own drafts; a route-level check would refuse those grants |
 | POST | `/api/v1/purchase-invoices/{invoice_id}/submit` | Submit a Purchase Invoice | Purchase Invoice: submit |
 | GET | `/api/v1/purchase-invoices/{invoice_id}/pdf` | Download or preview the invoice (PDF/HTML) | Purchase Invoice: print |
 | POST | `/api/v1/purchase-invoices/{invoice_id}/cancel` | Cancel a Purchase Invoice | Purchase Invoice: cancel |
@@ -182,7 +184,7 @@
 | POST | `/api/v1/sales-invoices/preview` | Preview GST + totals for a draft (nothing is saved) | Sales Invoice: create |
 | GET | `/api/v1/sales-invoices` | List Sales Invoices | Sales Invoice: read |
 | GET | `/api/v1/sales-invoices/{invoice_id}` | Get a Sales Invoice | Sales Invoice: read |
-| PUT | `/api/v1/sales-invoices/{invoice_id}` | Edit a draft Sales Invoice | — |
+| PUT | `/api/v1/sales-invoices/{invoice_id}` | Edit a draft Sales Invoice | checks Write in the service, per document (draft_documents.load_editable_draft), so an if_owner grant covers the person's own drafts; a route-level check would refuse those grants |
 | POST | `/api/v1/sales-invoices/{invoice_id}/submit` | Submit a Sales Invoice | Sales Invoice: submit |
 | GET | `/api/v1/sales-invoices/{invoice_id}/pdf` | Download or preview the invoice (PDF/HTML) | Sales Invoice: print |
 | POST | `/api/v1/sales-invoices/{invoice_id}/cancel` | Cancel a Sales Invoice | Sales Invoice: cancel |
@@ -286,6 +288,7 @@
 |---|---|---|---|
 | POST | `/api/v1/purchase-orders/preview` | Preview GST + totals for a draft (nothing is saved) | Purchase Order: create |
 | POST | `/api/v1/purchase-orders` | Create a Purchase Order (draft) | Purchase Order: create |
+| PUT | `/api/v1/purchase-orders/{doc_id}` | Edit a draft Purchase Order | checks Write in the service, per document (draft_documents.load_editable_draft), so an if_owner grant covers the person's own drafts; a route-level check would refuse those grants |
 | GET | `/api/v1/purchase-orders` | List Purchase Orders | Purchase Order: read |
 | GET | `/api/v1/purchase-orders/{po_id}` | Get a Purchase Order | Purchase Order: read |
 | POST | `/api/v1/purchase-orders/{po_id}/submit` | Submit a Purchase Order | Purchase Order: submit |
@@ -669,10 +672,29 @@
 |---|---|---|---|
 | POST | `/api/v1/devices` | Register this phone for push notifications | any signed-in user |
 | DELETE | `/api/v1/devices` | Stop pushing to this phone | any signed-in user |
-| GET | `/api/v1/notifications` | My alerts | any signed-in user |
-| GET | `/api/v1/notifications/unread-count` | Unread alerts (the bell badge) | any signed-in user |
-| POST | `/api/v1/notifications/read-all` | Mark every alert read | any signed-in user |
-| POST | `/api/v1/notifications/{notification_id}/read` | Mark one alert read | any signed-in user |
+| GET | `/api/v1/notifications` | My notifications | any signed-in user |
+| GET | `/api/v1/notifications/unread-count` | Unread notifications (the bell badge) | any signed-in user |
+| GET | `/api/v1/notifications/companies` | Unread per company | any signed-in user |
+| POST | `/api/v1/notifications/read-all` | Mark notifications read | any signed-in user |
+| POST | `/api/v1/notifications/{notification_id}/read` | Mark one read | any signed-in user |
+| POST | `/api/v1/notifications/{notification_id}/unread` | Mark one unread | any signed-in user |
+| POST | `/api/v1/notifications/{notification_id}/snooze` | Snooze one | any signed-in user |
+| POST | `/api/v1/notifications/{notification_id}/mute` | Stop reminding me about this | any signed-in user |
+| GET | `/api/v1/notifications/{notification_id}/group` | The records in a bundle | any signed-in user |
+| GET | `/api/v1/notifications/{notification_id}/why` | Why am I getting this? | any signed-in user |
+
+## mobile: reminders
+
+| Method | Path | What it does | Permission |
+|---|---|---|---|
+| GET | `/api/v1/me/reminders` | My reminder settings, in one call | any signed-in user |
+| PUT | `/api/v1/me/reminders/types/{key}` | Change one reminder type | any signed-in user |
+| DELETE | `/api/v1/me/reminders/types/{key}` | Back to the default (or to my all-companies setting) | any signed-in user |
+| PUT | `/api/v1/me/reminders/general` | Pause, daily summary, time zone, quiet hours | any signed-in user |
+| PUT | `/api/v1/me/mobile` | Save my mobile number | any signed-in user |
+| POST | `/api/v1/me/mobile/verify` | Confirm my mobile number with the code sent | any signed-in user |
+| GET | `/api/v1/me/reminders/mutes` | Records I stopped reminders about | any signed-in user |
+| DELETE | `/api/v1/me/reminders/mutes/{mute_id}` | Start reminding me again | any signed-in user |
 
 ## organisation
 
@@ -727,13 +749,17 @@
 |---|---|---|---|
 | GET | `/api/v1/portal/c/{token}` | View board papers sent to you | public (no sign-in) |
 | GET | `/api/v1/portal/c/{token}/documents/{document_id}` | Download one of the papers sent to you | public (no sign-in) |
-| POST | `/api/v1/portal/c/{token}/comments` | Comment on a draft agenda | — |
+| POST | `/api/v1/portal/c/{token}/comments` | Comment on a draft agenda | public (no sign-in) |
 | POST | `/api/v1/portal/c/{token}/acknowledge` | Acknowledge receipt of the papers | public (no sign-in) |
 | GET | `/api/v1/portal/r/{token}` | View a resolution circulated for your consent | public (no sign-in) |
 | POST | `/api/v1/portal/r/{token}/respond` | Record your consent, dissent or abstention | public (no sign-in) |
 | GET | `/api/v1/portal/v/{token}` | Your company's compliance position | public (no sign-in) |
 | GET | `/api/v1/portal/v/{token}/documents` | Documents issued for your company | public (no sign-in) |
 | GET | `/api/v1/portal/v/{token}/documents/{document_id}` | Download one of them | public (no sign-in) |
+| GET | `/api/v1/portal/u/{token}` | What the firm has asked you for | public (no sign-in) |
+| POST | `/api/v1/portal/u/{token}/items/{item_id}/file` | Send a file for one item | public (no sign-in) |
+| POST | `/api/v1/portal/u/{token}/items/{item_id}/figure` | Send a figure for one item | public (no sign-in) |
+| POST | `/api/v1/portal/u/{token}/items/{item_id}/note` | Leave a note on one item without answering it | public (no sign-in) |
 
 ## practice
 
@@ -783,6 +809,18 @@
 | POST | `/api/v1/quality-inspections/{qi_id}/reject` | Reject a Quality Inspection | Quality Inspection: submit |
 | POST | `/api/v1/quality-inspections/{qi_id}/cancel` | Cancel a Quality Inspection | Quality Inspection: cancel |
 
+## reminders: company
+
+| Method | Path | What it does | Permission |
+|---|---|---|---|
+| GET | `/api/v1/settings/reminders` | Company reminder settings | System Settings: read |
+| PUT | `/api/v1/settings/reminders` | Change company reminder settings (audited) | System Settings: write |
+| GET | `/api/v1/settings/reminders/preview` | What the daily run would send on a day | System Settings: read |
+| GET | `/api/v1/settings/reminders/log` | What was sent, to whom, on which channel, and what failed | System Settings: read |
+| GET | `/api/v1/compliance/returns-filed` | GST and TDS returns due around now, and which are marked filed | GST Return: read or GST Return: report or TDS Return: read or TDS Return: report |
+| POST | `/api/v1/compliance/filing-marks` | Mark a GST or TDS return filed | GST Return: submit or GST Return: write or TDS Return: submit or TDS Return: write |
+| DELETE | `/api/v1/compliance/filing-marks/{mark_id}` | Undo a filed mark | GST Return: submit or GST Return: write or TDS Return: submit or TDS Return: write |
+
 ## secretarial: MCA import
 
 | Method | Path | What it does | Permission |
@@ -794,6 +832,28 @@
 | POST | `/api/v1/secretarial/mca/snapshots/{snapshot_id}/apply-company` | Fill an entity's blanks from a capture | Secretarial Entity: write |
 | POST | `/api/v1/secretarial/mca/snapshots/{snapshot_id}/apply-directors` | Turn a Director Data capture into people and appointments | Secretarial Person: create |
 
+## secretarial: audit
+
+| Method | Path | What it does | Permission |
+|---|---|---|---|
+| GET | `/api/v1/secretarial/audits` | Secretarial audits and MGT-8 certificates in hand | Secretarial Compliance Item: read |
+| POST | `/api/v1/secretarial/audits` | Start a secretarial audit (MR-3) or an MGT-8 certificate for one company and year | Secretarial Compliance Item: write |
+| GET | `/api/v1/secretarial/audits/{audit_id}` | One audit: its checks, observations, applicability and template | Secretarial Compliance Item: read |
+| PATCH | `/api/v1/secretarial/audits/{audit_id}` | The signatory, the report's particulars, or the audit's status | Secretarial Compliance Item: write |
+| POST | `/api/v1/secretarial/audits/{audit_id}/rebuild` | Read the records again | Secretarial Compliance Item: write |
+| POST | `/api/v1/secretarial/audits/{audit_id}/checks/{check_id}` | The auditor's verdict and note on one check | Secretarial Compliance Item: write |
+| POST | `/api/v1/secretarial/audits/{audit_id}/observations` | Add an observation, from a check or on its own | Secretarial Compliance Item: write |
+| PATCH | `/api/v1/secretarial/audits/{audit_id}/observations/{observation_id}` | Edit an observation or the management's response | Secretarial Compliance Item: write |
+| DELETE | `/api/v1/secretarial/audits/{audit_id}/observations/{observation_id}` | Remove an observation | Secretarial Compliance Item: write |
+| POST | `/api/v1/secretarial/audits/{audit_id}/generate` | Draft the report from the published MR-3 or MGT-8 template | Secretarial Compliance Item: read |
+
+## secretarial: board's report
+
+| Method | Path | What it does | Permission |
+|---|---|---|---|
+| GET | `/api/v1/secretarial/boards-report` | The Board's report checklist for one company and year | Secretarial Compliance Item: read |
+| POST | `/api/v1/secretarial/boards-report/generate` | Draft the Board's report from the published template | Secretarial Document: create |
+
 ## secretarial: capital
 
 | Method | Path | What it does | Permission |
@@ -802,8 +862,9 @@
 | POST | `/api/v1/secretarial/capital/certificates` | Issue a share certificate (SH-1) | Secretarial Share Certificate: create |
 | GET | `/api/v1/secretarial/capital/certificates` | Certificate register | Secretarial Share Certificate: read |
 | POST | `/api/v1/secretarial/capital/certificates/{certificate_id}/cancel` | Cancel a certificate, reissuing over the same numbers | Secretarial Share Certificate: submit |
+| POST | `/api/v1/secretarial/capital/certificates/{certificate_id}/dematerialise` | Mark a certificate dematerialised | Secretarial Share Certificate: submit |
 | POST | `/api/v1/secretarial/capital/certificates/{certificate_id}/split` | Split a certificate so part of a holding can move | Secretarial Share Certificate: submit |
-| POST | `/api/v1/secretarial/capital/transfers` | Lodge a share transfer (SH-4) | Secretarial Share Transfer: create |
+| POST | `/api/v1/secretarial/capital/transfers` | Lodge a share transfer (SH-4), or record one in demat | Secretarial Share Transfer: create |
 | GET | `/api/v1/secretarial/capital/transfers` | Register of transfers | Secretarial Share Transfer: read |
 | GET | `/api/v1/secretarial/capital/transfers/{transfer_id}` | One transfer | Secretarial Share Transfer: read |
 | PATCH | `/api/v1/secretarial/capital/transfers/{transfer_id}` | Edit a draft transfer | Secretarial Share Transfer: write |
@@ -835,6 +896,7 @@
 | POST | `/api/v1/secretarial/compliance/generate` | Generate the calendar for a financial year | Secretarial Compliance Item: create |
 | GET | `/api/v1/secretarial/compliance/items` | Calendar rows | Secretarial Compliance Item: read |
 | GET | `/api/v1/secretarial/compliance/summary` | Calendar counts by status | Secretarial Compliance Item: read |
+| GET | `/api/v1/secretarial/compliance/reminders` | Reminder lead times, recipient, what is coming and what was sent | Secretarial Compliance Item: read |
 | PATCH | `/api/v1/secretarial/compliance/items/{item_id}` | Update a calendar row | Secretarial Compliance Item: write |
 | POST | `/api/v1/secretarial/compliance/refresh-statuses` | Roll upcoming → due → overdue | Secretarial Compliance Item: write |
 | GET | `/api/v1/secretarial/compliance/event-rules` | The obligations that fall due because something happened | Secretarial Compliance Item: read |
@@ -891,12 +953,18 @@
 | GET | `/api/v1/secretarial/entities` | List entities | Secretarial Entity: read |
 | GET | `/api/v1/secretarial/entities/{entity_id}` | Fetch one entity | Secretarial Entity: read |
 | PATCH | `/api/v1/secretarial/entities/{entity_id}` | Update an entity | Secretarial Entity: write |
+| GET | `/api/v1/secretarial/entities/{entity_id}/demat` | Demat: whether the company must hold its securities in demat, and whether it does | Secretarial Entity: read |
+| PUT | `/api/v1/secretarial/entities/{entity_id}/demat` | Record the company's demat setup | Secretarial Entity: write |
 | DELETE | `/api/v1/secretarial/entities/{entity_id}` | Delete an entity | Secretarial Entity: delete |
 
 ## secretarial: filings
 
 | Method | Path | What it does | Permission |
 |---|---|---|---|
+| GET | `/api/v1/secretarial/aoc4` | The Schedule III figures for AOC-4 | Secretarial Financial Facts: read |
+| PUT | `/api/v1/secretarial/aoc4/heads` | Place ledger accounts under Schedule III heads | Secretarial Financial Facts: write |
+| POST | `/api/v1/secretarial/aoc4/upload` | Upload the figures of a company whose books are kept elsewhere | Secretarial Financial Facts: write |
+| GET | `/api/v1/secretarial/aoc4/template` | The upload template: every Schedule III head | Secretarial Financial Facts: read |
 | GET | `/api/v1/secretarial/entities/{entity_id}/facts` | The figures that decide which obligations apply | Secretarial Financial Facts: read |
 | PUT | `/api/v1/secretarial/entities/{entity_id}/facts` | Enter the figures by hand | Secretarial Financial Facts: write |
 | GET | `/api/v1/secretarial/entities/{entity_id}/applicability` | Why each obligation does or does not apply | Secretarial Financial Facts: read |
@@ -904,6 +972,7 @@
 | GET | `/api/v1/secretarial/filings` | List filings | Secretarial Filing: read |
 | PATCH | `/api/v1/secretarial/filings/{filing_id}` | Update a filing | Secretarial Filing: write |
 | GET | `/api/v1/secretarial/filings/{filing_id}/chain` | On what authority was this filed? | Secretarial Filing: read |
+| GET | `/api/v1/secretarial/filings/{filing_id}/filing-pack` | Everything to hand when filing this on the MCA portal | Secretarial Filing: read |
 | GET | `/api/v1/secretarial/compliance/items/{item_id}/history` | Append-only status trail for a calendar row | Secretarial Compliance Item: read |
 
 ## secretarial: governance
@@ -911,9 +980,10 @@
 | Method | Path | What it does | Permission |
 |---|---|---|---|
 | POST | `/api/v1/secretarial/circulars` | Draft a resolution by circulation | Secretarial Circular Resolution: create |
+| POST | `/api/v1/secretarial/circulars/from-library` | Draft a circular from the resolution library | Secretarial Circular Resolution: create |
 | GET | `/api/v1/secretarial/circulars` | List circulars | Secretarial Circular Resolution: read |
 | GET | `/api/v1/secretarial/circulars/{circular_id}` | Fetch one | Secretarial Circular Resolution: read |
-| POST | `/api/v1/secretarial/circulars/{circular_id}/check-eligibility` | Re-run the Rule 5 check | Secretarial Circular Resolution: read |
+| POST | `/api/v1/secretarial/circulars/{circular_id}/check-eligibility` | Re-run the s.179(3) check | Secretarial Circular Resolution: read |
 | POST | `/api/v1/secretarial/circulars/{circular_id}/circulate` | Send it to the directors | Secretarial Circular Resolution: submit |
 | GET | `/api/v1/secretarial/circulars/{circular_id}/tally` | The live count against the consent rule | Secretarial Circular Resolution: read |
 | GET | `/api/v1/secretarial/circulars/{circular_id}/responses` | Per-director timeline | Secretarial Circular Resolution: read |
@@ -936,6 +1006,7 @@
 | POST | `/api/v1/secretarial/meetings/{meeting_id}/transition` | Advance the meeting | Secretarial Meeting: submit |
 | GET | `/api/v1/secretarial/meetings/{meeting_id}/agenda` | Read the agenda | Secretarial Meeting: read |
 | PUT | `/api/v1/secretarial/meetings/{meeting_id}/agenda` | Replace the agenda | Secretarial Meeting: write |
+| POST | `/api/v1/secretarial/meetings/{meeting_id}/agenda/library` | Add a resolution from the library | Secretarial Meeting: write |
 | GET | `/api/v1/secretarial/meetings/{meeting_id}/attendance` | Read attendance | Secretarial Meeting: read |
 | PUT | `/api/v1/secretarial/meetings/{meeting_id}/attendance` | Record attendance | Secretarial Meeting: write |
 | POST | `/api/v1/secretarial/meetings/{meeting_id}/generate-pack` | Generate notice, minutes and attendance | Secretarial Meeting: create |
@@ -963,11 +1034,44 @@
 | POST | `/api/v1/secretarial/appointments/{appointment_id}/cease` | Close an appointment | Secretarial Person: write |
 | POST | `/api/v1/secretarial/appointments/{appointment_id}/document-bundle` | Generate every paper for an appointment | Secretarial Document: create |
 | GET | `/api/v1/secretarial/kyc-tracker` | Director KYC across the practice | Secretarial Person: read |
+| POST | `/api/v1/secretarial/persons/{person_id}/kyc-changes` | Record a change of a director's particulars | Secretarial Person: write |
+| POST | `/api/v1/secretarial/kyc-changes/{change_id}/filed` | Record the DIR-3 KYC Web filed for a change of particulars | Secretarial Person: write |
+| DELETE | `/api/v1/secretarial/kyc-changes/{change_id}` | Remove a change of particulars recorded by mistake | Secretarial Person: write |
 
 ## secretarial: practice
 
 | Method | Path | What it does | Permission |
 |---|---|---|---|
+| GET | `/api/v1/secretarial/tasks/{task_id}/time` | The time logged on a task | Secretarial Task: read |
+| POST | `/api/v1/secretarial/tasks/{task_id}/time` | Log your time on a task for one day | Secretarial Task: write |
+| DELETE | `/api/v1/secretarial/time-entries/{entry_id}` | Remove time you logged | Secretarial Task: write |
+| GET | `/api/v1/secretarial/time-summary` | Time logged in a period, by person and by client | Secretarial Task: read |
+| GET | `/api/v1/secretarial/fee-rates` | The firm's standard fee for each kind of task | Secretarial Task: read |
+| PUT | `/api/v1/secretarial/fee-rates` | Set the standard fee for a kind of task | Secretarial Task: write |
+| DELETE | `/api/v1/secretarial/fee-rates/{rate_id}` | Remove a standard fee | Secretarial Task: write |
+| GET | `/api/v1/secretarial/fees` | Fees, with the time behind each and the invoice it is on | Secretarial Task: read |
+| GET | `/api/v1/secretarial/fees/unbilled-work` | Finished tasks with no fee yet | Secretarial Task: read |
+| GET | `/api/v1/secretarial/fees/customer` | The customer to bill a client as, and why | Secretarial Task: read |
+| POST | `/api/v1/secretarial/fees` | Raise a fee for a client, from a finished task or on its own | Secretarial Task: write |
+| PATCH | `/api/v1/secretarial/fees/{fee_id}` | Change an unbilled fee | Secretarial Task: write |
+| POST | `/api/v1/secretarial/fees/{fee_id}/cancel` | Cancel an unbilled fee | Secretarial Task: write |
+| POST | `/api/v1/secretarial/fees/invoice` | Invoice fees for one customer as a draft Sales Invoice | Secretarial Task: write |
+| GET | `/api/v1/secretarial/client-requests/templates` | The standard request lists | Secretarial Entity: read |
+| GET | `/api/v1/secretarial/client-requests` | Request lists sent to clients, with how far each has got | Secretarial Entity: read |
+| GET | `/api/v1/secretarial/client-requests/files` | Files client requests have landed in an entity's records | Secretarial Entity: read |
+| POST | `/api/v1/secretarial/client-requests` | Start a request list, from a template or item by item | Secretarial Entity: write |
+| GET | `/api/v1/secretarial/client-requests/{request_id}` | One request list, item by item | Secretarial Entity: read |
+| PATCH | `/api/v1/secretarial/client-requests/{request_id}` | Change the title, message, due date or notes | Secretarial Entity: write |
+| POST | `/api/v1/secretarial/client-requests/{request_id}/items` | Ask for one more thing | Secretarial Entity: write |
+| DELETE | `/api/v1/secretarial/client-requests/{request_id}/items/{item_id}` | Take an unanswered item off the list | Secretarial Entity: write |
+| POST | `/api/v1/secretarial/client-requests/{request_id}/send` | Send the list to the client (or send a fresh link) | Secretarial Entity: write |
+| POST | `/api/v1/secretarial/client-requests/{request_id}/close` | Close the list; the link stops working | Secretarial Entity: write |
+| POST | `/api/v1/secretarial/client-requests/{request_id}/cancel` | Cancel the list; the link stops working | Secretarial Entity: write |
+| POST | `/api/v1/secretarial/client-requests/{request_id}/items/{item_id}/accept` | Accept a reply: it lands in the records | Secretarial Entity: write |
+| POST | `/api/v1/secretarial/client-requests/{request_id}/items/{item_id}/return` | Send a reply back, with the reason | Secretarial Entity: write |
+| POST | `/api/v1/secretarial/client-requests/{request_id}/items/{item_id}/waive` | No longer needed, with the reason | Secretarial Entity: write |
+| POST | `/api/v1/secretarial/client-requests/{request_id}/remind` | Remind the client now | Secretarial Entity: write |
+| GET | `/api/v1/secretarial/client-requests/{request_id}/reminders` | Reminders sent to the client for this list | Secretarial Entity: read |
 | GET | `/api/v1/secretarial/task-templates` | Checklist templates | Secretarial Task: read |
 | POST | `/api/v1/secretarial/tasks` | Create a task | Secretarial Task: create |
 | POST | `/api/v1/secretarial/compliance/items/{item_id}/task` | Start work on an obligation | Secretarial Task: create |
@@ -1005,6 +1109,12 @@
 | POST | `/api/v1/secretarial/registers/{slug}` | Add a register row | Secretarial Entity: read |
 | PATCH | `/api/v1/secretarial/registers/{slug}/{row_id}` | Update a register row | Secretarial Entity: read |
 | DELETE | `/api/v1/secretarial/registers/{slug}/{row_id}` | Delete a register row | Secretarial Entity: read |
+
+## secretarial: resolution library
+
+| Method | Path | What it does | Permission |
+|---|---|---|---|
+| GET | `/api/v1/secretarial/library` | Browse the resolution library | Secretarial Meeting: read |
 
 ## secretarial: workspace
 
@@ -1045,6 +1155,7 @@
 | POST | `/api/v1/quotations/preview` | Preview GST + totals for a draft (nothing is saved) | Quotation: create |
 | POST | `/api/v1/quotations/check-fulfillment` | Preview fulfillability + cost for draft quotation lines | Quotation: read |
 | POST | `/api/v1/quotations` | Create a Quotation (draft) | Quotation: create |
+| PUT | `/api/v1/quotations/{doc_id}` | Edit a draft Quotation | checks Write in the service, per document (draft_documents.load_editable_draft), so an if_owner grant covers the person's own drafts; a route-level check would refuse those grants |
 | GET | `/api/v1/quotations` | List Quotations | Quotation: read |
 | GET | `/api/v1/quotations/{quotation_id}` | Get a Quotation | Quotation: read |
 | POST | `/api/v1/quotations/{quotation_id}/check-fulfillment` | Check fulfillability + manufacturing cost for a Quotation | Quotation: read |
@@ -1058,6 +1169,7 @@
 | POST | `/api/v1/sales-orders/preview` | Preview GST + totals for a draft (nothing is saved) | Sales Order: create |
 | POST | `/api/v1/sales-orders/check-fulfillment` | Preview fulfillability + cost for draft lines (nothing saved) | Sales Order: read |
 | POST | `/api/v1/sales-orders` | Create a Sales Order (draft) | Sales Order: create |
+| PUT | `/api/v1/sales-orders/{doc_id}` | Edit a draft Sales Order | checks Write in the service, per document (draft_documents.load_editable_draft), so an if_owner grant covers the person's own drafts; a route-level check would refuse those grants |
 | GET | `/api/v1/sales-orders` | List Sales Orders | Sales Order: read |
 | GET | `/api/v1/sales-orders/{so_id}` | Get a Sales Order | Sales Order: read |
 | POST | `/api/v1/sales-orders/{so_id}/check-fulfillment` | Check fulfillability + manufacturing cost for a Sales Order | Sales Order: read |
@@ -1076,6 +1188,7 @@
 | Method | Path | What it does | Permission |
 |---|---|---|---|
 | POST | `/api/v1/delivery-notes` | Create a Delivery Note (draft) | Delivery Note: create |
+| PUT | `/api/v1/delivery-notes/{doc_id}` | Edit a draft Delivery Note | checks Write in the service, per document (draft_documents.load_editable_draft), so an if_owner grant covers the person's own drafts; a route-level check would refuse those grants |
 | GET | `/api/v1/delivery-notes` | List Delivery Notes | Delivery Note: read |
 | GET | `/api/v1/delivery-notes/{dn_id}` | Get a Delivery Note | Delivery Note: read |
 | POST | `/api/v1/delivery-notes/{dn_id}/submit` | Submit a Delivery Note | Delivery Note: submit |
@@ -1107,6 +1220,7 @@
 | Method | Path | What it does | Permission |
 |---|---|---|---|
 | POST | `/api/v1/material-requests` | Create a Material Request (draft) | Material Request: create |
+| PUT | `/api/v1/material-requests/{doc_id}` | Edit a draft Material Request | checks Write in the service, per document (draft_documents.load_editable_draft), so an if_owner grant covers the person's own drafts; a route-level check would refuse those grants |
 | GET | `/api/v1/material-requests` | List Material Requests | Material Request: read |
 | GET | `/api/v1/material-requests/{mr_id}` | Get a Material Request | Material Request: read |
 | POST | `/api/v1/material-requests/{mr_id}/submit` | Submit a Material Request | Material Request: submit |
@@ -1117,6 +1231,7 @@
 | Method | Path | What it does | Permission |
 |---|---|---|---|
 | POST | `/api/v1/purchase-receipts` | Create a Purchase Receipt (draft) | Purchase Receipt: create |
+| PUT | `/api/v1/purchase-receipts/{doc_id}` | Edit a draft Purchase Receipt | checks Write in the service, per document (draft_documents.load_editable_draft), so an if_owner grant covers the person's own drafts; a route-level check would refuse those grants |
 | GET | `/api/v1/purchase-receipts` | List Purchase Receipts | Purchase Receipt: read |
 | GET | `/api/v1/purchase-receipts/{pr_id}` | Get a Purchase Receipt | Purchase Receipt: read |
 | POST | `/api/v1/purchase-receipts/{pr_id}/submit` | Submit a Purchase Receipt | Purchase Receipt: submit |
@@ -1164,6 +1279,7 @@
 | Method | Path | What it does | Permission |
 |---|---|---|---|
 | POST | `/api/v1/stock-entries` | Create a Stock Entry (draft) | Stock Entry: create |
+| PUT | `/api/v1/stock-entries/{doc_id}` | Edit a draft Stock Entry | checks Write in the service, per document (draft_documents.load_editable_draft), so an if_owner grant covers the person's own drafts; a route-level check would refuse those grants |
 | GET | `/api/v1/stock-entries` | List Stock Entries | Stock Entry: read |
 | GET | `/api/v1/stock-entries/{entry_id}` | Get a Stock Entry | Stock Entry: read |
 | POST | `/api/v1/stock-entries/{entry_id}/submit` | Submit a Stock Entry | Stock Entry: submit |
@@ -1174,6 +1290,7 @@
 | Method | Path | What it does | Permission |
 |---|---|---|---|
 | POST | `/api/v1/stock-reconciliations` | Create a Stock Reconciliation (draft) | Stock Reconciliation: create |
+| PUT | `/api/v1/stock-reconciliations/{doc_id}` | Edit a draft Stock Reconciliation | checks Write in the service, per document (draft_documents.load_editable_draft), so an if_owner grant covers the person's own drafts; a route-level check would refuse those grants |
 | GET | `/api/v1/stock-reconciliations` | List Stock Reconciliations | Stock Reconciliation: read |
 | GET | `/api/v1/stock-reconciliations/{recon_id}` | Get a Stock Reconciliation | Stock Reconciliation: read |
 | POST | `/api/v1/stock-reconciliations/{recon_id}/submit` | Submit a Stock Reconciliation | Stock Reconciliation: submit |

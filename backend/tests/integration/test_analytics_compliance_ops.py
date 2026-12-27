@@ -112,6 +112,21 @@ async def test_statutory_calendar_lists_the_usual_deadlines_with_status(ctx):
     assert (t["deadlines"], t["overdue"], t["due_within_7_days"]) == (9, 4, 2)
 
 
+async def test_statutory_calendar_shows_returns_marked_filed(ctx):
+    client, _company, headers = ctx
+    for key, filed_on, ref in (("GSTR3B:2026-05", "2026-06-19", "AA270626123456"), ("GSTR1:2026-06", "2026-07-02", None)):
+        r = await client.post(f"{API}/compliance/filing-marks", json={"obligation_key": key, "filed_on": filed_on, "reference": ref},
+                              headers=headers)
+        assert r.status_code == 201, r.text
+    body = await run(client, headers, "statutory-calendar", as_of="2026-07-05", days_ahead=30, days_back=30)
+    by_key = {r["obligation_key"]: r for r in body["rows"] if r["obligation_key"]}
+    assert (by_key["GSTR3B:2026-05"]["status"], by_key["GSTR3B:2026-05"]["filed"]) == ("Filed", "19 Jun 2026 · AA270626123456")
+    assert (by_key["GSTR1:2026-06"]["status"], by_key["GSTR1:2026-06"]["filed"]) == ("Filed", "02 Jul 2026")
+    assert by_key["GSTR1:2026-05"]["status"] == "Overdue" and by_key["GSTR1:2026-05"]["filed"] is None
+    assert by_key["TDSRET:2026-Q1"]["due_date"] == "2026-07-31"
+    assert (body["totals"]["overdue"], body["totals"]["due_within_7_days"]) == (3, 1)   # 4 and 2 before the marks
+
+
 async def test_statutory_calendar_includes_unpaid_tds(ctx):
     client, _company, headers = ctx
     await _tds_book(ctx)   # 500 of August's TDS and 2,000 of September's are still unpaid

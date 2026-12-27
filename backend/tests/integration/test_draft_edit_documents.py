@@ -1,4 +1,5 @@
-"""Integration: PUT a draft order / delivery note / receipt / payment / journal in place."""
+"""Integration: PUT a draft quotation / order / delivery note / receipt / payment / journal /
+stock entry / material request / stock reconciliation in place."""
 
 import uuid
 
@@ -16,8 +17,43 @@ pytestmark = pytest.mark.asyncio
 DAY = "2026-05-02"
 
 
+def _qty(doc):
+    """Material requests and stock reconciliations carry no money total: their lines' quantity."""
+    return sum(float(i["qty"]) for i in doc["items"])
+
+
+def _total(doc, total):
+    return total(doc) if callable(total) else float(doc[total])
+
+
 async def _setup(kind, client, company, admin):
-    """-> (path, doctype, body(n), total_field) where body(n) scales the amount by n."""
+    """-> (path, doctype, body(n), total) where body(n) scales the amount by n; ``total`` is the
+    response field that scales with it, or a function of the response."""
+    if kind == "quotations":
+        cust = await customer(client, admin, "Acme Traders")
+        _wh, item = await stocked_item(client, admin, "PUMP", 50, 600, day="2026-05-01")
+        return ("quotations", "Quotation", lambda n: {
+            "customer_id": cust["id"], "posting_date": DAY, "valid_till": "2026-05-30",
+            "items": [{"item_id": item["id"], "qty": str(n), "rate": "800"}]},
+            "grand_total")
+    if kind == "stock-entries":
+        wh, item = await stocked_item(client, admin, "PUMP", 50, 600, day="2026-05-01")
+        return ("stock-entries", "Stock Entry", lambda n: {
+            "purpose": "Material Receipt", "posting_date": DAY, "to_warehouse_id": wh["id"],
+            "items": [{"item_id": item["id"], "qty": str(n), "basic_rate": "600"}]},
+            "total_amount")
+    if kind == "material-requests":
+        wh, item = await stocked_item(client, admin, "CEMENT", 1, 300, day="2026-05-01")
+        return ("material-requests", "Material Request", lambda n: {
+            "material_request_type": "Purchase", "posting_date": DAY, "schedule_date": "2026-05-20",
+            "items": [{"item_id": item["id"], "qty": str(n), "warehouse_id": wh["id"]}]},
+            _qty)
+    if kind == "stock-reconciliations":
+        wh, item = await stocked_item(client, admin, "PUMP", 50, 600, day="2026-05-01")
+        return ("stock-reconciliations", "Stock Reconciliation", lambda n: {
+            "purpose": "Stock Reconciliation", "posting_date": DAY,
+            "items": [{"item_id": item["id"], "warehouse_id": wh["id"], "qty": str(10 * n), "valuation_rate": "600"}]},
+            _qty)
     if kind == "sales-orders":
         cust = await customer(client, admin, "Acme Traders")
         wh, item = await stocked_item(client, admin, "PUMP", 50, 600, day="2026-05-01")
@@ -61,8 +97,8 @@ async def _setup(kind, client, company, admin):
         "total_debit")
 
 
-KINDS = ["sales-orders", "purchase-orders", "delivery-notes", "purchase-receipts",
-         "payment-entries", "journal-entries"]
+KINDS = ["quotations", "sales-orders", "purchase-orders", "delivery-notes", "purchase-receipts",
+         "payment-entries", "journal-entries", "stock-entries", "material-requests", "stock-reconciliations"]
 
 
 async def _make(client, admin, path, body):
@@ -86,10 +122,10 @@ async def test_edit_keeps_identity_and_recomputes(ctx, kind):
     assert r.status_code == 200, r.text
     edited = r.json()
     assert edited["id"] == draft["id"] and edited["name"] == draft["name"]
-    assert float(edited[total]) == pytest.approx(float(draft[total]) * 5 / 2)
+    assert _total(edited, total) == pytest.approx(_total(draft, total) * 5 / 2)
     assert edited["docstatus"] == 0
     got = await client.get(f"{API}/{path}/{draft['id']}", headers=admin)
-    assert float(got.json()[total]) == float(edited[total])
+    assert _total(got.json(), total) == _total(edited, total)
     async with tenant_session(company["id"]) as db:
         kept = await db.scalar(select(func.count()).select_from(Attachment).where(
             Attachment.reference_id == uuid.UUID(draft["id"])))
@@ -148,4 +184,22 @@ async def test_editing_a_sales_order_does_not_use_up_a_coupon_twice(ctx):
     assert r.status_code == 200, r.text
     async with tenant_session(company["id"]) as db:
         used = await db.scalar(select(CouponCode.used).where(CouponCode.coupon_code == "SAVE10"))
+    assert used == 1
+
+
+async def test_editing_a_quotation_does_not_use_up_a_coupon_twice(ctx):
+    client, company, admin = ctx
+    path, doctype, body, total = await _setup("quotations", client, company, admin)
+    from app.models.selling import CouponCode
+
+    async with tenant_session(company["id"]) as db:
+        db.add(CouponCode(company_id=uuid.UUID(company["id"]), coupon_code="QUOTE10",
+                          discount_percentage=10, maximum_use=5))
+        await db.commit()
+    draft = await _make(client, admin, path, {**body(2), "coupon_code": "QUOTE10"})
+    r = await client.put(f"{API}/{path}/{draft['id']}", json={**body(3), "coupon_code": "QUOTE10"}, headers=admin)
+    assert r.status_code == 200, r.text
+    assert float(r.json()["discount_amount"]) > 0  # the coupon still applies after the edit
+    async with tenant_session(company["id"]) as db:
+        used = await db.scalar(select(CouponCode.used).where(CouponCode.coupon_code == "QUOTE10"))
     assert used == 1

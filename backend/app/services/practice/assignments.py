@@ -219,6 +219,29 @@ async def set_client_team(
                     data_after={"user_ids": sorted(str(u) for u in wanted),
                                 "members": {str(u): lv for u, lv in sorted(wanted.items(), key=str)}})
     await db.commit()
+    await _alert_team_change(db, client, firm_id, added=[u for u in wanted if u not in before],
+                             removed=len([u for u in before if u not in wanted]), actor=actor)
+
+
+async def _alert_team_change(db: AsyncSession, client: PracticeClient, firm_id: uuid.UUID, *,
+                             added: list[uuid.UUID], removed: int, actor: CurrentUser) -> None:
+    """Reminders plan §5.6: tell new team members, and the business's owners when the practice
+    changed who works on their books (only for a business that appointed the practice)."""
+    from app.models.core import Company  # noqa: PLC0415
+    from app.services.reminders import alerts  # noqa: PLC0415
+
+    if not added and not removed:
+        return
+    try:
+        firm = await db.get(Company, firm_id)
+        client_company = client.books_company_id if client.engagement_id else None
+        await alerts.added_to_client_team(
+            client_company or client.id, client.client_name, [u for u in added if u != actor.id], firm_id,
+            firm.company_name if firm else "Your practice", removed=removed if client_company else 0,
+            notify_business=client_company is not None,
+        )
+    except Exception:  # noqa: BLE001 - an alert never fails the change
+        pass
 
 
 async def remove_from_all_clients(

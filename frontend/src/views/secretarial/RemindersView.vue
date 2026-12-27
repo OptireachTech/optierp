@@ -154,6 +154,14 @@ watch(() => store.entityId, load);
         it is due, and keeps chasing staff while it is overdue. Staff get one digest a day; the client's
         address gets one email per filing. This page shows who is told, when, and what has gone out.
       </p>
+      <p class="mt-2 max-w-3xl rounded border border-blue-200 bg-blue-50 p-2 text-sm text-blue-900" data-testid="reminders-moved-note">
+        Staff now hear about filings under Notifications (the bell), and by email right away or in their daily
+        summary as each person chooses in
+        <RouterLink to="/notifications/settings?type=cosec.filing_due" class="underline">My reminders</RouterLink>.
+        Which reminders are compulsory for a role is set in
+        <RouterLink to="/settings/reminders" class="underline">Settings → Reminders</RouterLink>.
+        The client's emails below are unchanged.
+      </p>
     </div>
 
     <p v-if="error" class="mb-3 rounded border border-red-200 bg-red-50 p-3 text-sm text-red-800">{{ error.detail }}</p>

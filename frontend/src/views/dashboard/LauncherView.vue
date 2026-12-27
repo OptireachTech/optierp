@@ -7,6 +7,7 @@ import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { api } from "@/api/client";
 import { brand } from "@/brand";
+import NotificationBell from "@/components/notifications/NotificationBell.vue";
 import HomeCards from "@/views/dashboard/HomeCards.vue";
 import type { PracticeClient } from "@/types/practice";
 import { useAccessStore } from "@/stores/access";
@@ -123,6 +124,7 @@ async function logout(): Promise<void> {
         </span>
       </div>
       <div class="flex items-center gap-3 text-sm text-gray-500">
+        <NotificationBell align="right" />
         <span class="truncate">{{ auth.email }}</span>
         <RouterLink to="/change-password" class="hover:text-primary hover:underline">Change password</RouterLink>
         <button class="font-medium text-primary hover:underline" @click="logout">Sign out</button>
