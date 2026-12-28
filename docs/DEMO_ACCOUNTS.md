@@ -176,9 +176,7 @@ These are on the database but are not demo logins. Do not use them in a demo.
 - Leftovers of automated test runs, with throw-away passwords: `owner<number>@gupta.in`,
   `acct<number>@gupta.in`, `partner<number>@kapoor.in`, `article<number>@kapoor.in`,
   `cs<number>@iyer.in`, and similar addresses at `sharma.in`, `nairfresh.in`, `rao.in`, `verma.in`
-  and `importcheck.in`; `signup-<kind>-<number>@demo-erp.com`; two disabled clerks; and
-  `mita@mobilecheck.in` (Mobile Check Traders), a browser check of the sign-up form that reached this
-  database by mistake on 2026-12-28, disabled the same day.
+  and `importcheck.in`; `signup-<kind>-<number>@demo-erp.com`; two disabled clerks.
 - `system@optireach.internal`: the scheduled-jobs actor. Disabled; nobody can sign in as it.
 - Personal accounts of real people. They are left out of this page on purpose.
 
