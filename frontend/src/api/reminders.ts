@@ -195,7 +195,9 @@ export interface MyReminders {
     digest: { enabled: boolean; time: string };
     time_zone: string;
     quiet_hours?: { from: string; to: string };
-    mobile?: { number: string | null; verified: boolean; opted_in: boolean };
+    /** ``codes``: how a confirmation code reaches the person: "simulated" (shown on screen,
+     *  development only), "whatsapp", or null (none can be sent). */
+    mobile?: { number: string | null; verified: boolean; opted_in: boolean; codes: string | null };
   };
   categories: { key: string; label: string; enabled_count: number; total: number }[];
   types: ReminderTypeOut[];
@@ -232,6 +234,23 @@ export async function resetType(key: string, params: { for: string; company_id?:
 
 export async function updateGeneral(body: Record<string, unknown>): Promise<MyReminders["general"]> {
   return (await api.put<MyReminders["general"]>("/me/reminders/general", body)).data;
+}
+
+export interface MobileOut {
+  number: string | null;
+  verified: boolean;
+  code_sent: boolean;
+  note: string | null;
+  /** Development simulation only: the code itself, because no message is sent. */
+  simulated_code: string | null;
+}
+
+export async function saveMobile(mobile: string): Promise<MobileOut> {
+  return (await api.put<MobileOut>("/me/mobile", { mobile })).data;
+}
+
+export async function confirmMobile(code: string): Promise<MobileOut> {
+  return (await api.post<MobileOut>("/me/mobile/verify", { code })).data;
 }
 
 export async function listMutes(): Promise<Mute[]> {

@@ -13,6 +13,30 @@ class LoginRequest(BaseModel):
     company_id: uuid.UUID | None = None  # defaults to the user's default company
 
 
+class OtpRequestIn(BaseModel):
+    """``POST /auth/otp/request``. An Indian 10-digit number gets +91; others need their country code."""
+
+    mobile: str = pii_field(min_length=10, max_length=20)
+
+
+class OtpRequestOut(BaseModel):
+    mobile: str = pii_field()  # as understood, e.g. +919812345678
+    channel: str  # simulated | whatsapp
+    expires_in: int  # seconds the code is good for
+    resend_after: int  # seconds before another code may be asked for this number
+    simulated: bool
+    # Development simulation only: the code, for the app to show, because no message is sent. Null
+    # when codes really go out, and null in simulation when no account has this number confirmed.
+    simulated_code: str | None = None
+    message: str
+
+
+class OtpVerifyIn(BaseModel):
+    mobile: str = pii_field(min_length=10, max_length=20)
+    code: str = Field(min_length=4, max_length=8)
+    company_id: uuid.UUID | None = None  # defaults to the user's default company, as for /login
+
+
 class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"

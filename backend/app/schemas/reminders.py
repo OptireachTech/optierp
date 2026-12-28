@@ -77,6 +77,9 @@ class MobileOut(BaseModel):
     verified: bool
     code_sent: bool
     note: str | None = None
+    # Development simulation only (OTP_DELIVERY=simulated): the code itself, for the app to show,
+    # because no message is sent. Always null when codes really go out.
+    simulated_code: str | None = None
 
 
 class CompanyReminderSettingsIn(BaseModel):

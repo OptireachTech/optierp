@@ -3,13 +3,14 @@
 > **Audience:** the developer building the OptiReach ERP mobile front end. **Status:** written
 > 2026-12-09 against `main` with the access-management work (migrations up to 0133) in place; the
 > session (§4.2), the mobile endpoints (§4.5.1) and the gap list (§5.4) were brought up to date on
-> 2026-12-27 (migration head `0154_reminders`). What is built and what is still open for the mobile
+> 2026-12-27, and sign-in by mobile number (§3.1, §4.2) added on 2026-12-28 (migration head
+> `0155_mobile_sign_in`). What is built and what is still open for the mobile
 > app is tracked in [MOBILE_BACKEND_REQUIREMENTS_STATUS.md](MOBILE_BACKEND_REQUIREMENTS_STATUS.md). The
 > backend is the authority: where this guide and the code disagree, the code wins. Two appendices are
 > **generated from the code** and must be regenerated, not hand-edited
 > (`cd backend && python -m scripts.export_mobile_reference`):
 > [MOBILE_PERMISSION_MATRIX.md](MOBILE_PERMISSION_MATRIX.md) (every role × document type × action) and
-> [MOBILE_API_REFERENCE_INDEX.md](MOBILE_API_REFERENCE_INDEX.md) (all 882 API operations with the
+> [MOBILE_API_REFERENCE_INDEX.md](MOBILE_API_REFERENCE_INDEX.md) (all 884 API operations with the
 > permission each checks). Background reading: [USER_AND_ACCESS_MANAGEMENT_PLAN.md](USER_AND_ACCESS_MANAGEMENT_PLAN.md),
 > [CA_CS_ADVISOR_CONSENT_PLAN.md](CA_CS_ADVISOR_CONSENT_PLAN.md), [PRD_BACKEND_API.md](PRD_BACKEND_API.md).
 
@@ -454,6 +455,37 @@ Failures: wrong credentials → 401; 5 failures for one email in 15 minutes → 
 with "try again in up to 15 minutes"; do not retry automatically); 10 login/refresh calls per minute per IP → 429
 `ERR_RATE_LIMITED`.
 
+#### Login with a mobile number and a one-time code (built 2026-12-28, codes simulated for now)
+
+The number must first be confirmed on the account, once, while signed in:
+
+1. `PUT /me/mobile {"mobile": "98123 45678"}` → a 6-digit code goes to the number.
+2. `POST /me/mobile/verify {"code": "…"}` → `verified: true`.
+
+Then, on the sign-in screen:
+
+1. `POST /auth/otp/request {"mobile": "98123 45678"}` → `{mobile, channel, expires_in, resend_after,
+   simulated, simulated_code, message}`.
+2. `POST /auth/otp/verify {"mobile": "…", "code": "…", "company_id?"}` → the same `TokenResponse` as
+   `/auth/login` (send `X-Client: mobile` and `X-Device-Id` as for login). Then continue as after a
+   password login (step 2 above).
+
+**Simulation (now).** No SMS or WhatsApp provider is connected yet, so on a development server
+(`OTP_DELIVERY=simulated`) nothing is sent: `simulated` is `true` and the code is in `simulated_code`
+(in both `/auth/otp/request` and `PUT /me/mobile`). Show it on screen with a Copy button, and let the
+person paste it into the code box. When real sending is switched on, `simulated` is `false`,
+`simulated_code` is always `null` and the code arrives by message; nothing else changes, so build the
+code box exactly as it will be, and show the simulated code only when `simulated_code` is not null.
+In simulation, a number that no active account has confirmed gets `simulated_code: null` and a message
+saying so; outside simulation the answer is the same for every number.
+
+Rules: 6 digits; lasts `expires_in` seconds (300); 3 wrong tries end the code; asking again replaces it,
+at most once every `resend_after` seconds (60) and 5 times an hour per number (429 `ERR_RATE_LIMITED`).
+A wrong or expired code is 401 with the same message every time; 5 failures for one number lock it like an
+email. 409 `ERR_OTP_OFF` means codes cannot be sent on this server: offer email and password. Numbers
+without a country code are taken as Indian (+91). Confirming a number that another account had confirmed
+moves it to the person confirming it now.
+
 #### Password and session
 
 | Action | Flow |
@@ -666,7 +698,7 @@ Each journey lists the home dashboard, tabs, main tasks and what the role must *
 | Format | JSON; UUID ids; `snake_case` fields; dates `YYYY-MM-DD`; timestamps ISO-8601 UTC |
 | Liveness | `GET /health` → `{"status":"ok"}` |
 | Tracing | Every response has `X-Trace-Id`; include it in bug reports |
-| Full endpoint list | [MOBILE_API_REFERENCE_INDEX.md](MOBILE_API_REFERENCE_INDEX.md) (882 operations, with permissions); request and response bodies in [openapi.json](openapi.json) |
+| Full endpoint list | [MOBILE_API_REFERENCE_INDEX.md](MOBILE_API_REFERENCE_INDEX.md) (884 operations, with permissions); request and response bodies in [openapi.json](openapi.json) |
 
 ### 4.2 Authentication
 
@@ -715,6 +747,8 @@ each role name once.
 | GET | `/auth/signup-options` | — | `{open, code_required}` |
 | POST | `/auth/signup` | `SignupIn` | creates org + owner, signs in (201) |
 | POST | `/auth/login` | `{email, password, company_id?}` | rate-limited; lockout after 5 failures/15 min |
+| POST | `/auth/otp/request` | `{mobile}` | sign in by mobile number: sends a code (in simulation returns it as `simulated_code`); 409 `ERR_OTP_OFF` when codes are off |
+| POST | `/auth/otp/verify` | `{mobile, code, company_id?}` | same answer as `/auth/login`; wrong or expired code 401 |
 | POST | `/auth/refresh` | mobile: `{refresh_token}` (browser: cookie) | rotates; returns a token for the **default** company: switch back if you were elsewhere (the web client does this) |
 | POST | `/auth/switch-company` | `{company_id, refresh_token?}` | 403 if no role there; mobile gets a new `refresh_token` |
 | POST | `/auth/change-password` | `{current_password, new_password}` | revokes other sessions |
@@ -980,6 +1014,7 @@ Built after this guide was first written. Shapes and examples are in the linked 
 | Phone registration | `POST /devices`, `DELETE /devices?token=` | signed in | push sending is not switched on yet |
 | Alerts | `GET /notifications`, `/unread-count`, `/companies`, `POST /notifications/{id}/read`, `/unread`, `/snooze`, `/mute`, `/read-all`, `GET /notifications/{id}/group`, `/why` | signed in (own alerts) | [REMINDERS_AND_NOTIFICATIONS_PLAN.md](REMINDERS_AND_NOTIFICATIONS_PLAN.md) §9 |
 | My reminder settings | `GET /me/reminders`, `PUT/DELETE /me/reminders/types/{key}`, `PUT /me/reminders/general`, mutes, `PUT /me/mobile`, `POST /me/mobile/verify` | signed in | same, §9.4 |
+| Sign in by mobile number | `POST /auth/otp/request`, `POST /auth/otp/verify`; confirm the number first with `PUT /me/mobile`, `POST /me/mobile/verify` | public (the number must be confirmed on an active account) | §3.1 "Login with a mobile number"; codes are simulated (shown on screen) until a provider is chosen |
 | Returns filed | `GET /compliance/returns-filed`, `POST /compliance/filing-marks`, `DELETE /compliance/filing-marks/{id}` | GST / TDS Return: submit or write | marks a GST or TDS return filed; stops its reminders and its "overdue" on Home |
 
 ### 4.6 Role-based API access

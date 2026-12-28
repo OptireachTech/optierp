@@ -1,6 +1,6 @@
 # Mobile app: API endpoint index (generated)
 
-> **Generated** 2026-12-27 by `backend/scripts/export_mobile_reference.py` from the running FastAPI app (882 operations). Do not edit by hand: rerun the script. Request and response bodies are in the live OpenAPI document (`/openapi.json`, `/docs`). Conventions, auth and errors: [MOBILE_APP_DEVELOPER_GUIDE.md](MOBILE_APP_DEVELOPER_GUIDE.md) §4.
+> **Generated** 2026-12-28 by `backend/scripts/export_mobile_reference.py` from the running FastAPI app (884 operations). Do not edit by hand: rerun the script. Request and response bodies are in the live OpenAPI document (`/openapi.json`, `/docs`). Conventions, auth and errors: [MOBILE_APP_DEVELOPER_GUIDE.md](MOBILE_APP_DEVELOPER_GUIDE.md) §4.
 
 **Permission** is what the server checks before the handler runs, as `Document type: action`. `A or B` means either is enough. An owner (System Manager) passes every document-type check.
 
@@ -267,6 +267,8 @@
 | GET | `/api/v1/auth/signup-options` | Whether self sign-up is open | public (no sign-in) |
 | POST | `/api/v1/auth/signup` | Create an organisation and sign in | public (no sign-in) |
 | POST | `/api/v1/auth/login` | Log in with email and password | public (no sign-in) |
+| POST | `/api/v1/auth/otp/request` | Sign in by mobile number: ask for a code | public (no sign-in) |
+| POST | `/api/v1/auth/otp/verify` | Sign in by mobile number: enter the code | public (no sign-in) |
 | POST | `/api/v1/auth/refresh` | Refresh the access token | public (no sign-in) |
 | POST | `/api/v1/auth/change-password` | Change your own password | any signed-in user |
 | POST | `/api/v1/auth/logout` | Log out | any signed-in user |
@@ -691,7 +693,7 @@
 | PUT | `/api/v1/me/reminders/types/{key}` | Change one reminder type | any signed-in user |
 | DELETE | `/api/v1/me/reminders/types/{key}` | Back to the default (or to my all-companies setting) | any signed-in user |
 | PUT | `/api/v1/me/reminders/general` | Pause, daily summary, time zone, quiet hours | any signed-in user |
-| PUT | `/api/v1/me/mobile` | Save my mobile number | any signed-in user |
+| PUT | `/api/v1/me/mobile` | Save my mobile number and send a code to confirm it | any signed-in user |
 | POST | `/api/v1/me/mobile/verify` | Confirm my mobile number with the code sent | any signed-in user |
 | GET | `/api/v1/me/reminders/mutes` | Records I stopped reminders about | any signed-in user |
 | DELETE | `/api/v1/me/reminders/mutes/{mute_id}` | Start reminding me again | any signed-in user |

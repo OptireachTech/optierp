@@ -198,6 +198,27 @@ async def rate_limit_refresh(request: Request) -> None:
     )
 
 
+async def rate_limit_otp_request(request: Request) -> None:
+    """Asking for a sign-in code: the login budget, per IP (and device), counted separately."""
+    settings = get_settings()
+    await _check(
+        "otp_request", _login_key(request), settings.auth_rate_limit_attempts, settings.auth_rate_limit_window_seconds
+    )
+
+
+async def rate_limit_otp_number(number: str) -> None:
+    """Per mobile number, whoever asks: one code a minute and a few an hour, so nobody can flood a
+    person's phone (or our bill). Counted the same for numbers with and without an account."""
+    settings = get_settings()
+    if not settings.auth_rate_limit_enabled:
+        return
+    key = hashlib.sha256(number.encode("utf-8")).hexdigest()[:32]
+    if await _incr(f"rate_limit:otp_number:{key}", settings.otp_resend_seconds, "otp_number") > 1:
+        raise RateLimitedError(f"A code was just sent to this number. Ask again in {settings.otp_resend_seconds} seconds.")
+    if await _incr(f"rate_limit:otp_number_hour:{key}", 3600, "otp_number") > settings.otp_codes_per_number_per_hour:
+        raise RateLimitedError("Too many codes for this number. Try again in an hour.")
+
+
 async def rate_limit_attachment_download(user_id: str) -> None:
     settings = get_settings()
     await _check(

@@ -6,13 +6,16 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import {
+  confirmMobile,
   errorText,
   listMutes,
   myReminders,
   resetType,
+  saveMobile,
   unmute,
   updateGeneral,
   updateType,
+  type MobileOut,
   type Mute,
   type MyReminders,
   type ReminderTypeOut,
@@ -53,6 +56,12 @@ const byCategory = computed(() => {
 const pausedUntil = ref<string>("");
 const digestEnabled = ref(true);
 const digestTime = ref("09:00");
+// My mobile number: to sign in with a code, and for WhatsApp. In development simulation the code is
+// shown here instead of being sent.
+const mobileInput = ref("");
+const mobileCode = ref("");
+const mobileSent = ref<MobileOut | null>(null);
+const mobileBusy = ref(false);
 
 async function load(): Promise<void> {
   loading.value = true;
@@ -62,6 +71,7 @@ async function load(): Promise<void> {
     pausedUntil.value = data.value.general.paused_until ?? "";
     digestEnabled.value = data.value.general.digest.enabled;
     digestTime.value = data.value.general.digest.time;
+    mobileInput.value = data.value.general.mobile?.number ?? "";
     mutes.value = await listMutes();
   } catch (e) {
     error.value = errorText(e);
@@ -157,6 +167,43 @@ async function saveGeneral(extra: Record<string, unknown>): Promise<void> {
   }
 }
 
+async function sendMobileCode(): Promise<void> {
+  mobileBusy.value = true;
+  error.value = null;
+  try {
+    mobileSent.value = await saveMobile(mobileInput.value);
+    mobileCode.value = "";
+    if (data.value?.general.mobile) {
+      data.value.general.mobile.number = mobileSent.value.number;
+      data.value.general.mobile.verified = mobileSent.value.verified;
+    }
+    mobileInput.value = mobileSent.value.number ?? mobileInput.value;
+  } catch (e) {
+    error.value = errorText(e);
+  } finally {
+    mobileBusy.value = false;
+  }
+}
+
+async function confirmMobileCode(): Promise<void> {
+  mobileBusy.value = true;
+  error.value = null;
+  try {
+    const out = await confirmMobile(mobileCode.value);
+    if (data.value?.general.mobile) {
+      data.value.general.mobile.number = out.number;
+      data.value.general.mobile.verified = out.verified;
+    }
+    mobileSent.value = null;
+    mobileCode.value = "";
+    flash("Number confirmed");
+  } catch (e) {
+    error.value = errorText(e);
+  } finally {
+    mobileBusy.value = false;
+  }
+}
+
 async function doUnmute(m: Mute): Promise<void> {
   try {
     await unmute(m.id);
@@ -212,6 +259,38 @@ onMounted(load);
                    @change="saveGeneral({ digest: { time: digestTime } })" />
             <span class="text-xs text-gray-500">{{ data.general.time_zone }}</span>
           </div>
+        </div>
+        <div v-if="data.general.mobile" class="rounded-lg border border-gray-200 bg-white p-4 shadow-sm md:col-span-2" data-testid="mobile-card">
+          <div class="flex flex-wrap items-baseline justify-between gap-2">
+            <p class="text-xs font-semibold uppercase text-gray-400">My mobile number</p>
+            <span v-if="data.general.mobile.verified" class="rounded bg-green-50 px-2 py-0.5 text-xs text-green-700" data-testid="mobile-confirmed">
+              Confirmed: {{ data.general.mobile.number }}
+            </span>
+            <span v-else-if="data.general.mobile.number" class="rounded bg-gray-100 px-2 py-0.5 text-xs text-gray-600">Not confirmed yet</span>
+          </div>
+          <p class="mt-1 text-xs text-gray-500">
+            Lets you sign in with a code instead of your password{{ data.channels.some((c) => c.key === "whatsapp") ? ", and get reminders on WhatsApp" : "" }}.
+          </p>
+          <div class="mt-2 flex flex-wrap items-center gap-2 text-sm">
+            <input v-model="mobileInput" type="tel" placeholder="98123 45678" class="rounded border border-gray-300 px-2 py-1" data-testid="mobile-input" />
+            <button class="rounded bg-gray-800 px-3 py-1 text-white disabled:opacity-50" :disabled="mobileBusy || !mobileInput.trim() || !data.general.mobile.codes" data-testid="mobile-send" @click="sendMobileCode">
+              {{ data.general.mobile.verified && mobileInput === data.general.mobile.number ? "Confirm again" : "Send code" }}
+            </button>
+            <span v-if="!data.general.mobile.codes" class="text-xs text-gray-500">Codes cannot be sent yet.</span>
+          </div>
+          <div v-if="mobileSent?.code_sent" class="mt-3 space-y-2">
+            <p v-if="mobileSent.simulated_code" class="rounded border border-amber-200 bg-amber-50 p-2 text-sm text-amber-900" data-testid="mobile-simulated-code">
+              Simulation: no message was sent. Your code is
+              <span class="ml-1 font-mono text-lg font-semibold tracking-widest">{{ mobileSent.simulated_code }}</span>
+            </p>
+            <div class="flex items-center gap-2 text-sm">
+              <input v-model="mobileCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6-digit code"
+                     class="w-32 rounded border border-gray-300 px-2 py-1 font-mono tracking-widest" data-testid="mobile-code" />
+              <button class="rounded bg-primary px-3 py-1 text-white disabled:opacity-50" :disabled="mobileBusy || mobileCode.trim().length < 6"
+                      data-testid="mobile-confirm" @click="confirmMobileCode">Confirm</button>
+            </div>
+          </div>
+          <p v-else-if="mobileSent?.note" class="mt-2 text-xs text-gray-500">{{ mobileSent.note }}</p>
         </div>
       </div>
 

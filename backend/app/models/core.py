@@ -108,6 +108,10 @@ class User(Base, DocumentMixin):
     is granted through role assignments (user_role.company_id)."""
 
     __tablename__ = "users"
+    __table_args__ = (
+        # A confirmed mobile number belongs to one person: it signs them in (migration 0155).
+        Index("uq_users_verified_mobile", "mobile", unique=True, postgresql_where=text("mobile_verified_at IS NOT NULL")),
+    )
 
     email: Mapped[str] = mapped_column(String(140), unique=True, nullable=False, index=True)
     first_name: Mapped[str] = mapped_column(String(140), nullable=False)
@@ -132,6 +136,9 @@ class User(Base, DocumentMixin):
     # code; the number waiting for its code is in reminder_user_settings.pending_mobile.
     mobile: Mapped[str | None] = mapped_column(String(20))
     mobile_verified_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
+    # How the number was confirmed: "simulated" (no message went; development only), "whatsapp", later
+    # "sms". A number confirmed in simulation is not trusted once real codes are on (migration 0155).
+    mobile_verified_via: Mapped[str | None] = mapped_column(String(20))
 
     # user_roles also carries owner/modified_by FKs to users — name the join column
     roles: Mapped[list["UserRole"]] = relationship(
@@ -223,6 +230,36 @@ class RefreshToken(Base):
     revoked_reason: Mapped[str | None] = mapped_column(String(30))
     # The jti of the token this one was rotated into, when revoked_reason == "rotated".
     replaced_by_jti: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+
+
+class AuthOtpCode(Base):
+    """A one-time code sent to a mobile number to sign in (migration 0155). Only the code's keyed
+    hash is kept. Rows exist only for numbers that belong to someone; the API answers the same either
+    way. Not company-scoped: it is used before there is a session."""
+
+    __tablename__ = "auth_otp_codes"
+    __table_args__ = (Index("ix_auth_otp_codes_phone_creation", "phone", "creation"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, server_default=text("gen_random_uuid()")
+    )
+    creation: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=False, server_default=text("now()")
+    )
+    phone: Mapped[str] = mapped_column(String(20), nullable=False)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    purpose: Mapped[str] = mapped_column(String(20), nullable=False, server_default=text("'sign_in'"))
+    code_hash: Mapped[str] = mapped_column(String(128), nullable=False)
+    channel: Mapped[str] = mapped_column(String(20), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), nullable=False)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    # Set when the code was used, replaced by a newer one, or ran out of attempts.
+    closed_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
+    closed_reason: Mapped[str | None] = mapped_column(String(20))  # used | replaced | attempts
+    request_ip: Mapped[str | None] = mapped_column(String(64))
+    device_id: Mapped[str | None] = mapped_column(String(64))
 
 
 class RolePermission(Base, DocumentMixin):

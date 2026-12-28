@@ -138,6 +138,90 @@
     }
    }
   },
+  "/api/v1/auth/otp/request": {
+   "post": {
+    "tags": [
+     "auth"
+    ],
+    "summary": "Sign in by mobile number: ask for a code",
+    "description": "Public. Sends a 6-digit code to a mobile number that is confirmed on an account (`PUT /me/mobile`). The code lasts `expires_in` seconds and allows 3 tries; asking again replaces it, at most one a minute and 5 an hour per number. Outside simulation the answer is the same whether or not the number has an account. While `OTP_DELIVERY` is `simulated` (development only) no message is sent and the code is returned in `simulated_code`, so the app can show it and the person copies it in. When real sending is switched on, `simulated_code` is always null and nothing else changes. 409 `ERR_OTP_OFF` when codes cannot be sent at all.",
+    "operationId": "otp_request_api_v1_auth_otp_request_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/OtpRequestIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/OtpRequestOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/auth/otp/verify": {
+   "post": {
+    "tags": [
+     "auth"
+    ],
+    "summary": "Sign in by mobile number: enter the code",
+    "description": "Public. Same answer as `/login`, including `X-Client: mobile` (refresh token in the body, no cookie). A wrong or expired code is 401 with the same message every time; five failures for one number lock it for the lockout window, as for an email. While `OTP_DELIVERY` is `simulated` (development only) no message is sent and the code is returned in `simulated_code`, so the app can show it and the person copies it in. When real sending is switched on, `simulated_code` is always null and nothing else changes. 409 `ERR_OTP_OFF` when codes cannot be sent at all.",
+    "operationId": "otp_verify_api_v1_auth_otp_verify_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/OtpVerifyIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TokenResponse"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/v1/auth/refresh": {
    "post": {
     "tags": [
@@ -1797,8 +1881,8 @@
     "tags": [
      "mobile: reminders"
     ],
-    "summary": "Save my mobile number",
-    "description": "Needed only for WhatsApp. While WhatsApp is switched off the number is saved unconfirmed and no code is sent.",
+    "summary": "Save my mobile number and send a code to confirm it",
+    "description": "For signing in by mobile number and for WhatsApp. A 6-digit code goes to the number; confirm it with `/me/mobile/verify`. In development simulation (`OTP_DELIVERY=simulated`) nothing is sent and the code comes back in `simulated_code` to be shown on screen. With no way to send codes the number is saved unconfirmed. Confirming a number another account had confirmed moves it to this one.",
     "operationId": "put_mobile_api_v1_me_mobile_put",
     "requestBody": {
      "content": {
@@ -1845,7 +1929,7 @@
      "mobile: reminders"
     ],
     "summary": "Confirm my mobile number with the code sent",
-    "description": "409 ERR_WHATSAPP_OFF while WhatsApp is switched off.",
+    "description": "409 ERR_WHATSAPP_OFF when codes cannot be sent (no WhatsApp and no simulation).",
     "operationId": "verify_mobile_api_v1_me_mobile_verify_post",
     "requestBody": {
      "content": {
@@ -85530,6 +85614,17 @@
        }
       ],
       "title": "Note"
+     },
+     "simulated_code": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Simulated Code"
      }
     },
     "type": "object",
@@ -87437,6 +87532,108 @@
      "is_practice"
     ],
     "title": "OrganisationOut"
+   },
+   "OtpRequestIn": {
+    "properties": {
+     "mobile": {
+      "type": "string",
+      "maxLength": 20,
+      "minLength": 10,
+      "title": "Mobile",
+      "sensitivity": "pii"
+     }
+    },
+    "type": "object",
+    "required": [
+     "mobile"
+    ],
+    "title": "OtpRequestIn",
+    "description": "``POST /auth/otp/request``. An Indian 10-digit number gets +91; others need their country code."
+   },
+   "OtpRequestOut": {
+    "properties": {
+     "mobile": {
+      "type": "string",
+      "title": "Mobile",
+      "sensitivity": "pii"
+     },
+     "channel": {
+      "type": "string",
+      "title": "Channel"
+     },
+     "expires_in": {
+      "type": "integer",
+      "title": "Expires In"
+     },
+     "resend_after": {
+      "type": "integer",
+      "title": "Resend After"
+     },
+     "simulated": {
+      "type": "boolean",
+      "title": "Simulated"
+     },
+     "simulated_code": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Simulated Code"
+     },
+     "message": {
+      "type": "string",
+      "title": "Message"
+     }
+    },
+    "type": "object",
+    "required": [
+     "mobile",
+     "channel",
+     "expires_in",
+     "resend_after",
+     "simulated",
+     "message"
+    ],
+    "title": "OtpRequestOut"
+   },
+   "OtpVerifyIn": {
+    "properties": {
+     "mobile": {
+      "type": "string",
+      "maxLength": 20,
+      "minLength": 10,
+      "title": "Mobile",
+      "sensitivity": "pii"
+     },
+     "code": {
+      "type": "string",
+      "maxLength": 8,
+      "minLength": 4,
+      "title": "Code"
+     },
+     "company_id": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "uuid"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Company Id"
+     }
+    },
+    "type": "object",
+    "required": [
+     "mobile",
+     "code"
+    ],
+    "title": "OtpVerifyIn"
    },
    "ParamInfo": {
     "properties": {

@@ -1,7 +1,8 @@
-# Mobile app: backend requirements, status (2026-12-27)
+# Mobile app: backend requirements, status (2026-12-28)
 
 Answer to the mobile developer's list of ten backend items, brought up to date on 2026-12-27 (the
-first version was written on 2026-12-23). Migration head: `0154_reminders`. Where this page and the
+first version was written on 2026-12-23); sign-in by mobile number added on 2026-12-28 (§2.8).
+Migration head: `0155_mobile_sign_in`. Where this page and the
 code disagree, the code wins. The developer guide is [MOBILE_APP_DEVELOPER_GUIDE.md](MOBILE_APP_DEVELOPER_GUIDE.md);
 §4.5.1 there lists every endpoint added for the app.
 
@@ -9,7 +10,7 @@ code disagree, the code wins. The developer guide is [MOBILE_APP_DEVELOPER_GUIDE
 
 | # | Item | Status | Still to do |
 |---|---|---|---|
-| 1 | Mobile-number login (OTP or password) | **Not built.** People can now save and confirm a mobile number for reminders (`users.mobile`, `PUT /me/mobile`), which this will reuse | OTP sign-in endpoints, a unique verified number, and an SMS or WhatsApp sender (§3.1). Needs owner decisions first |
+| 1 | Mobile-number login (OTP or password) | **Built, with the code simulated** (2026-12-28, §2.8): confirm a number once, then sign in with a 6-digit code. No message is sent yet: on a development server the code comes back in the response and the app shows it for copy and paste | Real sending: choose SMS or WhatsApp and the provider, then switch `OTP_DELIVERY` from `simulated` (§3.1). The app does not change |
 | 2 | Visiting card: upload, read, save as contact, contacts list | **Built** and checked live with Clairic on 2026-12-27 (§2.7) | The real-photo test (Hindi cards and real bills), deferred by the owner |
 | 3 | Reminders on WhatsApp, SMS and email | **Email and in-app built** (reminders Phase 1). **WhatsApp built but switched off.** **SMS not built** | WhatsApp: choose the provider, get the message templates approved by Meta, add the keys, write the send call. SMS: everything, starting with DLT registration (§3.2) |
 | 4 | Document capture: upload, status, extracted data, edit, validate, approve | **Built** and checked live (§2.7). Unsaved captures are kept (owner's decision, 2026-12-27) | The real-photo test, as for item 2 |
@@ -155,20 +156,50 @@ were right. Approve made the draft purchase invoice. Repeating a save with the s
 did not create a second contact. Three clean demo images are not a test of real photos: the real-photo
 test is still to be run.
 
+### 2.8 Sign-in by mobile number (item 1)
+
+Built 2026-12-28 (migration `0155_mobile_sign_in`). Full flow for the app: developer guide §3.1, "Login
+with a mobile number".
+
+1. **Confirm the number once, signed in.** `PUT /me/mobile {"mobile": "98123 45678"}` sends a 6-digit
+   code; `POST /me/mobile/verify {"code": "…"}` confirms it. A confirmed number belongs to one person: a
+   number another account had confirmed moves to the person confirming it now.
+2. **Sign in.** `POST /auth/otp/request {"mobile": "…"}`, then `POST /auth/otp/verify {"mobile": "…",
+   "code": "…", "company_id?"}`, which answers exactly like `/auth/login` (with `X-Client: mobile` the
+   refresh token is in the body).
+
+```json
+{ "mobile": "+919812345678", "channel": "simulated", "expires_in": 300, "resend_after": 60,
+  "simulated": true, "simulated_code": "482913",
+  "message": "Simulation: no message was sent. Enter the code shown here to sign in." }
+```
+
+**Simulated codes.** `OTP_DELIVERY` chooses how codes go out: `simulated`, `whatsapp` or `off`. Left
+empty it is `simulated` on a development machine and off elsewhere (WhatsApp once that is switched on).
+In simulation nothing is sent and the code is returned in `simulated_code` (also by `PUT /me/mobile`),
+for the app to show; real sending changes nothing for the app except that `simulated_code` is `null`.
+Because anyone who knows a number could sign in with a simulated code, **a production or staging
+server refuses to start with `OTP_DELIVERY=simulated`**, and a number confirmed in simulation is not
+trusted once real codes are on (it must be confirmed again).
+
+**Rules.** Codes are 6 digits, last 5 minutes, allow 3 tries; a new request replaces the previous code.
+Per number: one request a minute and 5 an hour; per IP and device: the login budget. A wrong or expired
+code is 401 with one message; 5 failures for a number lock it for the lockout window, as for an email.
+Outside simulation the request gets the same answer whether or not the number has an account. Only a
+keyed hash of each code is stored (`auth_otp_codes`). Codes switched off: 409 `ERR_OTP_OFF`.
+
+**Web.** The login page has "Sign in with mobile number instead", and My reminders has a "My mobile
+number" box to confirm the number; both show the simulated code on screen.
+
 ## 3. Still to build
 
-### 3.1 Mobile-number sign-in (item 1)
+### 3.1 Real codes for mobile-number sign-in (item 1)
 
-Decide first (owner): the code by SMS, WhatsApp or both; the provider; who pays per message. SMS in
-India needs DLT registration of the sender id and every template before the first message.
-
-Then build: a unique index on verified numbers (`users.mobile` where `mobile_verified_at` is set; a
-new migration, the next free number after `0154`); `POST /auth/otp/request {phone}` and
-`POST /auth/otp/verify {phone, code}` returning the same `TokenResponse` as login, including the
-`X-Client: mobile` behaviour. Store only a hash of the code; 6 digits, 5-minute expiry, 3 attempts,
-resend cooldown, limits per number and per IP/device (`app/core/rate_limit.py`); never say whether a
-number has an account. Password sign-in stays. The WhatsApp channel already has a `send_code` call for
-the number check, which an OTP by WhatsApp can reuse.
+Sign-in is built (§2.8); only the sending is simulated. Decide first (owner): SMS, WhatsApp or both; the
+provider; who pays per message. SMS in India needs DLT registration of the sender id and every template
+before the first message. Then: add the sender to `deliver` in `app/services/otp.py` (WhatsApp already
+goes through `whatsapp.send_code` once its provider adapter is written, §3.2) and set `OTP_DELIVERY`.
+Everyone confirms their number again then, because numbers confirmed in simulation are not trusted.
 
 ### 3.2 WhatsApp and SMS reminders (item 3)
 
@@ -197,11 +228,11 @@ the app during development, so this waits for the go-ahead.
 
 ### Latest code and API specification
 
-- **Code:** the `main` branch on GitHub, from the commit that adds this page's 2026-12-27 version
-  (it also carries the reminders work, migration `0154`).
-- **API specification:** [openapi.json](openapi.json), regenerated on 2026-12-27 from this code (730
+- **Code:** the `main` branch on GitHub (OptireachTech/optierp), from the commit that adds this page's
+  2026-12-28 version (migration `0155`).
+- **API specification:** [openapi.json](openapi.json), regenerated on 2026-12-28 from this code (732
   paths). A running server also serves it at `/openapi.json`, with the interactive page at `/docs`.
-- [MOBILE_API_REFERENCE_INDEX.md](MOBILE_API_REFERENCE_INDEX.md) (every operation, 882, with its
+- [MOBILE_API_REFERENCE_INDEX.md](MOBILE_API_REFERENCE_INDEX.md) (every operation, 884, with its
   permission) and [MOBILE_PERMISSION_MATRIX.md](MOBILE_PERMISSION_MATRIX.md) were regenerated the same day
   by `python -m scripts.export_mobile_reference`.
 
@@ -256,7 +287,19 @@ carry the month, so key on position, not text). For the Home screen use `GET /da
 
 Other money fields elsewhere in the API are decimal strings (for example `"250.000000"`).
 
-## 5. How this round was checked (2026-12-27)
+## 5. How this round was checked
+
+### Sign-in by mobile number (2026-12-28)
+
+- **Unit tests:** 1,370 passed (new: which way codes go, simulated codes refused in production and
+  staging, a number confirmed in simulation not trusted once codes are real).
+- **Integration tests** (scratch database): the new `test_otp_login.py` (10) with reminders, mobile
+  session, alerts and secretarial reminder people: 28 passed, 1 skipped (the login rate-limit test needs
+  Redis).
+- **Migration** `0155_mobile_sign_in` run up, down and up again on a database at `0154`.
+- **Web:** `vue-tsc -b` passes.
+
+### Earlier round (2026-12-27)
 
 - **Unit tests:** 1,356 passed, none failed. That includes the route-permission test, which had been
   failing on the eight older edit routes.
@@ -272,6 +315,26 @@ Other money fields elsewhere in the API are decimal strings (for example `"250.0
 - **Not run:** the row-level-security wrapper suite (`tests/rls`).
 
 ## 6. Changed in this round (for whoever commits)
+
+Sign-in by mobile number (2026-12-28):
+
+- Codes and delivery: `app/services/otp.py` (new), `app/services/otp_login.py` (new), settings
+  `OTP_DELIVERY` and limits in `app/core/config.py` and `backend/.env.example`, the production refusal in
+  `app/core/production_guard.py`, per-number limits in `app/core/rate_limit.py`.
+- Routes: `POST /auth/otp/request` and `/auth/otp/verify` in `app/api/v1/auth.py` and
+  `app/schemas/auth.py`; number confirmation in `app/services/reminders/my_settings.py`,
+  `app/api/v1/me_reminders.py`, `app/schemas/reminders.py` (`simulated_code`).
+- Data: `AuthOtpCode` and `users.mobile_verified_via` in `app/models/core.py`; migration
+  `0155_mobile_sign_in`.
+- Tests: `tests/integration/test_otp_login.py`, `tests/unit/test_otp_channel.py`, one case each in
+  `tests/unit/test_production_guard.py` and `tests/unit/test_route_gating.py`; the mobile-number test in
+  `tests/integration/test_reminders.py` now switches codes off itself.
+- Web: `frontend/src/views/auth/LoginView.vue`, `frontend/src/stores/auth.ts`,
+  `frontend/src/views/notifications/ReminderSettingsView.vue`, `frontend/src/api/reminders.ts`.
+- Documents: this page, the developer guide (§3.1, §4.2, §4.5.1), the regenerated `openapi.json` and
+  `MOBILE_*` references.
+
+Earlier round (2026-12-27):
 
 - Draft edit for the last four types: `app/services/quotation.py`, `stock_entry.py`,
   `material_request.py`, `stock_reconciliation.py` and their routes in `app/api/v1/selling/quotations.py`

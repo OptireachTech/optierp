@@ -31,7 +31,7 @@ ALLOWLIST: dict[tuple[str, str], str] = {
     # --- auth --------------------------------------------------------------------------
     **{("POST", f"/auth/{p}"): PUBLIC for p in (
         "login", "refresh", "signup", "forgot-password", "reset-password", "reset-password/resolve",
-        "invite/accept", "invite/resolve",
+        "invite/accept", "invite/resolve", "otp/request", "otp/verify",
     )},
     ("GET", "/auth/signup-options"): PUBLIC,
     ("GET", "/auth/me"): SELF,

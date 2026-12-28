@@ -147,6 +147,11 @@ def production_problems(settings: Settings) -> list[str]:
         problems.append("PUBLIC_BASE_URL is not https; consent and password links must open over TLS")
     if any(_local(origin) for origin in settings.cors_origins):
         problems.append("ALLOWED_ORIGINS includes a localhost origin")
+    if (settings.otp_delivery or "").strip().lower() == "simulated":
+        problems.append(
+            "OTP_DELIVERY is simulated: sign-in codes are handed back to whoever asks, so anyone who knows "
+            "a person's mobile number could sign in as them. Set it to whatsapp or off"
+        )
     problems.extend(email_problems(settings))
     return problems
 

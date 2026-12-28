@@ -137,9 +137,14 @@ async def general(db: AsyncSession, user: CurrentUser) -> dict:
     }
     if "whatsapp" in ch.enabled_keys() or "push" in ch.enabled_keys():
         out["quiet_hours"] = {"from": row.quiet_from if row else "21:00", "to": row.quiet_to if row else "08:00"}
-    if "whatsapp" in ch.enabled_keys():
-        out["mobile"] = {"number": me.mobile if me else None, "verified": bool(me and me.mobile_verified_at),
-                         "opted_in": bool(row and row.whatsapp_opt_in)}
+    from app.services import otp  # noqa: PLC0415
+
+    codes = otp.channel()
+    if "whatsapp" in ch.enabled_keys() or codes:
+        # Also for signing in by mobile number. ``codes`` says how a confirmation code would reach the
+        # person: "simulated" (shown on screen, development only), "whatsapp", or null (none).
+        out["mobile"] = {"number": me.mobile if me else None, "verified": bool(otp.trusted_number(me)),
+                         "opted_in": bool(row and row.whatsapp_opt_in), "codes": codes}
     return out
 
 
@@ -323,22 +328,21 @@ def _hash(code: str) -> str:
     return hashlib.sha256(code.encode()).hexdigest()
 
 
-async def _issue_code(db: AsyncSession, user_id: uuid.UUID, number: str) -> bool:
-    """A 6-digit code over WhatsApp (an authentication template); only its hash is kept."""
-    import secrets  # noqa: PLC0415
+async def _issue_code(db: AsyncSession, user_id: uuid.UUID, number: str):  # noqa: ANN202 -- otp.Delivery
+    """A 6-digit code by the channel ``otp.channel()`` names (in simulation it is handed back to be
+    shown on screen); only its hash is kept."""
     from datetime import UTC, datetime, timedelta  # noqa: PLC0415
 
-    from app.services.reminders.channels import whatsapp  # noqa: PLC0415
+    from app.services import otp  # noqa: PLC0415
 
-    code = f"{secrets.randbelow(1_000_000):06d}"
+    code = otp.new_code()
     row = await user_settings(db, user_id, create=True)
     assert row is not None
     row.pending_mobile = number
     row.mobile_code_hash = _hash(code)
     row.mobile_code_expires_at = datetime.now(UTC) + timedelta(minutes=CODE_MINUTES)
     row.mobile_code_attempts = 0
-    result = await whatsapp.send_code(number, code)
-    return result.status == "sent"
+    return await otp.deliver(number, code, purpose="confirm_number")
 
 
 async def _check_code(db: AsyncSession, user_id: uuid.UUID, code: str) -> bool:
@@ -353,18 +357,31 @@ async def _check_code(db: AsyncSession, user_id: uuid.UUID, code: str) -> bool:
     if row.mobile_code_attempts > CODE_ATTEMPTS or not hmac.compare_digest(row.mobile_code_hash, _hash(code.strip())):
         await db.commit()
         return False
+    from sqlalchemy import update  # noqa: PLC0415
+
+    from app.services import otp  # noqa: PLC0415
+
     me = await db.get(User, user_id)
     if me is not None and row.pending_mobile == me.mobile:
+        # One confirmed number, one person: whoever proves they hold the phone now takes it (numbers
+        # get passed on). The previous holder keeps the number on file, unconfirmed.
+        await db.execute(
+            update(User).where(User.mobile == me.mobile, User.id != me.id, User.mobile_verified_at.is_not(None))
+            .values(mobile_verified_at=None, mobile_verified_via=None)
+        )
+        await db.flush()
         me.mobile_verified_at = now
+        me.mobile_verified_via = otp.channel()
     row.mobile_code_hash = None
     row.mobile_code_expires_at = None
     return bool(me and me.mobile_verified_at)
 
 
 async def set_mobile(db: AsyncSession, user: CurrentUser, raw: str) -> dict:
-    """Save my number. It is confirmed with a code over WhatsApp, so while WhatsApp is switched off it
-    is saved unconfirmed and no code goes."""
-    from app.services.reminders.channels import whatsapp  # noqa: PLC0415
+    """Save my number and send a code to confirm it. With no way to send codes (``otp.channel()`` is
+    None) it is saved unconfirmed. In simulation nothing is sent and the code comes back in
+    ``simulated_code`` for the app to show."""
+    from app.services import otp  # noqa: PLC0415
 
     number = normalise_mobile(raw)
     me = await db.get(User, user.id)
@@ -372,25 +389,37 @@ async def set_mobile(db: AsyncSession, user: CurrentUser, raw: str) -> dict:
     if me.mobile != number:
         me.mobile = number
         me.mobile_verified_at = None
-    code_sent = False
-    if whatsapp.is_on():
-        code_sent = await _issue_code(db, user.id, number)
+        me.mobile_verified_via = None
+    delivery = None
+    if otp.channel() is not None:
+        delivery = await _issue_code(db, user.id, number)
     await db.commit()
-    return {"number": number, "verified": bool(me.mobile_verified_at), "code_sent": code_sent,
-            "note": None if code_sent else "Saved. WhatsApp is switched off for now, so it is not confirmed yet."}
+    code_sent = bool(delivery and delivery.sent)
+    simulated_code = delivery.simulated_code if delivery else None
+    if simulated_code:
+        note = "Simulation: no message was sent. Enter the code shown here to confirm the number."
+    elif code_sent:
+        note = None
+    elif delivery is not None:
+        note = "Saved, but the code could not be sent. Try again in a while."
+    else:
+        note = "Saved. Codes cannot be sent yet, so it is not confirmed."
+    return {"number": number, "verified": bool(otp.trusted_number(me)), "code_sent": code_sent,
+            "note": note, "simulated_code": simulated_code}
 
 
 async def verify_mobile(db: AsyncSession, user: CurrentUser, code: str) -> dict:
-    from app.services.reminders.channels import whatsapp  # noqa: PLC0415
+    from app.services import otp  # noqa: PLC0415
 
-    if not whatsapp.is_on():
-        raise ConflictError("WhatsApp is switched off, so there is no code to confirm yet", code="ERR_WHATSAPP_OFF")
+    if otp.channel() is None:
+        raise ConflictError("Codes cannot be sent yet, so there is no code to confirm", code="ERR_WHATSAPP_OFF")
     ok = await _check_code(db, user.id, code)
     if not ok:
         raise ValidationError("That code is wrong or has expired", field="code")
     await db.commit()
     me = await db.get(User, user.id)
-    return {"number": me.mobile if me else None, "verified": True, "code_sent": False, "note": None}
+    return {"number": me.mobile if me else None, "verified": True, "code_sent": False, "note": None,
+            "simulated_code": None}
 
 
 async def mutes(db: AsyncSession, user: CurrentUser) -> list[dict]:

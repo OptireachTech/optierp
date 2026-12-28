@@ -281,6 +281,8 @@ async def _other_channels(
                 )
             continue
         if key == "whatsapp":
+            # The person's number is not looked up yet. When it is, use otp.trusted_number(user): a
+            # number confirmed in development simulation must never receive real messages.
             result = await sender.send(number=None, type_key=rtype.key, values=[])
         else:
             result = await sender.send(user_id=p.member.user_id, notification=notification_id)

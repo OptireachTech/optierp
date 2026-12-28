@@ -5,6 +5,18 @@ import { defineStore } from "pinia";
 import { api, setAccessToken, setActiveCompany } from "@/api/client";
 import type { TokenResponse, User } from "@/types/core";
 
+/** ``POST /auth/otp/request``. ``simulated_code`` is set only in development simulation, where no
+ *  message is sent and the code is shown on screen instead. */
+export interface OtpRequestOut {
+  mobile: string;
+  channel: string;
+  expires_in: number;
+  resend_after: number;
+  simulated: boolean;
+  simulated_code: string | null;
+  message: string;
+}
+
 interface AuthState {
   userId: string | null;
   email: string | null;
@@ -44,6 +56,13 @@ export const useAuthStore = defineStore("auth", {
     },
     async login(email: string, password: string): Promise<void> {
       const resp = await api.post<TokenResponse>("/auth/login", { email, password });
+      this.applyToken(resp.data);
+    },
+    async requestSignInCode(mobile: string): Promise<OtpRequestOut> {
+      return (await api.post<OtpRequestOut>("/auth/otp/request", { mobile })).data;
+    },
+    async loginWithCode(mobile: string, code: string): Promise<void> {
+      const resp = await api.post<TokenResponse>("/auth/otp/verify", { mobile, code });
       this.applyToken(resp.data);
     },
     async restoreSession(): Promise<void> {

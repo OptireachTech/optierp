@@ -56,9 +56,11 @@ async def put_general(payload: ReminderGeneralIn, current_user: Me, db: Db) -> d
 
 
 @router.put(
-    "/mobile", response_model=MobileOut, summary="Save my mobile number",
-    description="Needed only for WhatsApp. While WhatsApp is switched off the number is saved unconfirmed and no "
-    "code is sent.",
+    "/mobile", response_model=MobileOut, summary="Save my mobile number and send a code to confirm it",
+    description="For signing in by mobile number and for WhatsApp. A 6-digit code goes to the number; confirm it "
+    "with `/me/mobile/verify`. In development simulation (`OTP_DELIVERY=simulated`) nothing is sent and the code "
+    "comes back in `simulated_code` to be shown on screen. With no way to send codes the number is saved "
+    "unconfirmed. Confirming a number another account had confirmed moves it to this one.",
 )
 async def put_mobile(payload: MobileIn, current_user: Me, db: Db) -> MobileOut:
     return MobileOut(**await svc.set_mobile(db, current_user, payload.mobile))
@@ -66,7 +68,7 @@ async def put_mobile(payload: MobileIn, current_user: Me, db: Db) -> MobileOut:
 
 @router.post(
     "/mobile/verify", response_model=MobileOut, summary="Confirm my mobile number with the code sent",
-    description="409 ERR_WHATSAPP_OFF while WhatsApp is switched off.",
+    description="409 ERR_WHATSAPP_OFF when codes cannot be sent (no WhatsApp and no simulation).",
 )
 async def verify_mobile(payload: MobileCodeIn, current_user: Me, db: Db) -> MobileOut:
     return MobileOut(**await svc.verify_mobile(db, current_user, payload.code))

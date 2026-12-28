@@ -387,12 +387,17 @@ async def test_daily_summary_email_once_a_day(ctx, _no_smtp):
 
 
 @pytest.mark.asyncio
-async def test_mobile_saved_but_not_verified_while_whatsapp_is_off(ctx):
+async def test_mobile_saved_but_not_verified_while_codes_are_off(ctx, monkeypatch):
+    # With WhatsApp off and no development simulation (OTP_DELIVERY=off) no code can go out.
+    # Simulation is covered in test_otp_login.py.
+    from app.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "otp_delivery", "off")
     client, _company, headers = ctx
     r = await client.put(f"{API}/me/mobile", json={"mobile": "98123 45678"}, headers=headers)
     assert r.status_code == 200, r.text
     assert r.json() == {"number": "+919812345678", "verified": False, "code_sent": False,
-                        "note": "Saved. WhatsApp is switched off for now, so it is not confirmed yet."}
+                        "note": "Saved. Codes cannot be sent yet, so it is not confirmed.", "simulated_code": None}
     r = await client.post(f"{API}/me/mobile/verify", json={"code": "123456"}, headers=headers)
     assert r.status_code == 409
     assert r.json()["code"] == "ERR_WHATSAPP_OFF"

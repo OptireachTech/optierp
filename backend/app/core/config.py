@@ -179,6 +179,17 @@ class Settings(BaseSettings):
     whatsapp_provider: str = ""  # meta_cloud | gupshup | ... (D9); empty = none
     whatsapp_monthly_cap: int = 1000  # messages per company per month while OptiReach pays (D10)
     push_enabled: bool = False
+
+    # Sign-in and number confirmation by a one-time code to a mobile number. How the code reaches
+    # the person: "simulated" (nothing is sent; the API returns the code so the app can show it, for
+    # development only, refused in production and staging), "whatsapp" (needs WhatsApp switched on and
+    # a provider), or "off". Empty = "simulated" in development, otherwise "whatsapp" when WhatsApp
+    # is on, else off. SMS is not built yet.
+    otp_delivery: str = ""
+    otp_code_minutes: int = 5
+    otp_code_attempts: int = 3
+    otp_resend_seconds: int = 60
+    otp_codes_per_number_per_hour: int = 5
     # §8.7: once on, the secretarial nightly job stops emailing its staff digest to team members;
     # they get cosec.filing_due / cosec.filing_overdue through the reminders instead. Client emails
     # and extra addresses keep their old path.

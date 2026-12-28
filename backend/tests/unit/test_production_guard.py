@@ -60,6 +60,8 @@ def test_a_properly_configured_production_passes():
         ({"smtp_host": "mailhog"}, "SMTP_HOST"),
         ({"smtp_host": "127.0.0.1"}, "SMTP_HOST"),
         ({"smtp_from": "noreply@example.com"}, "SMTP_FROM"),
+        ({"otp_delivery": "simulated"}, "OTP_DELIVERY"),
+        ({"otp_delivery": " Simulated "}, "OTP_DELIVERY"),
     ],
 )
 def test_each_known_default_is_reported(override, fragment):

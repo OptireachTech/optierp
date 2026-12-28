@@ -14,6 +14,7 @@ from app.core.rate_limit import (
     clear_login_failures,
     rate_limit_email_link,
     rate_limit_login,
+    rate_limit_otp_request,
     rate_limit_refresh,
     record_login_failure,
 )
@@ -34,6 +35,9 @@ from app.schemas.auth import (
     LinkEmailOut,
     LinkTokenIn,
     LoginRequest,
+    OtpRequestIn,
+    OtpRequestOut,
+    OtpVerifyIn,
     RefreshRequest,
     ResetPasswordIn,
     SentOut,
@@ -44,7 +48,7 @@ from app.schemas.auth import (
 from app.schemas.common import MessageResponse
 from app.schemas.organisation import MyAccessOut, SignupIn, SignupOptions
 from app.schemas.core import UserResponse
-from app.services import account_links, auth_sessions, user as user_service
+from app.services import account_links, auth_sessions, otp_login, user as user_service
 from app.services import organisation as organisation_service
 from app.services.secretarial import engagement as engagement_service
 
@@ -178,6 +182,52 @@ async def login(
         await record_login_failure(payload.email)
         raise
     await clear_login_failures(payload.email)
+    company_id = await _company_for_session(db, user, payload.company_id)
+    token = await auth_sessions.issue_refresh_token(db, user.id)
+    rt = _set_refresh_cookie(request, response, token)
+    return await _token_response(db, user, company_id, refresh_token=rt)
+
+
+_OTP_NOTE = (
+    "While `OTP_DELIVERY` is `simulated` (development only) no message is sent and the code is "
+    "returned in `simulated_code`, so the app can show it and the person copies it in. When real "
+    "sending is switched on, `simulated_code` is always null and nothing else changes. 409 "
+    "`ERR_OTP_OFF` when codes cannot be sent at all."
+)
+
+
+@router.post(
+    "/otp/request",
+    response_model=OtpRequestOut,
+    summary="Sign in by mobile number: ask for a code",
+    description="Public. Sends a 6-digit code to a mobile number that is confirmed on an account "
+    "(`PUT /me/mobile`). The code lasts `expires_in` seconds and allows 3 tries; asking again "
+    "replaces it, at most one a minute and 5 an hour per number. Outside simulation the answer is "
+    "the same whether or not the number has an account. " + _OTP_NOTE,
+    dependencies=[Depends(rate_limit_otp_request)],
+)
+async def otp_request(
+    payload: OtpRequestIn, request: Request, db: Annotated[AsyncSession, Depends(get_db)]
+) -> OtpRequestOut:
+    return OtpRequestOut(**await otp_login.request_code(
+        db, payload.mobile, ip=request.client.host if request.client else None,
+        device_id=request.headers.get("x-device-id"),
+    ))
+
+
+@router.post(
+    "/otp/verify",
+    response_model=TokenResponse,
+    summary="Sign in by mobile number: enter the code",
+    description="Public. Same answer as `/login`, including `X-Client: mobile` (refresh token in "
+    "the body, no cookie). A wrong or expired code is 401 with the same message every time; five "
+    "failures for one number lock it for the lockout window, as for an email. " + _OTP_NOTE,
+    dependencies=[Depends(rate_limit_login)],
+)
+async def otp_verify(
+    payload: OtpVerifyIn, request: Request, response: Response, db: Annotated[AsyncSession, Depends(get_db)]
+) -> TokenResponse:
+    user = await otp_login.verify_code(db, payload.mobile, payload.code)
     company_id = await _company_for_session(db, user, payload.company_id)
     token = await auth_sessions.issue_refresh_token(db, user.id)
     rt = _set_refresh_cookie(request, response, token)
