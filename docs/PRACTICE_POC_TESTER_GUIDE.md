@@ -18,7 +18,8 @@ There are three kinds of account. Pick the section that fits you.
 
 1. Open the sign-in page and choose **Create an account**.
 2. Choose **A business**, **A CA practice**, **A CS practice** or **A CA and CS practice**.
-3. Enter the name, your name, email and a password. A business also gives:
+3. Enter the name, your name, email, mobile number and a password. To sign in with the mobile number
+   later, confirm it once with a code under **My reminders**. A business also gives:
    - its constitution, and GSTIN if registered. The PAN is filled in from the GSTIN.
    - **how it is starting**:
      - **Moving from other software** (Tally, Busy, Zoho, Marg, Excel): you import your data and

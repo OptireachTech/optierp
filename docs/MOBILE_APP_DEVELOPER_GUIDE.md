@@ -421,7 +421,10 @@ in-app notification list, and device token registration.
 
 1. `GET /auth/signup-options` → `{open, code_required}`. If closed, show "Sign-up is by invitation".
 2. Form: organisation type (business / CA / CS / CA+CS), organisation name, first and last name,
-   email, password (8–128). Business also: constitution, GSTIN (PAN derived), services
+   email, mobile number, password (8–128). `mobile` is optional in the API (the web form asks for it):
+   10 digits get +91, anything else must carry its country code; 422 with `field: "mobile"` otherwise.
+   It is saved **unconfirmed**: to sign in with it the person confirms it once (`PUT /me/mobile`,
+   `POST /me/mobile/verify`, §4.5.1). Business also: constitution, GSTIN (PAN derived), services
    (`books`, `gst`, …), how it is starting (`source_system`: Tally, Busy, Zoho, Marg, Excel, or fresh),
    sign-up code if required.
 3. `POST /auth/signup` → `TokenResponse` (signed in) + refresh cookie. A confirmation email is sent.

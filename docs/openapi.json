@@ -60,7 +60,7 @@
      "auth"
     ],
     "summary": "Create an organisation and sign in",
-    "description": "Public. Creates a business or a practice (CA / CS / both) with its first administrator, then signs them in exactly like `/login`. Gated by SIGNUP_ENABLED and, when set, SIGNUP_CODE.",
+    "description": "Public. Creates a business or a practice (CA / CS / both) with its first administrator, then signs them in exactly like `/login`. Gated by SIGNUP_ENABLED and, when set, SIGNUP_CODE. `mobile` (optional, 10 digits or E.164) is saved unconfirmed: it signs the person in by code only after `PUT /me/mobile` + `/me/mobile/verify`. 422 on `mobile` if it is not a mobile number.",
     "operationId": "signup_api_v1_auth_signup_post",
     "requestBody": {
      "content": {
@@ -103926,6 +103926,19 @@
       "maxLength": 128,
       "minLength": 8,
       "title": "Password"
+     },
+     "mobile": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 24
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Mobile",
+      "sensitivity": "pii"
      },
      "constitution": {
       "type": "string",

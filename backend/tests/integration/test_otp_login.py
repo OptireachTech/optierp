@@ -225,3 +225,69 @@ async def test_one_code_a_minute_per_number(ctx, monkeypatch):
                           headers={**MOBILE, "X-Device-Id": f"rl-{number}"})
     assert r.status_code == 429
     assert "Ask again in 60 seconds" in r.json()["detail"]
+
+
+# --- a number given at sign-up (POST /auth/signup "mobile") ---------------------------------------
+
+
+async def _signup(client, email: str, **extra):
+    return await client.post(f"{API}/auth/signup", json={
+        "org_type": "business", "org_name": f"Shop of {email.split('@')[0]}", "first_name": "Mita",
+        "email": email, "password": PW, **extra})
+
+
+async def _stored_mobile(email: str):
+    from app.core.database import async_session_factory
+    from app.models.core import User
+
+    async with async_session_factory() as db:
+        return (await db.execute(select(User.mobile, User.mobile_verified_at).where(User.email == email))).one()
+
+
+async def test_a_number_given_at_sign_up_signs_in_only_once_confirmed(ctx):
+    client, _company, _headers = ctx
+    client.cookies.clear()
+    r = await _signup(client, "mita@mobiletraders.in", mobile="98123 45678")
+    assert r.status_code == 201, r.text
+    owner = {"Authorization": f"Bearer {r.json()['access_token']}"}
+    assert await _stored_mobile("mita@mobiletraders.in") == (NUMBER, None)
+
+    # My reminders shows it, not confirmed; it cannot sign in yet
+    mine = (await client.get(f"{API}/me/reminders", headers=owner)).json()["general"]["mobile"]
+    assert mine["number"] == NUMBER and mine["verified"] is False
+    assert (await _ask(client))["simulated_code"] is None
+
+    # confirmed with a code, it signs her in
+    await _confirm(client, owner)
+    code = (await _ask(client))["simulated_code"]
+    r = await client.post(f"{API}/auth/otp/verify", json={"mobile": NUMBER, "code": code}, headers=MOBILE)
+    assert r.status_code == 200, r.text
+    assert r.json()["email"] == "mita@mobiletraders.in"
+
+
+async def test_sign_up_checks_the_number_before_it_creates_anything(ctx):
+    client, _company, _headers = ctx
+    for bad, says in (("12345", "Enter a mobile number"), ("98123 456789", "Add the country code")):
+        r = await _signup(client, "ravi@numbers.in", mobile=bad)
+        assert r.status_code == 422, r.text
+        assert r.json()["field"] == "mobile" and says in r.json()["detail"]
+    # nothing was left behind by the refused tries: the same email signs up
+    r = await _signup(client, "ravi@numbers.in", mobile="+44 7700 900123")
+    assert r.status_code == 201, r.text
+    assert (await _stored_mobile("ravi@numbers.in"))[0] == "+447700900123"
+    # the number stays optional for the API (older clients, invitations)
+    r = await _signup(client, "no.number@numbers.in")
+    assert r.status_code == 201, r.text
+    assert await _stored_mobile("no.number@numbers.in") == (None, None)
+
+
+async def test_a_number_confirmed_on_another_account_is_not_taken_at_sign_up(ctx):
+    client, _company, headers = ctx
+    await _confirm(client, headers)  # the admin holds NUMBER, confirmed
+    r = await _signup(client, "late@numbers.in", mobile=NUMBER)
+    assert r.status_code == 201, r.text
+    assert await _stored_mobile("late@numbers.in") == (NUMBER, None)
+    asked = await _ask(client)
+    r = await client.post(f"{API}/auth/otp/verify", json={"mobile": NUMBER, "code": asked["simulated_code"]},
+                          headers=MOBILE)
+    assert r.status_code == 200 and r.json()["email"] == "admin@test.io"

@@ -104,6 +104,8 @@ export interface SignupPayload {
   last_name: string | null;
   email: string;
   password: string;
+  // Saved unconfirmed; the person confirms it with a code under My reminders to sign in with it.
+  mobile: string | null;
   constitution: Constitution;
   gstin: string | null;
   pan: string | null;

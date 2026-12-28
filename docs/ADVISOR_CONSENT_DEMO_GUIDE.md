@@ -209,7 +209,7 @@ Run them in this order the first time; each lists what it needs. To repeat one, 
 6. The page names the business and the services. Click **Create your practice's account**.
    * The form notes that it answers Deccan Foods' invitation, and asks which kind of practice.
    * Fill it in: practice name **Kapoor & Associates**, your name, email `ca@kapoor.example.com`,
-     password `Demo@12345`.
+     mobile `90000 40009`, password `Demo@12345`.
    * **Create account**.
 
    *Point out:* this works even when public sign-up is closed: the invitation is the permission,
@@ -247,7 +247,8 @@ Run them in this order the first time; each lists what it needs. To repeat one, 
    *Point out:* the answer is the same whether or not the address has an account, so a practice
    cannot use this to find out who uses the platform.
 2. Sign out. Open the consent link from the mailbox → **New to OptiReach ERP? Create your business**.
-3. Create **New Shop Pvt Ltd** with `founder@newshop.example.com` / `Demo@12345`. You go straight
+3. Create **New Shop Pvt Ltd** with `founder@newshop.example.com`, mobile `90000 40010`, password
+   `Demo@12345`. You go straight
    to the consent page → **I authorise**.
 
 ### H. Saying no
@@ -381,8 +382,8 @@ Needs: Mehta & Co does not serve Coastal Stores yet (true after seeding; K uses 
 
 ### Q. A new practice confirms its email address
 
-1. Sign out. **Create an account** → a **CA practice**, *Verma & Co*, `partner@verma.example.com` /
-   `Demo@12345`.
+1. Sign out. **Create an account** → a **CA practice**, *Verma & Co*, `partner@verma.example.com`,
+   mobile `90000 50001`, password `Demo@12345`.
 2. A yellow bar across the top: *Confirm your email address*. The mailbox already has **"Confirm your
    email address for OptiReach ERP"**, sent at sign-up.
 3. Before confirming: **Practice** → **Request access from a business** → any address → **Send**. It

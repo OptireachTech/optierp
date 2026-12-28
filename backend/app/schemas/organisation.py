@@ -172,6 +172,9 @@ class SignupIn(BaseModel):
     last_name: str | None = Field(default=None, max_length=140)
     email: EmailStr = pii_field()
     password: str = Field(min_length=8, max_length=128)
+    # The person's mobile number, e.g. "98123 45678" or "+91 98123 45678"; stored in E.164. Saved
+    # unconfirmed: it signs them in by code only after they confirm it (PUT /me/mobile).
+    mobile: str | None = pii_field(default=None, max_length=24)
     # Business only: what to set up on day one.
     constitution: Constitution = "company"
     gstin: str | None = Field(default=None, max_length=15)

@@ -137,7 +137,9 @@ async def signup_options() -> SignupOptions:
     summary="Create an organisation and sign in",
     description="Public. Creates a business or a practice (CA / CS / both) with its first "
     "administrator, then signs them in exactly like `/login`. Gated by SIGNUP_ENABLED and, "
-    "when set, SIGNUP_CODE.",
+    "when set, SIGNUP_CODE. `mobile` (optional, 10 digits or E.164) is saved unconfirmed: it signs "
+    "the person in by code only after `PUT /me/mobile` + `/me/mobile/verify`. 422 on `mobile` if it "
+    "is not a mobile number.",
     dependencies=[Depends(rate_limit_login)],
 )
 async def signup(

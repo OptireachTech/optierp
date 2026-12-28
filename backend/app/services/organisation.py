@@ -268,9 +268,13 @@ async def signup(db: AsyncSession, payload: SignupIn) -> tuple[User, Company]:
     anything, so a clash rolls the new user back with it.
     """
     from app.services.practice import clients as client_service  # noqa: PLC0415 — avoids a cycle
+    from app.services.reminders.my_settings import normalise_mobile  # noqa: PLC0415
 
     settings = get_settings()
     email = payload.email.lower()
+    # Checked before anything is written. Saved unconfirmed: another account may hold the same number
+    # confirmed, and it moves only when this person proves they hold the phone (PUT /me/mobile).
+    mobile = normalise_mobile(payload.mobile) if payload.mobile and payload.mobile.strip() else None
     invited = await _invited_by_consent_link(db, payload.consent_token, email) if payload.consent_token else False
     if invited and payload.org_type != "business":
         raise ValidationError("A practice's request is answered by a business account", field="org_type")
@@ -300,6 +304,7 @@ async def signup(db: AsyncSession, payload: SignupIn) -> tuple[User, Company]:
         first_name=payload.first_name,
         last_name=payload.last_name,
         hashed_password=hash_password(payload.password),
+        mobile=mobile,
         # Holding a link we emailed to this address is proof of the mailbox.
         email_verified_at=datetime.now(UTC) if invited else None,
     )

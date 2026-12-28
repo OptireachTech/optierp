@@ -132,8 +132,9 @@ class User(Base, DocumentMixin):
     # Set the first time the person proves they hold this mailbox, by using a link or code
     # we emailed them (migration 0122). Null means never proved, not "unverified and blocked".
     email_verified_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
-    # Mobile number for WhatsApp reminders (migration 0154), E.164. Set only once confirmed with a
-    # code; the number waiting for its code is in reminder_user_settings.pending_mobile.
+    # Mobile number for WhatsApp reminders and sign-in by code (migrations 0154, 0155), E.164. Saved
+    # unconfirmed at sign-up or by PUT /me/mobile; it counts only once mobile_verified_at is set by a
+    # code (the number waiting for its code is in reminder_user_settings.pending_mobile).
     mobile: Mapped[str | None] = mapped_column(String(20))
     mobile_verified_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
     # How the number was confirmed: "simulated" (no message went; development only), "whatsapp", later

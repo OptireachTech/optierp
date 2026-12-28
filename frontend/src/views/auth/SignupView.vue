@@ -16,6 +16,7 @@ import {
 } from "@/views/consent/consentLink";
 import type { ErrorEnvelope, TokenResponse } from "@/types/core";
 import type { OrgType, SignupPayload } from "@/types/organisation";
+import { mobileProblem } from "@/utils/mobile";
 import {
   CONSTITUTION_LABEL,
   SERVICE_LABEL,
@@ -51,6 +52,7 @@ const form = reactive<SignupPayload>({
   last_name: null,
   email: "",
   password: "",
+  mobile: "",
   constitution: "company",
   gstin: null,
   pan: null,
@@ -66,6 +68,7 @@ const isBusiness = computed(() => form.org_type === "business");
 const starting = ref<"moving" | "fresh">("moving");
 const MOVING_FROM = SOURCE_SYSTEMS.filter((s) => s.value !== "none");
 const taxProblem = computed(() => (isBusiness.value ? taxIdProblem(form.gstin, form.pan) : ""));
+const mobileError = computed(() => mobileProblem(form.mobile));
 function onGstin(value: string): void {
   form.gstin = value.toUpperCase();
   const pan = panFromGstin(form.gstin);
@@ -91,6 +94,8 @@ const canSubmit = computed(
     form.org_name.trim().length >= 2 &&
     form.first_name.trim() &&
     form.email.includes("@") &&
+    !!form.mobile?.trim() &&
+    !mobileError.value &&
     form.password.length >= 8 &&
     form.password === confirm.value &&
     (!isBusiness.value || form.services.length > 0) &&
@@ -271,9 +276,20 @@ onMounted(async () => {
               <input id="ln" v-model="form.last_name" class="form-input" />
             </div>
           </div>
-          <div>
-            <label class="form-label" for="em">Work email *</label>
-            <input id="em" v-model="form.email" type="email" autocomplete="email" class="form-input" data-testid="email" />
+          <div class="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label class="form-label" for="em">Work email *</label>
+              <input id="em" v-model="form.email" type="email" autocomplete="email" class="form-input" data-testid="email" />
+            </div>
+            <div>
+              <label class="form-label" for="mob">Mobile number *</label>
+              <input id="mob" v-model="form.mobile" type="tel" inputmode="tel" autocomplete="tel" placeholder="98123 45678"
+                     class="form-input" data-testid="mobile" />
+              <p v-if="mobileError" class="mt-1 text-xs text-red-600" data-testid="mobile-problem">{{ mobileError }}</p>
+              <p v-else class="mt-1 text-xs text-gray-500">
+                Confirm it later under My reminders to sign in with a one-time code.
+              </p>
+            </div>
           </div>
           <div class="grid gap-4 sm:grid-cols-2">
             <div>
