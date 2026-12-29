@@ -11,6 +11,7 @@ import FormBuilder, { type FieldConfig } from "@/components/shared/FormBuilder.v
 import { useDocument } from "@/composables/useDocument";
 import { useAccessStore } from "@/stores/access";
 import type { DocTypeMeta } from "@/types/registry";
+import { changedFields, snapshot } from "@/utils/changedFields";
 
 const route = useRoute();
 const router = useRouter();
@@ -29,6 +30,8 @@ function mayDo(action: string): boolean {
 
 const meta = ref<DocTypeMeta | null>(null);
 const model = ref<Record<string, unknown>>({});
+// The record as loaded: an edit sends only what differs from it.
+const loaded = ref<Record<string, unknown>>({});
 const errorField = ref<string | null>(null);
 
 const { doc, saving, error, load, create, update, remove } = useDocument<
@@ -64,7 +67,10 @@ onMounted(async () => {
   meta.value = m;
   if (!isNew && idParam) {
     await load(idParam);
-    if (doc.value) model.value = { ...doc.value };
+    if (doc.value) {
+      loaded.value = snapshot(doc.value);
+      model.value = { ...doc.value };
+    }
   }
 });
 
@@ -75,7 +81,13 @@ async function destroy(): Promise<void> {
 
 async function save(): Promise<void> {
   errorField.value = null;
-  const result = isNew ? await create(model.value) : await update(idParam as string, model.value);
+  // An edit sends only what the user changed, never fields the server hid from them.
+  const changes = isNew ? model.value : changedFields(loaded.value, model.value);
+  if (!isNew && Object.keys(changes).length === 0) {
+    void router.push(`/m/${doctype}`);
+    return;
+  }
+  const result = isNew ? await create(changes) : await update(idParam as string, changes);
   if (result) {
     void router.push(`/m/${doctype}`);
   } else {

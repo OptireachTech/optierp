@@ -97,18 +97,29 @@ def serialize_document(
         data[column.key] = value
 
     if clearance is not None:
-        can_read_pii, can_read_restricted = clearance
         declared = sensitivity_map or {}
         for key, value in data.items():
             if value is None:
                 continue
-            tier = _field_sensitivity(key, declared)
-            if tier == "pii" and not can_read_pii:
-                data[key] = None
-            elif tier == "restricted" and not can_read_restricted:
+            if is_masked(key, declared, clearance):
                 data[key] = None
 
     return data
+
+
+def is_masked(key: str, declared: Mapping[str, Sensitivity], clearance: tuple[bool, bool]) -> bool:
+    """Whether ``serialize_document`` hides ``key`` from a viewer with ``clearance``.
+
+    The one rule for both directions: a response masks these fields to null, and the
+    metadata engine's update path (``app/services/registry.py``) must therefore not take
+    a null coming back for them as "clear it"."""
+    can_read_pii, can_read_restricted = clearance
+    tier = _field_sensitivity(key, declared)
+    if tier == "pii":
+        return not can_read_pii
+    if tier == "restricted":
+        return not can_read_restricted
+    return False
 
 
 def redact_for_audit(data: dict[str, Any], *, doctype: str | None = None) -> dict[str, Any]:

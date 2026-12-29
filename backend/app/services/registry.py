@@ -26,7 +26,7 @@ from app.core.permissions import get_field_clearance
 from app.core.security import CurrentUser
 from app.registry import FIELDTYPE_TO_UI, DocTypeDescriptor, FieldSpec
 from app.services import tree as tree_service
-from app.services.audit import log_audit, log_read, serialize_document
+from app.services.audit import is_masked, log_audit, log_read, serialize_document
 from app.services.pagination import paginate
 
 # fieldtype -> Python type for the generated Pydantic request models.
@@ -228,6 +228,27 @@ def _sensitivity_map(specs: Any) -> dict[str, str]:
     return {spec.name: spec.sensitivity for spec in specs}
 
 
+def _keep_masked_values(
+    descriptor: DocTypeDescriptor, data: dict[str, Any], clearance: tuple[bool, bool]
+) -> None:
+    """Drop from an update the empty values of fields the caller cannot read.
+
+    Reads mask those fields to null, and a form sends back what it was given: taking that
+    null as "clear it" erased a customer's email, a supplier's email or a bank account
+    number whenever someone without personal-data clearance saved the record, and made an
+    address (whose first line is required) impossible to save. For such a field an empty
+    value means "not shown to me", so the stored value stays. A value the caller types is
+    still written, as it is on create; clearing one needs someone who can see it.
+
+    Child rows are replaced wholesale on update, so this covers top-level fields only; no
+    registered child table has a sensitive field (tests/unit/test_registry_masked_update.py
+    holds that)."""
+    declared = _sensitivity_map(descriptor.fields)
+    for key in list(data):
+        if data[key] in (None, "") and is_masked(key, declared, clearance):
+            del data[key]
+
+
 def _has_restricted_field(descriptor: DocTypeDescriptor) -> bool:
     if any(spec.sensitivity == "restricted" for spec in descriptor.fields):
         return True
@@ -368,6 +389,8 @@ async def update_document(
     old_path = getattr(obj, "path", None) if descriptor.is_tree else None
     data = _validate(get_update_model(descriptor), payload).model_dump(exclude_unset=True)
     child_rows = {c.field: data.pop(c.field, None) for c in descriptor.children}
+    clearance = await get_field_clearance(db, user, descriptor.permission_name)
+    _keep_masked_values(descriptor, data, clearance)
     for key, value in data.items():
         setattr(obj, key, value)
     obj.modified_by = user.id
@@ -389,7 +412,6 @@ async def update_document(
     )
     await db.commit()
     await db.refresh(obj)
-    clearance = await get_field_clearance(db, user, descriptor.permission_name)
     return await _serialize_with_children(db, descriptor, obj, clearance=clearance)
 
 

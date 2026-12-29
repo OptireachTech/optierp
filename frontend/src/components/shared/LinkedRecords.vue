@@ -9,6 +9,7 @@ import { api } from "@/api/client";
 import FormBuilder, { type FieldConfig } from "@/components/shared/FormBuilder.vue";
 import type { DocTypeMeta, MetaLink } from "@/types/registry";
 import type { ErrorEnvelope } from "@/types/core";
+import { changedFields } from "@/utils/changedFields";
 
 const props = defineProps<{ parentId: string; link: MetaLink }>();
 
@@ -20,6 +21,8 @@ const loaded = ref(false);
 
 const showForm = ref(false);
 const editing = ref<Record<string, unknown>>({});
+// The record as listed, when editing: the save sends only what differs from it.
+const original = ref<Record<string, unknown>>({});
 const editId = ref<string | null>(null);
 const saving = ref(false);
 const error = ref<ErrorEnvelope | null>(null);
@@ -74,6 +77,7 @@ function startAdd(): void {
 }
 function startEdit(rec: Rec): void {
   editing.value = { ...rec };
+  original.value = { ...rec };
   editId.value = rec.id;
   error.value = null;
   showForm.value = true;
@@ -85,10 +89,15 @@ function cancelForm(): void {
 async function saveRecord(): Promise<void> {
   saving.value = true;
   error.value = null;
-  const payload = { ...editing.value, [props.link.link_field]: props.parentId };
   try {
-    if (editId.value) await api.patch(`${endpoint.value}/${editId.value}`, payload);
-    else await api.post(endpoint.value, payload);
+    if (editId.value) {
+      const changes = changedFields(original.value, editing.value);
+      if (Object.keys(changes).length > 0) {
+        await api.patch(`${endpoint.value}/${editId.value}`, changes);
+      }
+    } else {
+      await api.post(endpoint.value, { ...editing.value, [props.link.link_field]: props.parentId });
+    }
     showForm.value = false;
     await fetchRecords();
   } catch (e) {
