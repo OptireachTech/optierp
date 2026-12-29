@@ -59,8 +59,21 @@ async def test_owner_sees_every_non_practice_card_with_correct_numbers(ctx):
     assert body["period"]["to"] == today.isoformat()
     assert {"previous_from", "previous_to"} <= set(body["period"]) and body["as_of"]
     cards = _cards(body)
-    assert set(cards) == {"sales", "purchases", "profit", "cash_bank", "receivables", "payables",
-                          "low_stock", "production", "tax_due"}  # no practice card: not a practice
+    # The owner's Home (docs/ROLE_DASHBOARD_PLAN.md §5); no practice or secretarial cards: neither is set up.
+    assert body["persona"]["key"] == "owner"
+    # Grouped by section (money, compliance, work, stock, production, sales, purchase), persona order inside.
+    assert [c["key"] for c in body["cards"]] == [
+        "sales", "profit", "cash_bank", "receivables", "payables", "purchases", "collections", "expenses",
+        "bank_unreconciled", "tax_due", "drafts", "stock_value", "low_stock", "production", "sales_orders",
+        "customers", "purchase_orders", "suppliers"]
+    assert [s["key"] for s in body["sections"]] == ["money", "compliance", "work", "stock", "production", "sales", "purchase"]
+    in_period = sum(1 for d in (today, today - timedelta(days=70)) if d.isoformat() >= body["period"]["from"])
+    assert cards["sales"]["detail"]["invoice_count"] == in_period and "a month on average" in cards["sales"]["summary"]
+    assert not [k for k, c in cards.items() if c["detail"].get("unavailable")]
+    assert len(cards["sales"]["series"]["points"]) == 12 and cards["sales"]["report"] == "sales-trend"
+    # The months of this financial year in the series add up to the year-to-date card.
+    in_fy = [p for p in cards["sales"]["series"]["points"] if p["month"] >= body["period"]["from"][:7]]
+    assert sum(float(p["value"]) for p in in_fy) == pytest.approx(float(cards["sales"]["value"]))
     assert float(cards["purchases"]["value"]) == 300
     assert cards["sales"]["previous_value"] is not None  # compare=true
     recv = cards["receivables"]

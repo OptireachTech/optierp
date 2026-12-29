@@ -18,7 +18,7 @@ code disagree, the code wins. The developer guide is [MOBILE_APP_DEVELOPER_GUIDE
 | 6 | Login session for a mobile app | **Built** and checked live (§2.2) | None |
 | 7 | Edit and delete draft documents | **Built** for 12 document types, both edit and delete (§2.4) | None |
 | 8 | List of documents waiting for approval | **Built** (§2.3) | None |
-| 9 | Dashboard numbers per role | **Built** (§2.6), including GST and TDS returns overdue and receivables and payables compared with the previous period | Known limits only (§2.6) |
+| 9 | Dashboard numbers per role | **Built** (§2.6), including GST and TDS returns overdue, receivables and payables compared with the previous period, and (2026-12-29) a Home per job: persona, compliance, stock, production, sales and purchase cards, 12-month series, tone and summary | Known limits only (§2.6) |
 | 10 | Barcode, serial and batch search | **Built** (§2.1) | None |
 
 ## 2. What is built
@@ -139,8 +139,38 @@ Added on 2026-12-27:
 - **Receivables and payables have a previous value** with `compare=true`: today's outstanding less the
   ledger's movement since the previous period's end.
 
-Limits that remain: low stock, production and the two due-date cards have no previous value (they are
-counts as at today); the GST calendar assumes a monthly filer; the 60-second cache is per server process.
+Added on 2026-12-29 (your note that CS/compliance had 0 cards, stock 1, manufacturing 2, sales and
+purchase 4; design in [ROLE_DASHBOARD_PLAN.md](ROLE_DASHBOARD_PLAN.md)):
+
+- **`persona`** at the top level: `{key, label, profile, profile_label, all[], roles[]}`. The server
+  decides the job from the roles (including custom roles, by module); show `persona.label` and do not
+  work it out from role names. `profile` / `profile_label` is the Team preset (`store_keeper`, …).
+- **`?persona=<key>`** shows one job's Home (one of `persona.all`; an owner may ask for any; otherwise
+  422 with `field: "persona"`). **`?view=all`** shows every card the person may read.
+- **`sections[]`** `{key, label}` and `card.section`: cards come grouped by section in that order.
+- On every card: **`tone`** (`good`, `neutral`, `warning`, `critical`), **`summary`** (one line ready
+  to show, ₹ with Indian grouping), **`report`** (analytics report id with the rows behind the card,
+  only if the person may run it) and **`series`** (12 monthly points `{month, label, value}`; trailing
+  for flows and stock value, next 12 months for the compliance calendar).
+- **23 new cards.** Compliance: obligations, meetings, evidence pending, my tasks, approvals waiting,
+  DSCs expiring, practice clients. Stock: stock value, goods to receive, goods to dispatch (item and
+  quantity only: stock roles cannot read orders, so no supplier, customer or value). Production: job
+  cards, inspections pending, work orders completed. Sales and purchase: open quotations, orders to
+  deliver, customers, orders to receive, material requests, suppliers. Accounts: collections,
+  expenses, bank lines to match, drafts to submit.
+- Single-role counts with default permissions: Company Secretary 6–8, CS Associate / Trainee /
+  Reviewer 6, Stock Manager / User 6, Manufacturing Manager / User 6, Sales and Purchase roles 7,
+  Accounts User 13, Accounts Manager 14, Viewer 16. A compliance person on a company with no
+  secretarial entity still gets the obligations card with `detail.setup_needed: true`.
+- Fixed at the same time: someone limited to their own sales or purchase documents could be shown a
+  colleague's cached totals for up to 60 seconds; their cards are now cached per person.
+
+All new fields are optional and every existing card key keeps its meaning, so a build that ignores
+them keeps working.
+
+Limits that remain: count and deadline cards have no previous value (they are as at today); the GST
+calendar assumes a monthly filer; drafts do not count manufacturing documents; the 60-second cache is
+per server process.
 
 ### 2.7 Visiting cards and document capture (items 2 and 4)
 
