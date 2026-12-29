@@ -271,7 +271,10 @@ class RolePermission(Base, DocumentMixin):
 
     __tablename__ = "role_permissions"
     __table_args__ = (
-        UniqueConstraint("role", "doctype", "company_id", name="uq_role_doctype_company"),
+        # NULLS NOT DISTINCT (migration 0156): one global row per role and doctype, not one per NULL.
+        UniqueConstraint(
+            "role", "doctype", "company_id", name="uq_role_doctype_company", postgresql_nulls_not_distinct=True
+        ),
         Index("ix_role_permissions_doctype", "doctype"),
     )
 

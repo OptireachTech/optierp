@@ -49428,7 +49428,7 @@
        }
       ],
       "title": "Account Number",
-      "sensitivity": "pii"
+      "sensitivity": "standard"
      },
      "account_type": {
       "anyOf": [
@@ -49497,7 +49497,7 @@
        }
       ],
       "title": "Account Number",
-      "sensitivity": "pii"
+      "sensitivity": "standard"
      },
      "parent_account_id": {
       "anyOf": [
@@ -49645,7 +49645,7 @@
        }
       ],
       "title": "Account Number",
-      "sensitivity": "pii"
+      "sensitivity": "standard"
      },
      "parent_account_id": {
       "anyOf": [
@@ -49768,7 +49768,7 @@
        }
       ],
       "title": "Account Number",
-      "sensitivity": "pii"
+      "sensitivity": "standard"
      },
      "account_type": {
       "anyOf": [

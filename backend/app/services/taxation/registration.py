@@ -85,10 +85,15 @@ async def upsert_registration(
     if user.company_id is None:
         raise ValidationError("company_id required", code="company_required")
     cls = await _class_row(db, payload.assessee_class_code)
-    pan = (payload.pan or "").strip().upper() or None
+    row = await get_registration(db, user.company_id)
+    if "pan" in payload.model_fields_set or row is None:
+        pan = (payload.pan or "").strip().upper() or None
+    else:
+        # Not sent: someone without personal-data clearance was shown the PAN masked, and the
+        # blank they sent back was dropped (app/core/field_masking.py). Keep the stored one.
+        pan = row.pan
     validate_pan_vs_class(pan, payload.assessee_class_code, cls.pan_4th_chars)
 
-    row = await get_registration(db, user.company_id)
     if row is None:
         row = TaxRegistration(company_id=user.company_id)
         db.add(row)

@@ -725,7 +725,7 @@ async def access_options(db: AsyncSession, user: CurrentUser) -> AccessOptionsOu
                             presets=presets)
 
 
-_UNDO = frozenset({"cancel", "amend", "delete"})
+_UNDO = frozenset({"cancel", "delete"})
 _ENTER = frozenset({"create", "write", "submit"})
 _FIELD_GATES = frozenset({"read_pii", "read_restricted"})
 
@@ -733,7 +733,7 @@ _FIELD_GATES = frozenset({"read_pii", "read_restricted"})
 def module_level(module: str, permissions: dict[str, set[str]]) -> str:
     """How much of a module ``permissions`` open, in the words Team uses:
 
-    * ``manage``: can cancel, amend or delete something in it;
+    * ``manage``: can cancel or delete something in it;
     * ``enter``: can create, edit or submit;
     * ``view``: reads its documents;
     * ``lookup``: reads only its lists (masters) that other work picks from, e.g. a store

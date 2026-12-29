@@ -10,7 +10,7 @@
   },
   {
     "name": "Accounts Manager",
-    "description": "Runs the books: journals, payments, invoices, budgets, banks, assets and tax computations, including cancelling and amending them.",
+    "description": "Runs the books: journals, payments, invoices, budgets, banks, assets and tax computations, including cancelling them and deleting drafts; sees contact, PAN and bank details.",
     "is_system": true,
     "kind": "module",
     "module": "accounting",
@@ -19,7 +19,7 @@
   },
   {
     "name": "Accounts User",
-    "description": "An accounts clerk: enters and submits journals, payments and invoices; cannot cancel, amend or delete anything.",
+    "description": "An accounts clerk: enters and submits journals, payments and invoices; cannot cancel or delete anything, and sees personal details hidden.",
     "is_system": true,
     "kind": "module",
     "module": "accounting",
@@ -28,7 +28,7 @@
   },
   {
     "name": "Stock Manager",
-    "description": "Runs the store: receipts, deliveries, stock entries and stock counts, including cancelling them; items and price lists.",
+    "description": "Runs the store: receipts, deliveries, stock entries and stock counts, including cancelling them and deleting drafts; items and price lists.",
     "is_system": true,
     "kind": "module",
     "module": "stock",
@@ -37,7 +37,7 @@
   },
   {
     "name": "Stock User",
-    "description": "A store keeper: records receipts, deliveries, stock entries and stock counts; cannot cancel, amend or delete anything.",
+    "description": "A store keeper: records receipts, deliveries, stock entries and stock counts; cannot cancel or delete anything.",
     "is_system": true,
     "kind": "module",
     "module": "stock",
@@ -46,7 +46,7 @@
   },
   {
     "name": "Purchase Manager",
-    "description": "Runs buying: material requests, RFQs, purchase orders, receipts and supplier invoices, including cancelling and amending them; suppliers.",
+    "description": "Runs buying: material requests, RFQs, purchase orders, receipts and supplier invoices, including cancelling them and deleting drafts; suppliers, with their contact details hidden.",
     "is_system": true,
     "kind": "module",
     "module": "buying",
@@ -55,7 +55,7 @@
   },
   {
     "name": "Purchase User",
-    "description": "A buyer: raises material requests, RFQs, purchase orders and receipts, and drafts supplier invoices; cannot cancel, amend or delete anything.",
+    "description": "A buyer: raises material requests, RFQs, purchase orders and receipts, and drafts supplier invoices; cannot cancel or delete anything.",
     "is_system": true,
     "kind": "module",
     "module": "buying",
@@ -64,7 +64,7 @@
   },
   {
     "name": "Sales Manager",
-    "description": "Runs sales: quotations, sales orders, deliveries and invoices, including cancelling and amending them; customers and pricing.",
+    "description": "Runs sales: quotations, sales orders, deliveries and invoices, including cancelling them and deleting drafts; customers with their contact details, and pricing.",
     "is_system": true,
     "kind": "module",
     "module": "selling",
@@ -73,7 +73,7 @@
   },
   {
     "name": "Sales User",
-    "description": "A salesperson: raises quotations, sales orders and deliveries, and drafts invoices; cannot cancel, amend or delete anything.",
+    "description": "A salesperson: raises quotations, sales orders and deliveries, and drafts invoices; cannot cancel or delete anything, and sees customers' contact details hidden.",
     "is_system": true,
     "kind": "module",
     "module": "selling",
@@ -118,7 +118,7 @@
   },
   {
     "name": "Manufacturing User",
-    "description": "On the shop floor: enters and submits work orders, job cards, stock entries and inspections; cannot cancel, amend or delete anything.",
+    "description": "On the shop floor: enters and submits work orders, job cards, stock entries and inspections; cannot cancel or delete anything.",
     "is_system": true,
     "kind": "module",
     "module": "manufacturing",
@@ -154,7 +154,7 @@
   },
   {
     "name": "Company Secretary",
-    "description": "Runs statutory records, registers, meetings and compliance, including cancelling and amending them.",
+    "description": "Runs statutory records, registers, meetings and compliance, including cancelling and deleting them; sees directors' and members' personal and KYC details.",
     "is_system": true,
     "kind": "module",
     "module": "secretarial",
@@ -163,7 +163,7 @@
   },
   {
     "name": "CS Associate",
-    "description": "Prepares secretarial records and registers; cannot submit, cancel, waive obligations or issue certified copies.",
+    "description": "Prepares secretarial records and registers; cannot submit, cancel, waive obligations or issue certified copies. Personal and KYC details are hidden.",
     "is_system": true,
     "kind": "module",
     "module": "secretarial",
@@ -172,7 +172,7 @@
   },
   {
     "name": "CS Trainee",
-    "description": "Reads secretarial records and registers; changes nothing.",
+    "description": "Reads secretarial records and registers, with personal and KYC details hidden; changes nothing.",
     "is_system": true,
     "kind": "extra",
     "module": "secretarial",
@@ -181,7 +181,7 @@
   },
   {
     "name": "Compliance Reviewer",
-    "description": "Reviews compliance: approves items and publishes statutory content; reads the other secretarial records.",
+    "description": "Reviews compliance: approves items and publishes statutory content; reads the other secretarial records, with personal and KYC details hidden.",
     "is_system": true,
     "kind": "extra",
     "module": "secretarial",
@@ -199,7 +199,7 @@
   },
   {
     "name": "Delegated CS Secretarial",
-    "description": "Projection of an engagement: full secretarial access to a client's entity. Not assigned by hand.",
+    "description": "Projection of an engagement: full secretarial access to a client's entity, personal and KYC details included. Not assigned by hand.",
     "is_system": true,
     "kind": "delegated",
     "module": null,
@@ -208,7 +208,7 @@
   },
   {
     "name": "Delegated CS Observer",
-    "description": "Projection of a read-only engagement. Not assigned by hand.",
+    "description": "Projection of a read-only engagement, with personal and KYC details hidden. Not assigned by hand.",
     "is_system": true,
     "kind": "delegated",
     "module": null,
@@ -325,7 +325,7 @@
   },
   {
     "name": "Practice Viewer",
-    "description": "Projected into a managed client's books for a staff member at View: reads, prints and reports. Not assigned by hand.",
+    "description": "Projected into a managed client's books for a staff member at View: reads, prints and reports, with personal details hidden. Not assigned by hand.",
     "is_system": true,
     "kind": "projected",
     "module": null,
@@ -334,7 +334,7 @@
   },
   {
     "name": "Practice Preparer",
-    "description": "Projected into a managed client's books for a staff member at Prepare: enters drafts; cannot submit, cancel, amend or delete. Not assigned by hand.",
+    "description": "Projected into a managed client's books for a staff member at Prepare: enters drafts; cannot submit, cancel or delete. Not assigned by hand.",
     "is_system": true,
     "kind": "projected",
     "module": null,
@@ -343,7 +343,7 @@
   },
   {
     "name": "Delegated CA Preparer",
-    "description": "Engagement projection for a firm member at Prepare on a bookkeeping grant: enters drafts in the client's books; cannot submit, cancel, amend or delete. Not assigned by hand.",
+    "description": "Engagement projection for a firm member at Prepare on a bookkeeping grant: enters drafts in the client's books; cannot submit, cancel or delete. Not assigned by hand.",
     "is_system": true,
     "kind": "delegated",
     "module": null,

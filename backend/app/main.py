@@ -13,6 +13,7 @@ from fastapi.responses import JSONResponse
 from app.api.v1.router import api_v1_router
 from app.core.config import get_settings
 from app.core.exceptions import AppError
+from app.core.field_masking import FieldMaskingMiddleware
 from app.core.idempotency import IdempotencyReplay, replay_response
 from app.core.logging import configure_logging, get_logger, new_trace_id
 from app.core.production_guard import enforce as enforce_production_config
@@ -74,6 +75,9 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
 
+    # Innermost: masks personal data in answers for callers not cleared to see it
+    # (app/core/field_masking.py). Added first, so every other middleware wraps it.
+    app.add_middleware(FieldMaskingMiddleware)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,

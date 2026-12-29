@@ -37,9 +37,11 @@ MODULES: dict[str, str] = {
 }
 
 BASE_ACTIONS = ("read", "write", "create", "delete", "print", "email", "report", "download", "export")
-DOCUMENT_ACTIONS = ("submit", "cancel", "amend")
+# No "amend": no route ever checked it, and amending is cancelling and entering the document
+# again (docs/RBAC_SIMULATION_2026-12-29.md, F5). The column stays in role_permissions, unused.
+DOCUMENT_ACTIONS = ("submit", "cancel")
 # The actions that change a document. A role holding any of these needs `needs_read`.
-CHANGING_ACTIONS = frozenset({"write", "create", "submit", "amend"})
+CHANGING_ACTIONS = frozenset({"write", "create", "submit"})
 # What every role a person can be given must read, whatever its module: nearly every form
 # shows or picks the company (a Stock User's Delivery Note had an empty Company field).
 BASELINE_READ: tuple[str, ...] = ("Company",)
@@ -50,11 +52,12 @@ class CatalogueEntry:
     doctype: str
     module: str
     # Submittable documents have a draft → submitted → cancelled life (docstatus) and so the
-    # submit / cancel / amend actions; masters and settings do not.
+    # submit / cancel actions; masters and settings do not.
     submittable: bool = False
     needs_read: tuple[str, ...] = ()
-    # Holds personal data (PAN, phone, bank details, DIN…): the editor offers the
-    # PII / restricted toggles on it (Privacy Phase 1).
+    # Holds personal data (PAN, phone, bank details, DIN…), or guards a route that returns
+    # some: the editor offers the PII / restricted toggles on it (Privacy Phase 1), and
+    # tests/unit/test_field_masking.py fails when a guarding doctype is not marked.
     sensitive: bool = False
 
     @property
@@ -66,10 +69,11 @@ def _e(doctype: str, module: str, *, sub: bool = False, needs: tuple[str, ...] =
     return CatalogueEntry(doctype, module, sub, needs, pii)
 
 
+# The order and invoice forms pick a sales / purchase tax template (GET /tax-templates).
 _SALES_DOC = ("Customer", "Item", "Address", "Contact", "Terms Template", "Payment Terms Template",
-              "Tax Category", "Item Tax Template")
+              "Tax Category", "Item Tax Template", "Tax Template")
 _PURCHASE_DOC = ("Supplier", "Item", "Address", "Contact", "Terms Template", "Payment Terms Template",
-                 "Tax Category", "Item Tax Template")
+                 "Tax Category", "Item Tax Template", "Tax Template")
 
 _SECRETARIAL_DOCTYPES = (
     "Approval", "Auditor", "Beneficial Owner", "Capital Event", "Certified True Copy", "Charge",
@@ -77,7 +81,9 @@ _SECRETARIAL_DOCTYPES = (
     "Entity", "Filing", "Financial Facts", "Group Link", "Meeting", "Member", "Person",
     "Related Party", "Share Certificate", "Share Transfer", "Task", "s.186 Entry",
 )
-_SECRETARIAL_PII = frozenset({"Auditor", "Beneficial Owner", "DSC", "Member", "Person"})
+_SECRETARIAL_PII = frozenset({
+    "Auditor", "Beneficial Owner", "Certified True Copy", "DSC", "Entity", "Meeting", "Member", "Person",
+})
 
 _ENTRIES: tuple[CatalogueEntry, ...] = (
     # --- Sales ---------------------------------------------------------------------------
@@ -133,7 +139,8 @@ _ENTRIES: tuple[CatalogueEntry, ...] = (
     _e("Workstation", "manufacturing"),
     _e("Subcontract Job", "manufacturing", sub=True, needs=("Supplier", "Item", "Warehouse")),
     # --- Accounts (incl. banking) --------------------------------------------------------
-    _e("Sales Invoice", "accounting", sub=True, needs=_SALES_DOC),
+    # pii: statements of account and dunning letters show the customer's email.
+    _e("Sales Invoice", "accounting", sub=True, needs=_SALES_DOC, pii=True),
     _e("Purchase Invoice", "accounting", sub=True, needs=_PURCHASE_DOC),
     _e("Journal Entry", "accounting", sub=True, needs=("Account", "Cost Center")),
     _e("Payment Entry", "accounting", sub=True, needs=("Account", "Mode of Payment")),
@@ -143,8 +150,8 @@ _ENTRIES: tuple[CatalogueEntry, ...] = (
     _e("Account", "accounting"),
     _e("Cost Center", "accounting"),
     _e("Fiscal Year", "accounting"),
-    _e("Budget", "accounting", sub=True, needs=("Account", "Cost Center", "Fiscal Year")),
-    _e("Bank", "accounting"),
+    _e("Budget", "accounting", sub=True, needs=("Account", "Cost Center", "Fiscal Year", "Monthly Distribution")),
+    _e("Bank", "accounting", pii=True),
     _e("Bank Account", "accounting", needs=("Bank", "Account"), pii=True),
     _e("Bank Transaction", "accounting", needs=("Bank Account",)),
     _e("Mode of Payment", "accounting"),
@@ -160,8 +167,8 @@ _ENTRIES: tuple[CatalogueEntry, ...] = (
     _e("Shareholder", "accounting", pii=True),
     # --- Taxation ------------------------------------------------------------------------
     _e("GST Return", "taxation", sub=True),
-    _e("TDS Return", "taxation", sub=True),
-    _e("Income Tax Computation", "taxation", sub=True),
+    _e("TDS Return", "taxation", sub=True, pii=True),
+    _e("Income Tax Computation", "taxation", sub=True, pii=True),
     _e("Tax Template", "taxation"),
     _e("Item Tax Template", "taxation"),
     _e("Tax Category", "taxation"),
@@ -186,7 +193,7 @@ _ENTRIES: tuple[CatalogueEntry, ...] = (
     _e("All Practice Clients", "practice"),
     _e("Client Assignment", "practice"),
     # --- Setup and administration --------------------------------------------------------
-    _e("Company", "setup"),
+    _e("Company", "setup", pii=True),
     _e("Currency", "setup"),
     _e("Address", "setup", pii=True),
     _e("Contact", "setup", pii=True),
@@ -194,7 +201,7 @@ _ENTRIES: tuple[CatalogueEntry, ...] = (
     _e("Document Capture", "setup", pii=True),
     _e("User", "setup", pii=True),
     _e("Role", "setup"),
-    _e("System Settings", "setup"),
+    _e("System Settings", "setup", pii=True),
     _e("Naming Series", "setup"),
     _e("Workflow", "setup"),
 )

@@ -8,13 +8,15 @@ superuser role, as in ERPNext.
 """
 
 import uuid
-from typing import Annotated
+from typing import Annotated, Any
 
-from fastapi import Depends
+from fastapi import Depends, Request
+from pydantic import BaseModel
 from sqlalchemy import and_, exists, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import PermissionDeniedError
+from app.core.field_masking import mask_with, note_clearance, strip_with
 from app.core.security import CurrentUser, get_current_user, get_tenant_db
 from app.models.core import CompanyRoleCustomisation, RolePermission, UserRole
 
@@ -181,17 +183,51 @@ async def get_field_clearance(
     return can_read_pii, can_read_restricted
 
 
+async def mask_for_caller(
+    db: AsyncSession, user: CurrentUser, doctype: str, data: Any, model: type[BaseModel]
+) -> Any:
+    """For a route marked ``masked_in_route`` (``app/core/field_masking.py``): hide, in place,
+    the fields of ``data`` (JSON-shaped: a dumped ``model``, or a list of them) that ``user`` is
+    not cleared to see on ``doctype``. Returns ``data``."""
+    mask_with(data, model, await get_field_clearance(db, user, doctype))
+    return data
+
+
+async def strip_for_caller(
+    db: AsyncSession, user: CurrentUser, doctype: str, data: Any, model: type[BaseModel]
+) -> Any:
+    """The save side of ``mask_for_caller``: drop the blanks a masked form sends back for fields
+    ``user`` cannot see on ``doctype``, so they leave the stored value alone. Returns ``data``."""
+    strip_with(data, model, await get_field_clearance(db, user, doctype))
+    return data
+
+
+async def _clearance_any(db: AsyncSession, user: CurrentUser, doctypes: list[str]) -> tuple[bool, bool]:
+    """A route open to several doctypes: the caller is cleared through any one they hold."""
+    pii = restricted = False
+    for doctype in doctypes:
+        can_pii, can_restricted = await get_field_clearance(db, user, doctype)
+        pii, restricted = pii or can_pii, restricted or can_restricted
+    return pii, restricted
+
+
 def require_any_permission(*pairs: tuple[str, str]):
     """FastAPI dependency factory: 403 unless the user holds at least one of the
     ``(doctype, action)`` permissions. For screens two kinds of user share, e.g. the GST
     settings a GST advisor must read but only the business may change."""
 
     async def _check(
+        request: Request,
         current_user: Annotated[CurrentUser, Depends(get_current_user)],
         db: Annotated[AsyncSession, Depends(get_tenant_db)],
     ) -> CurrentUser:
         for doctype, action in pairs:
             if await has_permission(db, current_user, doctype, action):
+                async def clearance() -> tuple[bool, bool]:
+                    granted = [d for d, a in pairs if await has_permission(db, current_user, d, a)]
+                    return await _clearance_any(db, current_user, granted)
+
+                await note_clearance(request, clearance)
                 return current_user
         wanted = " or ".join(f"'{a}' on {d}" for d, a in pairs)
         raise PermissionDeniedError(f"Insufficient permissions: requires {wanted}")
@@ -203,6 +239,7 @@ def require_permission(doctype: str, action: str):
     """FastAPI dependency factory: 403 unless the user holds the permission."""
 
     async def _check(
+        request: Request,
         current_user: Annotated[CurrentUser, Depends(get_current_user)],
         db: Annotated[AsyncSession, Depends(get_tenant_db)],
     ) -> CurrentUser:
@@ -210,6 +247,9 @@ def require_permission(doctype: str, action: str):
             raise PermissionDeniedError(
                 f"Insufficient permissions: requires '{action}' on {doctype}"
             )
+        # Personal data in the answer (and blanks sent back for it) follow the caller's
+        # clearance on this doctype, as the metadata engine's do (app/core/field_masking.py).
+        await note_clearance(request, lambda: get_field_clearance(db, current_user, doctype))
         return current_user
 
     return _check

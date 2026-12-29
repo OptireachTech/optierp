@@ -113,7 +113,7 @@ const LEVELS = [
       </tbody>
     </table>
     <p class="text-xs text-gray-500">
-      <b>User</b> enters and submits documents. <b>Manager</b> also cancels, amends and sets up the module's masters.
+      <b>User</b> enters and submits documents. <b>Manager</b> also cancels, deletes drafts and sets up the module's masters.
     </p>
 
     <fieldset v-if="options.extra_roles.length" :disabled="isOwner" :class="isOwner ? 'opacity-40' : ''">

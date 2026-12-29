@@ -22,10 +22,10 @@ const error = ref("");
 const notice = ref("");
 const saving = ref(false);
 
-const CHANGING = new Set(["write", "create", "submit", "amend"]);
+const CHANGING = new Set(["write", "create", "submit"]);
 const COLUMNS: { key: string; label: string }[] = [
   { key: "read", label: "View" }, { key: "create", label: "Create" }, { key: "write", label: "Edit" },
-  { key: "submit", label: "Submit" }, { key: "cancel", label: "Cancel" }, { key: "amend", label: "Amend" },
+  { key: "submit", label: "Submit" }, { key: "cancel", label: "Cancel" },
   { key: "delete", label: "Delete" }, { key: "print", label: "Print" }, { key: "email", label: "Email" },
   { key: "report", label: "Reports" }, { key: "export", label: "Export" }, { key: "read_pii", label: "Personal" },
 ];

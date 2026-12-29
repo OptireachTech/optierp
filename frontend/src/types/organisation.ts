@@ -246,7 +246,7 @@ export const ACCESS_LEVEL_LABEL: Record<ClientLevel, string> = {
 
 export const ACCESS_LEVEL_HINT: Record<ClientLevel, string> = {
   view: "reads, prints and reports; changes nothing",
-  prepare: "enters drafts; cannot submit, cancel or amend",
+  prepare: "enters drafts; cannot submit, cancel or delete",
   full: "everything the client's access allows",
 };
 

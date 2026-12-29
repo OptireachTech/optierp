@@ -73,7 +73,7 @@ const LEVEL_CLASS: Record<AccessLevel, string> = {
   enter: "bg-emerald-100 text-emerald-800", manage: "bg-violet-100 text-violet-800", full: "bg-violet-100 text-violet-800",
 };
 const ACTION_LABEL: Record<string, string> = {
-  read: "view", create: "create", write: "edit", submit: "submit", cancel: "cancel", amend: "amend",
+  read: "view", create: "create", write: "edit", submit: "submit", cancel: "cancel",
   delete: "delete", print: "print", email: "email", report: "reports", download: "download", export: "export",
 };
 const ACTION_ORDER = Object.keys(ACTION_LABEL);

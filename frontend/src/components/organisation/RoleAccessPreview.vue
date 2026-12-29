@@ -54,8 +54,8 @@ const LEVEL_MEANING: Record<AccessLevel, string> = {
   none: "Cannot open it.",
   lookup: "Only picks from its lists while doing other work, such as a customer on a delivery note.",
   view: "Reads, prints and runs reports; changes nothing.",
-  enter: "Creates and edits; cannot cancel, amend or delete.",
-  manage: "Creates and edits, and can also cancel, amend or delete.",
+  enter: "Creates and edits; cannot cancel or delete.",
+  manage: "Creates and edits, and can also cancel or delete.",
   full: "Everything here, with nothing held back.",
 };
 const LEGEND: AccessLevel[] = ["manage", "enter", "view", "lookup"];
@@ -67,7 +67,6 @@ const COLUMNS: { key: string; label: string; also?: string }[] = [
   { key: "write", label: "Edit" },
   { key: "submit", label: "Submit" },
   { key: "cancel", label: "Cancel" },
-  { key: "amend", label: "Amend" },
   { key: "delete", label: "Delete" },
   { key: "print", label: "Print" },
   { key: "email", label: "Email" },
@@ -93,12 +92,12 @@ function sentences(rows: DoctypeAccess[]): { label: string; text: string; tone?:
   const out: { label: string; text: string; tone?: string }[] = [];
   const submits = docs.filter((d) => a(d, "submit"));
   const drafts = docs.filter((d) => !a(d, "submit") && a(d, "create", "write"));
-  const undoes = docs.filter((d) => a(d, "cancel", "amend", "delete"));
-  const reads = docs.filter((d) => !a(d, "submit", "create", "write", "cancel", "amend", "delete"));
+  const undoes = docs.filter((d) => a(d, "cancel", "delete"));
+  const reads = docs.filter((d) => !a(d, "submit", "create", "write", "cancel", "delete"));
   if (submits.length) out.push({ label: "Creates and submits", text: names(submits) });
   if (drafts.length) out.push({ label: "Drafts only, cannot submit", text: names(drafts), tone: "text-amber-800" });
-  if (undoes.length) out.push({ label: "Can cancel, amend or delete", text: names(undoes), tone: "text-violet-800" });
-  else if (submits.length || drafts.length) out.push({ label: "Cannot cancel, amend or delete", text: "any document here" });
+  if (undoes.length) out.push({ label: "Can cancel or delete", text: names(undoes), tone: "text-violet-800" });
+  else if (submits.length || drafts.length) out.push({ label: "Cannot cancel or delete", text: "any document here" });
   if (reads.length) out.push({ label: "Only views", text: names(reads) });
   const editsLists = lists.filter((d) => a(d, "create", "write", "delete"));
   const readsLists = lists.filter((d) => !a(d, "create", "write", "delete"));

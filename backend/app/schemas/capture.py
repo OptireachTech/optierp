@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import uuid
 from datetime import date, datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
+from app.core.field_masking import MaskedAs
 from app.core.sensitivity import pii_field
 from app.schemas.common import ORMModel
 
@@ -118,10 +119,22 @@ class CaptureCreate(BaseModel):
     extra_pages: list[CapturePage] = Field(default_factory=list, max_length=5)
 
 
+class CaptureFieldKeys(BaseModel):
+    """Which fields read from a visiting card hold personal data (``CARD`` in
+    ``app/services/capture/schemas.py``): ``fields`` is a plain dict keyed by field name, so only
+    these tags are read (``MaskedAs``, ``app/core/field_masking.py``). A hidden one goes out as
+    null; the review screen shows it blank and sends back only what the person changes."""
+
+    mobile: Any = pii_field(default=None)
+    phone: Any = pii_field(default=None)
+    email: Any = pii_field(default=None)
+    address: Any = pii_field(default=None)
+
+
 class CapturePatch(BaseModel):
     """Edit what was read. A field set to ``null`` is cleared. ``lines`` replaces every row."""
 
-    fields: dict[str, Any] | None = None
+    fields: Annotated[dict[str, Any] | None, MaskedAs(CaptureFieldKeys)] = None
     lines: list[dict[str, Any]] | None = None
     party_id: uuid.UUID | None = None
 
@@ -197,7 +210,7 @@ class CaptureResponse(BaseModel):
     modified: datetime
     provider: str | None = None
     error: str | None = None
-    fields: dict[str, FieldOut] = Field(default_factory=dict)
+    fields: Annotated[dict[str, FieldOut], MaskedAs(CaptureFieldKeys)] = Field(default_factory=dict)
     lines: list[dict[str, Any]] = Field(default_factory=list)
     uncertain_fields: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)

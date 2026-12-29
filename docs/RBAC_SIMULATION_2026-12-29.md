@@ -3,7 +3,10 @@
 > **For:** whoever owns access management and privacy (docs/USER_AND_ACCESS_MANAGEMENT_PLAN.md,
 > docs/PRIVACY_IMPLEMENTATION_PLAN.md). **Status:** run on 28–29 Dec 2026 against a throw-away copy of
 > the demo database at migration `0155_mobile_sign_in`. The demo database `erp` was not written to.
-> **Update 29 Dec:** F1 fixed (uncommitted) and `erp`'s history checked: nothing was lost there. F2–F6 open.
+> **Update 29 Dec:** F1 fixed (d91969b) and `erp`'s history checked: nothing was lost there. F2–F6 fixed
+> the same day, after the owner decided who sees personal details: migration `0156_personal_data_access`,
+> applied to `erp` after a verified backup (`backups/erp-at-0155-2026-12-29`), and checked live in the
+> browser. Each finding below ends with what was done.
 
 ## Verdict
 
@@ -16,10 +19,11 @@ The problems are around it, not in it:
 - **F1 (high, now fixed): saving a master record through the generic form erased personal data.** It
   hit a customer's email, a supplier's email and a bank account number. Reproduced, fixed, and never
   happened on `erp`.
-- **F2 (medium): field masking is inconsistent.** One path masks personal data from everyone but the
-  owner. The other path masks it from no one. A read-only CS Trainee sees directors' DIN and PAN.
-- F3–F6 (low): a few lookup gaps, a delete right no manager holds, an unused "amend" right, and duplicate
-  permission rows.
+- **F2 (medium, now fixed): field masking was inconsistent.** One path masked personal data from everyone
+  but the owner. The other path masked it from no one. A read-only CS Trainee saw directors' DIN and PAN.
+  Now every route masks it the same way, and the roles that need it were given it.
+- F3–F6 (low, now fixed): a few lookup gaps, a delete right no manager held, an unused "amend" right, and
+  duplicate permission rows.
 
 ## How it was run
 
@@ -131,6 +135,75 @@ suppliers and the documents that embed them are not mentioned there.
 customer's email; a Viewer or Stock User probably does not. Then grant `can_read_pii` to those roles and
 mask the hand-written routes the same way.
 
+**Decided and fixed on 29 Dec (uncommitted).** Who sees personal details (email, phone, address, PAN,
+bank) on the sensitive doctypes their role reads:
+
+| Sees them | Does not |
+|---|---|
+| Sales Manager, Accounts Manager (asked for by the owner) | Sales User, Accounts User, Purchase Manager, Purchase User, Stock and Manufacturing roles, Viewer |
+| Company Secretary and Delegated CS Secretarial, **plus the KYC tier** (DIN, date of birth, KYC) on the secretarial records | CS Associate, CS Trainee, Compliance Reviewer, Delegated CS Observer |
+| Practice Manager; and Practice Accountant, Practice Preparer, Delegated CA Bookkeeping and Delegated CA Preparer, which mirror the managers | Practice Viewer, Practice Staff, Practice Article |
+| The owner (System Manager), as before | |
+
+The owner chose the secretarial and CA-firm rows. Two follow from them by analogy and should be
+confirmed: Practice Manager sees personal details (on Company and Practice Client), and Purchase Manager
+does not, so suppliers' contact details stay hidden from buyers.
+
+- **One rule on every route.** `app/core/field_masking.py` reads each route's response model once for
+  fields tagged `pii_field()` / `restricted_field()`, nested ones included. `require_permission` and
+  `require_any_permission` record the caller's clearance on the doctype they check (for
+  `require_any_permission`, any granted doctype that clears the caller is enough). `FieldMaskingMiddleware`
+  then sends those fields as null (a list as `[]`) in a 2xx JSON answer. It runs after the handler, so
+  an email or PDF the server builds still has the real values.
+- **Saves keep what the caller could not see.** On a route that accepts tagged fields, an empty value
+  (null or "") for a field hidden from the caller is dropped before the body is validated, as F1 does
+  on `/registry`. A typed value is still saved. The PUT on the tax registration replaces the whole
+  record, so its service now keeps the stored PAN when none was sent.
+- **Mislabelled fields:** an Account's `account_number` (the ledger code, not a bank account) and the
+  assessee-class `pan_4th_chars` (a catalogue letter) are now `standard_field()`.
+- **Catalogue:** the doctypes that guard routes returning personal data are now marked sensitive, so the
+  role editor offers the switch on them: Sales Invoice (statements and dunning letters carry the
+  customer's email), Bank, TDS Return, Income Tax Computation, Company, System Settings, and the
+  secretarial Entity, Meeting and Certified True Copy.
+- **Guards:** `tests/unit/test_field_masking.py` fails if a route returns or accepts personal data
+  without a permission dependency, unless its module is on a short list with a reason (sign-in and the
+  caller's own profile, consent links, the caller's own mobile number, the organisation's team and
+  advisors, platform staff, the document portal, practice invitations). It also fails if a guarding
+  doctype is not marked sensitive.
+- **Answers built as plain dicts.** Tags live on models, so a route that answers a plain dict carries
+  none. The live check on `erp` found the gap: the Director KYC tracker showed a CS Trainee Priya Sharma's
+  DIN, email and KYC status, and the statutory registers (read through `ListResponse[dict]`) showed
+  members' PAN and email. Three markers now name the personal keys without changing what a route returns:
+  `@masked_as(Keys)` on a route, `Annotated[..., MaskedAs(Keys)]` on a field, and `@masked_in_route` for a
+  route that masks its own answer. Covered: the KYC tracker (DIN, email, KYC status and dates, and the
+  "last filed on" sentence that spells the date out), client request lists (who they went to, and the
+  reminder log), the certified-true-copy signatories and prefill (DIN), MCA captures (a director's DIN, the
+  company's email), visiting-card captures (mobile, phone, email, address), and every statutory register on
+  screen, in its CSV/XLSX export and on save, by the register's own doctype (a member's PAN on Secretarial
+  Member, not on Secretarial Entity).
+- **Second guard.** The same test now fails if a route guarded by such a doctype answers a plain dict, a
+  list or a file, or carries an untagged plain-dict field, without one of those markers, unless it is
+  listed there with the reason it needs none. 42 routes and 21 fields are listed. Most carry counts,
+  figures or labels. Two groups are deliberate exceptions and print personal data in full:
+  - **Documents, printed or filed whole** for whoever may print or read what they are made from: invoice
+    PDFs, statements and dunning letters, the e-invoice and e-way bill JSON, the income-tax return's
+    payload and values, the client consent certificate, a meeting's summary, papers and circulation
+    evidence. Masking a statutory or tax document would make it wrong.
+  - **Reminder settings and the sending log** (System Settings), read only by administrators in the
+    shipped roles.
+- **What users will notice:** screens that only display a masked value show it blank. An Accounts User's
+  TDS screens (26Q, Form 16A) show deductee PANs hidden; statements of account and dunning letters show
+  "No email on file" to a role without clearance. The CS Associate and CS Trainee no longer see DIN and
+  PAN. Role descriptions now say who sees what (migration 0156 and `data/seeds/roles.json`).
+- **Still open:**
+  - A search box still matches hidden values: a CS Trainee who types a DIN into the KYC tracker's search
+    finds the director, though the DIN shows blank.
+  - Delegated TDS Returns and Delegated Income Tax (an appointed CA's roles) hold no `can_read_pii`, as
+    before 0156. Now that masking applies on every route, Delegated TDS Returns sees deductee PANs hidden
+    on Form 26Q and Form 16A, and Delegated Income Tax sees the company's PAN hidden on the tax
+    registration. If they should see them, give them `can_read_pii` on TDS Return and Income Tax
+    Computation, as Delegated CS Secretarial has on the secretarial records.
+
 ### F3 — Low: screens that load a lookup the role cannot read
 
 Each screen opens and the refused lookup stays empty, as designed (`Promise.allSettled`), but a feature is
@@ -145,6 +218,10 @@ missing for the role:
   the catalogue's docstring). Without Tax Template, though, the tax-template picker is hidden, so these
   roles cannot apply one. A product call.
 
+**Fixed on 29 Dec (uncommitted):** Budget needs Monthly Distribution, and Accounts Manager and Accounts
+User read it. Sales and purchase documents need Tax Template, and the four sales and purchase roles read
+it. The chart of accounts stays closed to them.
+
 ### F4 — Low (decision): only the owner can delete a draft transaction
 
 The manager rights (`_ACCOUNTS_TXN_ALL` in `scripts/seed.py`) have no `delete`. Of the 12 documents
@@ -153,11 +230,22 @@ descriptions never promise delete to managers. But `tests/unit/test_role_classif
 "Cancel, amend and delete … stay with the Manager", and the User roles' descriptions ("cannot cancel,
 amend or delete") read as if managers can. Decide which is meant and align the other.
 
+**Fixed on 29 Dec (uncommitted):** managers delete drafts. `_ACCOUNTS_TXN_ALL` now carries `delete`, so
+the Sales, Purchase, Stock, Accounts and Manufacturing Managers can delete the drafts of the transactions
+they cancel. Practice Accountant mirrors this; the delegated CA rungs and the preparers do not.
+`delete_draft` still refuses anything submitted. Data Migration keeps delete with the owner: there it
+removes an import session, mapping or saved workbook, not a draft. Descriptions say "including cancelling
+them and deleting drafts".
+
 ### F5 — Low: the "amend" right does nothing
 
 Managers hold `amend`, the role editor shows it, and the descriptions promise "cancelling and amending".
 No route checks it (`grep` and the route table: none). Amending is in practice cancel and re-create. Either
 wire an amend action or drop the box.
+
+**Fixed on 29 Dec (uncommitted): the box is gone.** It was removed from the catalogue's document actions,
+the seed, the role editor, the access preview, Team, the mobile permission matrix and every role
+description. The `can_amend` column stays, set to false on every row by 0156.
 
 ### F6 — Low (hygiene): duplicate global permission rows
 
@@ -165,6 +253,48 @@ wire an amend action or drop the box.
 Margin Plan. `uq_role_doctype_company (role, doctype, company_id)` does not stop this, because NULLs are
 distinct. Harmless today: `has_permission`, `effective_permissions` and the role-customisation copy all
 OR the rows together. Fix: merge the pairs and recreate the index `NULLS NOT DISTINCT` (PostgreSQL 15+).
+
+**Fixed on 29 Dec (uncommitted):** 0156 merges each pair into one row. The merged row has every flag
+either row had, and is owner-only only if both rows were. 0156 then recreates `uq_role_doctype_company`
+as `UNIQUE NULLS NOT DISTINCT`, and the model says the same. The cause was the seed: the app's sessions do
+not autoflush, so `_grant` in `scripts/seed.py` could not see a row it had added earlier in the same run,
+and a role listed twice for a doctype (for example Company Secretary on Attachment, once for its actions
+and once for download/export) got a second row. `_grant` now looks among the pending rows first. The new
+constraint turned this into an error at once in the row-level-security tests, which seed from empty.
+
+### Migration 0156, checked on the scratch copy
+
+`0156_personal_data_access` applies the difference between the old and the new seed matrix (143 grants:
+read_pii and read_restricted, the F3 reads and the F4 deletes), turns amend off, merges duplicates and
+rewrites 18 role descriptions. `erp`'s global rows matched the old seed matrix exactly (read-only check), and
+so did the scratch copy:
+
+| On the copy | Before | After upgrade | After downgrade |
+|---|---|---|---|
+| Global rows vs the seed matrix | old matrix, 0 differences | new matrix, 0 differences | old matrix, 0 differences |
+| Rows / duplicate groups / amend rows | 1,029 / 12 / 63 | 1,023 / 0 / 0 | 1,017 / 0 / 62 |
+| Role descriptions vs `roles.json` | old text | new text | old text |
+
+A second upgrade gave the same result. A downgrade leaves the merged duplicates merged.
+`tests/unit/test_migration_0156.py` keeps the migration and the seed in step.
+
+### Live check on `erp` at 0156
+
+In the browser, against the demo database after the upgrade and a backend restart (the steps are
+scenarios A33–A35 of docs/ACCESS_MANAGEMENT_DEMO_GUIDE.md):
+
+| Login | Screen | Personal data |
+|---|---|---|
+| Maya (Sales, Accounts, Purchase and Stock Manager) | Customer Globex Retail; supplier Tyrell Plastics | Emails shown |
+| Sara (Sales User), Neha (Viewer) | Customer Globex Retail | Email blank |
+| Purchase Manager | Supplier Tyrell Plastics | Email blank |
+| Company Secretary | Directors & KMP, Director KYC, Members | DIN 07123456, email, KYC status, PAN AABPM5678D shown |
+| CS Trainee | The same three screens | All blank; names, appointments and the KYC due date shown |
+| Meera (owner) | Setup → Roles | Sales Manager, Accounts Manager and Company Secretary list where they see personal details; Sales User and CS Trainee say *Personal details stay masked*; no Amend column |
+
+The first run of the check found the KYC tracker and the members register still showing the CS
+Trainee DIN, email, KYC status and PAN: those routes answered plain dicts (see F2, *Answers built as
+plain dicts*). Fixed, tested, the backend restarted, and the check run again with the result above.
 
 ### Working as designed (noted, no change suggested)
 

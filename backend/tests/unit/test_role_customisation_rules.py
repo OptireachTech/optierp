@@ -30,7 +30,7 @@ def test_every_default_passes_the_rules_unchanged(role):
 
 def test_taking_away_cancel_is_allowed():
     grants = _default("Accounts Manager")
-    grants["Sales Invoice"] -= {"cancel", "amend"}
+    grants["Sales Invoice"] -= {"cancel"}
     assert "cancel" not in check(grants, _default("Accounts Manager"))["Sales Invoice"]
 
 
@@ -69,7 +69,7 @@ def test_any_action_brings_read():
 def test_summary_reads_in_plain_words():
     lines = summary(check(_default("Sales User"), _default("Sales User")))
     assert any(line.startswith("Creates and submits") and "Quotation" in line for line in lines)
-    assert "Cannot cancel, amend or delete anything." in lines
+    assert "Cannot cancel or delete anything." in lines
     assert lines[-1] == "Personal details stay masked."
 
 

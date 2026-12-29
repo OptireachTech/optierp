@@ -341,7 +341,7 @@ class SystemSettingResponse(DocumentMeta):
 class AccountListItem(ORMModel):
     id: uuid.UUID
     account_name: str
-    account_number: str | None = pii_field()
+    account_number: str | None = standard_field()  # the ledger code (e.g. 1110), not a bank account
     parent_account_id: uuid.UUID | None
     root_type: str
     report_type: str

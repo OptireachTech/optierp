@@ -8,7 +8,7 @@ Rules the editor and the server share:
 
 * only built-in module and extra roles (Sales User, Stock Manager, Viewer, ...) can be changed:
   never the owner role, a practice role, or a role an engagement or assignment projects;
-* each doctype offers the actions the permission catalogue gives it (submit / cancel / amend on
+* each doctype offers the actions the permission catalogue gives it (submit / cancel on
   documents only, the personal-data switches on sensitive ones);
 * any action needs read; a doctype that can be changed needs read on what its form picks from
   (``needs_read``); every role reads the company;
@@ -169,7 +169,7 @@ def summary(grants: Grants) -> list[str]:
         return ", ".join(found[:8]) + (f" and {len(found) - 8} more" if len(found) > 8 else "")
 
     lines = []
-    undo = names(lambda a: a & {"cancel", "amend", "delete"})
+    undo = names(lambda a: a & {"cancel", "delete"})
     submit = names(lambda a: "submit" in a)
     enter = names(lambda a: a & {"create", "write"} and "submit" not in a)
     view = names(lambda a: not a & (CHANGING_ACTIONS | {"cancel", "delete"}))
@@ -178,9 +178,9 @@ def summary(grants: Grants) -> list[str]:
     if enter:
         lines.append(f"Creates and edits {enter}.")
     if undo:
-        lines.append(f"Can cancel, amend or delete {undo}.")
+        lines.append(f"Can cancel or delete {undo}.")
     else:
-        lines.append("Cannot cancel, amend or delete anything.")
+        lines.append("Cannot cancel or delete anything.")
     if view:
         lines.append(f"Only views {view}.")
     pii = names(lambda a: "read_pii" in a)

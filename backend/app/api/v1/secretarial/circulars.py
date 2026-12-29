@@ -6,6 +6,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.field_masking import masked_as
 from app.core.permissions import require_permission
 from app.core.security import CurrentUser, get_tenant_db
 from app.schemas.common import ListResponse
@@ -19,12 +20,13 @@ from app.schemas.secretarial_governance import (
     CtcEmailIn,
     CtcIssueIn,
     CtcOut,
+    CtcPrefillKeys,
     EligibilityOut,
     RatifyIn,
     TallyOut,
 )
-from app.services.secretarial import circulation as circulation_service
 from app.services.secretarial import circular as service
+from app.services.secretarial import circulation as circulation_service
 from app.services.secretarial import ctc as ctc_service
 
 router = APIRouter(prefix="/secretarial", tags=["secretarial: governance"])
@@ -251,6 +253,7 @@ async def ratify(
     "Re-typing a resolution into a certificate is how the certified copy stops matching "
     "the minute book.",
 )
+@masked_as(CtcPrefillKeys)
 async def prefill(
     current_user: Annotated[CurrentUser, Depends(require_permission(CTC_DOCTYPE, "read"))],
     db: Annotated[AsyncSession, Depends(get_tenant_db)],

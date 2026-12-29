@@ -41,7 +41,9 @@ ROLE_CLASSIFICATION_FIELDS = ("kind", "module", "level", "assignable")
 
 # Default permission matrix: (role, doctype, allowed actions).
 # Extended by later modules as their doctypes are migrated.
-_ACCOUNTS_TXN_ALL = ["read", "write", "create", "submit", "cancel", "amend", "print", "email", "report"]
+# Managers delete drafts (draft_documents.delete_draft refuses anything submitted) and no longer
+# carry "amend", which no route checks (docs/RBAC_SIMULATION_2026-12-29.md, F4 and F5).
+_ACCOUNTS_TXN_ALL = ["read", "write", "create", "delete", "submit", "cancel", "print", "email", "report"]
 _ACCOUNTS_TXN_USER = ["read", "write", "create", "submit", "print", "email", "report"]
 
 # --- Module 13 (Secretarial) ------------------------------------------------------
@@ -95,8 +97,15 @@ _PREREQUISITE_READS: list[tuple[str, str, list[str]]] = [
         # BOM, Work Order, Production Plan, Subcontract Job pick items, warehouses, suppliers,
         # and a Work Order its operating cost account.
         ("Manufacturing Manager", ("Item", "Warehouse", "Supplier", "Account")),
-        # The Customer / Supplier forms pick a group and a territory.
-        ("Accounts Manager", ("Customer Group", "Territory", "Supplier Group")),
+        # The Customer / Supplier forms pick a group and a territory; a Budget picks a monthly
+        # distribution (a Selling master, so only the Sales roles read it before).
+        ("Accounts Manager", ("Customer Group", "Territory", "Supplier Group", "Monthly Distribution")),
+        ("Accounts User", ("Monthly Distribution",)),
+        # Quotations, orders and invoices pick a sales or purchase tax template.
+        ("Sales Manager", ("Tax Template",)),
+        ("Sales User", ("Tax Template",)),
+        ("Purchase Manager", ("Tax Template",)),
+        ("Purchase User", ("Tax Template",)),
         # Baseline (permission_catalogue.BASELINE_READ): every assignable role reads the company.
         *(
             (role, ("Company",))
@@ -112,7 +121,7 @@ _PREREQUISITE_READS: list[tuple[str, str, list[str]]] = [
 
 # Phase 1 (migration 0130, docs/USER_AND_ACCESS_MANAGEMENT_PLAN.md §5): the shop-floor half of the
 # manufacturing pair. Enters and submits work orders, job cards, stock entries and inspections;
-# reads BOMs, plans and subcontract jobs; cancels, amends and sets up nothing (the Manager does).
+# reads BOMs, plans and subcontract jobs; cancels, deletes and sets up nothing (the Manager does).
 _MANUFACTURING_USER_PERMISSIONS: list[tuple[str, str, list[str]]] = [
     *[("Manufacturing User", dt, _ACCOUNTS_TXN_USER)
       for dt in ("Work Order", "Job Card", "Stock Entry", "Quality Inspection")],
@@ -416,8 +425,9 @@ DEFAULT_PERMISSIONS: list[tuple[str, str, list[str]]] = [
     ("Manufacturing Manager", "Stock Entry", _ACCOUNTS_TXN_USER),
     # Module 12 — Data Migration (Tally import). Running an import creates
     # masters *and* posts vouchers across every module, so only Accounts Manager
-    # gets the write/submit/cancel actions; other managers can watch the run.
-    ("Accounts Manager", "Data Migration", _ACCOUNTS_TXN_ALL),
+    # gets the write/submit/cancel actions; other managers can watch the run. Not delete: that
+    # removes an import session, mapping or saved workbook, not a draft (System Manager keeps it).
+    ("Accounts Manager", "Data Migration", [a for a in _ACCOUNTS_TXN_ALL if a != "delete"]),
     ("Accounts User", "Data Migration", ["read", "report"]),
     ("Stock Manager", "Data Migration", ["read", "report"]),
     ("Sales Manager", "Data Migration", ["read", "report"]),
@@ -614,7 +624,18 @@ async def _seed_hsn_codes(db: AsyncSession) -> None:
 
 
 async def _grant(db: AsyncSession, role: str, doctype: str, actions) -> None:
-    perm = await db.scalar(
+    # The app's sessions do not autoflush, so a row this run added for the same pair is not in
+    # the database yet: look among the pending rows first. Without this a role listed twice got
+    # two global rows (docs/RBAC_SIMULATION_2026-12-29.md, F6), which the NULLS NOT DISTINCT
+    # constraint of migration 0156 now refuses.
+    perm = next(
+        (
+            row for row in db.new
+            if isinstance(row, RolePermission) and row.role == role and row.doctype == doctype
+            and row.company_id is None
+        ),
+        None,
+    ) or await db.scalar(
         select(RolePermission).where(
             RolePermission.role == role,
             RolePermission.doctype == doctype,
@@ -655,8 +676,9 @@ _ROLE_MIRRORS: tuple[tuple[str, tuple[str, ...], frozenset[str], frozenset[str]]
     ("Delegated CA Bookkeeping", _ACCOUNTING_WORK_SOURCES, frozenset({"can_delete", "can_read_restricted"}),
      _RETURN_DOCTYPES),
     ("Practice Preparer", _ACCOUNTING_WORK_SOURCES, _UNDO_FLAGS | {"can_read_restricted"}, frozenset()),
+    # Read-only: personal details stay masked for it (decided 2026-12-29), unlike the roles above.
     ("Practice Viewer", _ACCOUNTING_WORK_SOURCES,
-     _UNDO_FLAGS | {"can_read_restricted", "can_write", "can_create", "can_email"}, frozenset()),
+     _UNDO_FLAGS | {"can_read_restricted", "can_read_pii", "can_write", "can_create", "can_email"}, frozenset()),
     ("Delegated CA Preparer", _ACCOUNTING_WORK_SOURCES, _UNDO_FLAGS | {"can_read_restricted"}, _RETURN_DOCTYPES),
 )
 
@@ -682,6 +704,46 @@ async def _mirror_role(
             await _grant(db, target, doctype, [f.removeprefix("can_") for f in flags])
 
 
+# --- Personal data (docs/RBAC_SIMULATION_2026-12-29.md, F2; decided 2026-12-29) -------------
+# Who sees personal details (email, phone, address, PAN, bank) on the sensitive doctypes they read;
+# everyone else gets them masked, on /registry and on the hand-written routes alike
+# (app/core/field_masking.py). The CA-firm roles that mirror the managers inherit it through
+# _ROLE_MIRRORS, except Practice Viewer. Practice Manager is the practice's own manager.
+PERSONAL_DATA_ROLES = (
+    "Sales Manager", "Accounts Manager", "Company Secretary", "Delegated CS Secretarial", "Practice Manager",
+)
+# ...and the KYC tier too (DIN, date of birth, KYC) on the secretarial doctypes: the company
+# secretary and the CS a business appoints keep the registers and file the forms.
+RESTRICTED_DATA_ROLES = ("Company Secretary", "Delegated CS Secretarial")
+
+
+def _field_gate_grants(matrix: dict[str, dict[str, set[str]]]) -> list[tuple[str, str, list[str]]]:
+    """The ``read_pii`` / ``read_restricted`` grants PERSONAL_DATA_ROLES get on top of
+    ``matrix`` (the defaults and descriptors, before mirroring)."""
+    out = []
+    for role in PERSONAL_DATA_ROLES:
+        for doctype, actions in sorted(matrix.get(role, {}).items()):
+            entry = CATALOGUE.get(doctype)
+            if entry is None or not entry.sensitive or "read" not in actions:
+                continue
+            gates = ["read_pii"]
+            if role in RESTRICTED_DATA_ROLES and entry.module == "secretarial":
+                gates.append("read_restricted")
+            out.append((role, doctype, gates))
+    return out
+
+
+def _base_matrix() -> dict[str, dict[str, set[str]]]:
+    """The defaults and the descriptors' own permissions, before field gates and mirrors."""
+    matrix: dict[str, dict[str, set[str]]] = {}
+    for role, doctype, actions in DEFAULT_PERMISSIONS:
+        matrix.setdefault(role, {}).setdefault(doctype, set()).update(actions)
+    for descriptor in REGISTRY.values():
+        for role, actions in descriptor.permissions.items():
+            matrix.setdefault(role, {}).setdefault(descriptor.permission_name, set()).update(actions)
+    return matrix
+
+
 def seed_permission_matrix() -> dict[str, dict[str, set[str]]]:
     """``{role: {doctype: {action, ...}}}`` exactly as ``seed_permissions`` would write the
     global rows on an empty database, without one: the default list, the descriptors' own
@@ -697,6 +759,8 @@ def seed_permission_matrix() -> dict[str, dict[str, set[str]]]:
     for descriptor in REGISTRY.values():
         for role, actions in descriptor.permissions.items():
             grant(role, descriptor.permission_name, actions)
+    for role, doctype, actions in _field_gate_grants(_base_matrix()):
+        grant(role, doctype, actions)
     for target, sources, drop, skip in _ROLE_MIRRORS:
         dropped = {f.removeprefix("can_") for f in drop}
         for source in sources:
@@ -714,6 +778,8 @@ async def seed_permissions(db: AsyncSession) -> None:
     for descriptor in REGISTRY.values():
         for role, actions in descriptor.permissions.items():
             await _grant(db, role, descriptor.permission_name, actions)
+    for role, doctype, actions in _field_gate_grants(_base_matrix()):
+        await _grant(db, role, doctype, actions)
     await db.flush()
     for target, sources, drop, skip in _ROLE_MIRRORS:
         await _mirror_role(db, target, sources, drop, skip)

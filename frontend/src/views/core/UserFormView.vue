@@ -100,7 +100,7 @@ onMounted(() => {
 
           <template v-if="moduleRows.length">
             <h3 class="mt-4 text-xs font-semibold uppercase tracking-wide text-gray-500">By module</h3>
-            <p class="text-xs text-gray-500">A Manager can also cancel, amend and delete; a User cannot.
+            <p class="text-xs text-gray-500">A Manager can also cancel and delete drafts; a User cannot.
               The Manager role already includes everything the User role does.</p>
             <div v-for="row in moduleRows" :key="row.key" class="mt-2 grid grid-cols-1 gap-1.5 sm:grid-cols-[7rem_1fr_1fr]">
               <span class="pt-2 text-sm font-medium text-gray-700">{{ row.label }}</span>

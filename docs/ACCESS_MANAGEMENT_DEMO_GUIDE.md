@@ -4,9 +4,10 @@
 > what one role alone can and cannot do, the Team grid, menus that show only what a person can
 > use, customising a built-in role, and a CA/CS practice's own roles and per-client levels.
 >
-> Scenarios A1–A17 and A23–A32 run on the seeded demo company **Mango Appliances Demo**, A18–A22 on
+> Scenarios A1–A17 and A23–A35 run on the seeded demo company **Mango Appliances Demo**, A18–A22 on
 > the demo practice **Verma & Co Demo** and its two clients. Every step and figure below was run on
-> 2026-12-08 (A1–A22), 2026-12-09 (A23–A29) and 2026-12-11 (A30–A32) on the local stack. Update this guide whenever access
+> 2026-12-08 (A1–A22), 2026-12-09 (A23–A29), 2026-12-11 (A30–A32) and 2026-12-29 (A33–A35) on the
+> local stack. Update this guide whenever access
 > management changes. How it is built:
 > [USER_AND_ACCESS_MANAGEMENT_PLAN.md](USER_AND_ACCESS_MANAGEMENT_PLAN.md).
 
@@ -20,6 +21,7 @@
 | 5. Close the access gaps | Submit, Cancel and follow-on buttons inside a document; reports and settings pages by role; download an access review | **Built** | A23–A26 |
 | 6. Own documents only | An owner limits a person to the sales or purchase documents they raised, enforced by the database | **Built** | A27–A29 |
 | Role preview | Before saving, the New User form and Team show what the roles ticked add up to: module by module, every action, which role gives what, and warnings; clearer role descriptions | **Built** | A30–A32 |
+| Personal data | Sales Manager, Accounts Manager, the Company Secretary and the practice managers see contact, PAN and bank details; the Company Secretary also sees DIN, date of birth and KYC. Everyone else sees them blank, on every screen, export and save | **Built** (migration 0156) | A33–A35 |
 
 ---
 
@@ -49,6 +51,9 @@
 | A20 | View and Prepare on a managed client's books | Vikram, Rahul, Anil | No (unless you save a document) |
 | A21 | A connected business sees each advisor's level | Vikram, Rosa, Rahul | Yes (undo with the seed) |
 | A22 | An article is held to View or Prepare | Vikram | No |
+| A33 | A manager sees a customer's and a supplier's email; a sales user, a viewer and the purchase manager see it blank | Maya, Sara, Neha, Purchase Manager | No |
+| A34 | The Company Secretary sees directors' DIN, email and KYC and members' PAN; the CS Trainee sees them blank, in the export too | Company Secretary, CS Trainee | No |
+| A35 | Setup → Roles says who sees personal details | Meera | No |
 
 ## 2. One-time setup
 
@@ -63,8 +68,9 @@ different server, with a different database).
    alembic upgrade head
    ```
 
-   It must reach `0134_role_descriptions`. The Docker image on port 8000 is older and has none of
-   this until it is rebuilt.
+   It must reach `0156_personal_data_access` for A33–A35 (`0134_role_descriptions` is enough for
+   A1–A32). The Docker image on port 8000 is older and has none of this until it is rebuilt. Then restart
+   the backend (`.\dev.cmd restart backend`) so it runs the code that goes with 0156.
 3. **Load the demo logins** (safe to run again), from `backend/`:
 
    ```
@@ -84,6 +90,14 @@ different server, with a different database).
    It makes the practice *Verma & Co Demo* with its team, a managed client *Lotus Garments Demo*,
    and a business *Rose Bakery Demo* connected to the practice, and puts the client teams back to
    the starting point in §3.
+
+5. **Load one login per role** for A33–A34 (safe to run again), from `backend/`:
+
+   ```
+   python -m scripts.seed_demo_accounts
+   ```
+
+   It makes the role logins in §3 (and the others in [DEMO_ACCOUNTS.md](DEMO_ACCOUNTS.md)).
 
 Sign-ins are limited to 10 a minute. Switching logins quickly can send you back to the sign-in
 page: wait a minute.
@@ -106,6 +120,16 @@ Mango Appliances Demo, password `Demo!Pass123` for all of these:
 
 `seed_access_demo` creates Suresh, Priya, Meera, Ravi, Neha and Karan. Arun, Maya and Sara come from the
 main demo seed.
+
+One login per role, also in Mango and also `Demo!Pass123` (from `seed_demo_accounts`, §2 step 5; the
+full list is in [DEMO_ACCOUNTS.md](DEMO_ACCOUNTS.md)). A33–A34 use these:
+
+| Role | Email | Personal data |
+|---|---|---|
+| Purchase Manager | `purchase.manager@demo-erp.com` | Hidden |
+| Company Secretary | `company.secretary@demo-erp.com` | Shown, with DIN, date of birth and KYC |
+| CS Associate | `cs.associate@demo-erp.com` | Hidden |
+| CS Trainee | `cs.trainee@demo-erp.com` | Hidden |
 
 **Verma & Co Demo** (A18–A22), password `Demo@12345` for all of these:
 
@@ -136,7 +160,8 @@ Owners for A4 and A5: **Meera** for Mango, or any owner from
 but could not read customers, suppliers, addresses, contacts or even the company, so the form
 opened with empty lists. Every built-in role now reads the masters its forms pick from, and a test
 (`tests/unit/test_permission_catalogue.py`) fails the build if a new form forgets one. Reading a
-customer does not show its PII: phone, email and PAN stay masked unless a role is cleared for them.
+customer does not show its PII: phone, email and PAN stay masked unless a role is cleared for them
+(Sales Manager and Accounts Manager are, since 29 Dec; the store keeper is not).
 
 ### A2. The same store keeper is kept out of payments
 
@@ -216,7 +241,7 @@ sessions; only this organisation's roles go.
    he has no access.
 
 *Point out:* one person can hold any mix; nobody had to invent a "sales-and-stores" role. Each row
-has the same two levels everywhere: **User** enters and submits, **Manager** also cancels, amends and
+has the same two levels everywhere: **User** enters and submits, **Manager** also cancels, deletes drafts and
 sets up. Ticking **Owner** greys out the grid: an owner has everything, so it is saved alone. You
 cannot take Owner away from the last owner.
 
@@ -329,8 +354,8 @@ the plain list of roles, with nothing to change.
 Suppose in this business quotations go through the sales manager.
 
 1. As **Meera**, Roles → **Sales User**. The top says what the role does in plain words (*Creates and
-   submits Contribution Margin Plan, Delivery Note, Quotation, Sales Order.*, *Cannot cancel, amend
-   or delete anything.*, *Personal details stay masked.*) and that 1 person (Sara) holds it.
+   submits Contribution Margin Plan, Delivery Note, Quotation, Sales Order.*, *Cannot cancel or
+   delete anything.*, *Personal details stay masked.*) and that 1 person (Sara) holds it.
 2. Under **Sales**, the **Quotation** row: untick **Create**, **Edit** and **Submit**. The row turns
    violet and offers **use default**. Leave **View** and **Print**.
 3. **Why**: *Quotations go through the sales manager*. **Save**: the confirmation names how many
@@ -551,14 +576,14 @@ practice's staff are limited per client instead (A20).
 1. As **Meera**, **Setup → Users → New**. The roles are grouped: *Runs the business* (System
    Manager), *By module* (Manager beside User for each module), *Extra roles*, and a folded *For a
    CA or CS practice's own team*. Each role says who it is for, e.g. Sales User: *A salesperson:
-   raises quotations, sales orders and deliveries, and drafts invoices; cannot cancel, amend or
-   delete anything.*
+   raises quotations, sales orders and deliveries, and drafts invoices; cannot cancel or delete
+   anything, and sees customers' contact details hidden.*
 2. With nothing ticked, the panel on the right says *No role ticked yet. Without one they can sign
    in but open nothing.*
 3. Tick **Sales User**. The panel shows **Sales**, **Inventory**, **Accounts** and **Setup** at
    **Enter**, **Taxation** at **View**, each *From Sales User*, with a legend of what each level
    means. Under Accounts: *Drafts only, cannot submit: Sales Invoice*. Under Sales: *Creates and
-   submits: Contribution Margin Plan, Quotation, Sales Order* and *Cannot cancel, amend or delete:
+   submits: Contribution Margin Plan, Quotation, Sales Order* and *Cannot cancel or delete:
    any document here*.
 4. Click **Accounts** → *Every action, document by document*: a table with Sales Invoice (View,
    Create, Print, Reports ticked; no Submit column because nobody here may submit) and the lists
@@ -596,6 +621,51 @@ until **Create User**.
 *Point out:* the panel answers "what would they be able to do?" before saving; *What can they do?*
 on Team (A7) answers it afterwards, and the two always agree.
 
+### A33. Who sees a customer's and a supplier's email
+
+1. As **Maya**, **Sales → Customer → Globex Retail**. The email reads `globexretail@example.com`.
+2. As **Sara** (Sales User), the same customer: the email field is blank. As **Neha** (Viewer): blank.
+3. As **Maya**, **Purchases → Supplier → Tyrell Plastics**: `tyrellplastics@example.com`.
+4. As the **Purchase Manager** (`purchase.manager@demo-erp.com`), the same supplier: blank.
+
+*Point out:* Maya sees it because she holds Sales Manager and Accounts Manager; holding Purchase
+Manager too adds nothing here. A blank is a hidden value, not an empty one: the record still has it,
+and saving the form leaves it alone. The Purchase Manager seeing supplier contacts blank is a choice
+made with this release (only the Sales and Accounts Managers were asked for). To change it for one
+company, tick **Personal** on Supplier for Purchase Manager in Setup → Roles (as in A15).
+
+### A34. Directors, KYC and the register of members
+
+1. As the **Company Secretary** (`company.secretary@demo-erp.com`), open **Secretarial** and pick
+   **Mango Appliances Demo** under *Working on* at the top of the menu.
+2. **Registers → Directors & KMP**: Priya Sharma, Managing Director, DIN `07123456`.
+3. **Registers → Director KYC**: Priya Sharma with her DIN, `priya.sharma@mangoappliances.com` and
+   KYC *verified*.
+4. **Registers → Members**: Rahul Mehta, PAN `AABPM5678D`. **Export Excel** has the PAN too.
+5. Sign in as the **CS Trainee** (`cs.trainee@demo-erp.com`) and repeat 1–4. Priya Sharma and Rahul
+   Mehta are listed, but the DIN shows *–*, and the email, KYC status and PAN are blank, on screen
+   and in the export. The next DIR-3 KYC date (*Calendar row: 2026-06-30*) still shows: it is the
+   company's deadline, not personal data.
+
+*Point out:* the Company Secretary (and an appointed CS on Delegated CS Secretarial) is the only one
+who sees the KYC tier: DIN, date of birth and KYC. The CS Associate and Compliance Reviewer see
+neither tier. Only the Company Secretary may issue a certified true copy, so masking DINs from the
+others does not leave one unsigned.
+
+### A35. Setup → Roles says who sees personal details
+
+1. As **Meera**, **Setup → Roles → Sales Manager**: *Sees personal details on Address, Business
+   Contact, Company, Contact, Customer, Document Capture, Sales Invoice, Shareholder.*
+2. **Sales User** and **CS Trainee**: *Personal details stay masked.*
+3. **Accounts Manager**: *Sees personal details on Address, Bank, Bank Account, Business Contact,
+   Company, Contact, Customer, Document Capture and 7 more.*
+4. **Company Secretary**: *Sees personal details on Company, Practice Client, Secretarial Auditor,
+   Secretarial Beneficial Owner, Secretarial Certified True Copy, Secretarial DSC, Secretarial
+   Entity, Secretarial Meeting and 2 more.* (The other two are Member and Person.)
+
+*Point out:* the role descriptions on the New User form (A30) say the same in words, and there is no
+Amend column any more: cancelling and creating a new document is how a submitted one is corrected.
+
 ## 5. For engineers: what the build checks
 
 Run from `backend/`:
@@ -606,13 +676,13 @@ Run from `backend/`:
 | `tests/unit/test_route_gating.py` | Every API route checks a permission or is listed with a reason (public link, self, owner-only, platform admin, helper) |
 | `tests/unit/test_role_classification.py` | Every role in `data/seeds/roles.json` is classified; migration 0129 and the seed agree |
 | `tests/rls/test_rls_access_management.py` | Under real row-level security: refused roles, the store keeper's reads, the OCR gate, closing a removed account |
-| `tests/unit/test_role_classification.py` (Phase 1 part) | Every module with a Manager has a User; a User never holds more than its Manager; a User cannot cancel, amend or delete a submitted document; migration 0130 and the seed agree |
+| `tests/unit/test_role_classification.py` (Phase 1 part) | Every module with a Manager has a User; a User never holds more than its Manager; a User cannot cancel or delete a submitted document; migration 0130 and the seed agree |
 | `tests/unit/test_team_access.py` | Presets give only grid roles and are distinct; the exact-match / owner / custom rule; a request takes a preset or roles, never both; the levels "What can they do?" shows |
 | `tests/unit/test_route_access_map.py` | Every screen in `frontend/src/config/routeAccess.ts` names the doctype and action its own API checks, so a menu, tile or button never hides a screen someone may use |
 | `tests/rls/test_rls_access_ui.py` | Under RLS: `GET /auth/me/access` says exactly what the server allows (owner, store keeper, viewer), and follows a Team change at once |
 | `tests/rls/test_rls_team_grid.py` | Under RLS: grid options from the role classification; any mix of roles, shown as preset or custom; refused roles and the last-owner guard; Manufacturing User and Viewer; "What can they do?" for owner, member and stranger |
 | `tests/unit/test_role_customisation_rules.py` | Every customisable role's shipped default passes the rules unchanged; an action brings read; forms keep what they pick from; every role reads the company; admin and practice documents are refused; actions a document lacks are refused; the plain-words summary |
-| `tests/unit/test_member_levels.py` | Over every shape of grant (scope, rung, banking, services) and every level: the level never gives more than the grant, permission by permission; View changes nothing; Prepare never cancels, amends or deletes and submits nothing in the books; the preparer roles are the full roles without posting; an article's highest level is Prepare |
+| `tests/unit/test_member_levels.py` | Over every shape of grant (scope, rung, banking, services) and every level: the level never gives more than the grant, permission by permission; View changes nothing; Prepare never cancels or deletes and submits nothing in the books; the preparer roles are the full roles without posting; an article's highest level is Prepare |
 | `tests/rls/test_rls_practice_levels.py` | Under RLS: View / Prepare / Full on a managed client project the viewer / preparer / accountant role and the CS role; a practice manager sees every client, assigns, has no Team, and opens a client only once on its team; on a connected business each level stays within the grant and the business sees each person's level; an article cannot be Full |
 | `tests/unit/test_document_action_buttons.py` | Every Submit, Cancel or Amend button on any screen is shown under a permission check (`access.can`, `perms.can`, or a `canX` computed that calls one); the scan finds the 13 main document screens |
 | `tests/unit/test_route_access_map.py` (Phase 5 part) | Reports and settings pages name what their API checks; `ROUTE_ANY_OF` (financial reports, GST settings) matches; every financial report's `needs` is what its API checks |
@@ -622,6 +692,9 @@ Run from `backend/`:
 | `tests/unit/test_role_descriptions.py` | Migration 0134 and `data/seeds/roles.json` give every built-in role the same description; every role a person can be given has a reviewed one; CS Trainee is not described as drafting |
 | `tests/rls/test_rls_access_preview.py` | Under RLS: the preview's levels equal *What can they do?* once the same roles are saved; documents apart from lists, drafts without submit; *adds nothing*, owner and practice warnings; a customised role previewed as its own company has it, not as another's; owners and partners only |
 | `tests/rls/test_rls_role_customisation.py` | Under RLS: a customised role applies in its company only and reset restores the default, both audited; the rules and owner-only saving; a release adds a document to the default, flagged *new* on a customised copy and left out of it |
+| `tests/unit/test_field_masking.py` | Personal and KYC fields are hidden from a caller without clearance and blanks sent back for them are not saved, on routes that answer models or plain dicts; every route with personal data checks a permission (or is listed with a reason), its doctype is marked sensitive, and a route answering plain dicts names its personal keys (or is listed with a reason) |
+| `tests/unit/test_migration_0156.py` | Migration 0156 gives exactly the seed's personal-data, lookup and delete grants, turns amend off, merges duplicate rows and rewrites the descriptions; the downgrade undoes it |
+| `tests/integration/test_field_masking_routes.py` | On a real database: customers, directors, the KYC tracker, the members register and its export, client requests and the tax registration show each tier only to whoever is cleared, and a save from a masked form keeps the hidden values |
 
 ## 6. Repeating a scenario
 
@@ -636,6 +709,7 @@ Run from `backend/`:
   roles in §3, resets their passwords, and returns any customised role in Mango to its default.
 * **A23–A26** change nothing (A26 adds an audit-log row per download).
 * **A30–A32** change nothing unless you press **Create User** or **Save**.
+* **A33–A35** change nothing (the export only downloads a file).
 * **A27:** Karan's quotation stays (he sees it next time). **A28:** run `python -m scripts.seed_access_demo` to
   put the limits back to Karan alone.
 * **A19–A21:** `python -m scripts.seed_practice_levels_demo` puts the Lotus and Rose teams back to
@@ -669,6 +743,15 @@ Run from `backend/`:
   computation); posting in the books stays with Full.
 * **The scan-to-rows button** (OCR) now needs the right to create one of the documents it fills
   (invoices, orders, quotations, delivery notes, receipts).
+* **A hidden value shows blank**, not as *hidden*: on a form it looks like a field nobody filled in.
+* **A search still finds a record by a hidden value**: a CS Trainee who types a DIN into Director
+  KYC's search finds the director, though the DIN shows blank.
+* **Documents print in full** for whoever may print them: invoice PDFs, statements and dunning
+  letters, e-invoice and e-way bill JSON, the income-tax return, meeting papers. Masking them would
+  make them wrong.
+* **An appointed CA on Delegated TDS Returns or Delegated Income Tax sees PANs blank** (deductees on
+  26Q and Form 16A, the company's on the tax registration). Give the role personal details on TDS
+  Return or Income Tax Computation if they should see them.
 
 ## 8. If something does not work
 
@@ -689,3 +772,7 @@ Run from `backend/`:
 | Role descriptions still say *Manage sales* | The database is older than 0134 (§2 step 2) |
 | The panel says *Only an owner or partner can give access* | You are signed in as someone who is not an owner of the open company |
 | Sara still sees Cancel on an invoice | Reload: the menus and buttons check again on page load or within a minute |
+| Maya sees Globex Retail's email blank, or the Company Secretary sees DIN blank | The database is older than 0156 (§2 step 2), or the backend was not restarted after upgrading |
+| The CS Trainee sees DINs on Director KYC or PANs on Members | The backend is older than 2026-12-29: restart it after updating (`.\dev.cmd restart backend`) |
+| Directors & KMP does not list Priya Sharma | Another entity is open: pick **Mango Appliances Demo** in the entity switcher |
+| The Company Secretary or CS Trainee login is refused | Run `python -m scripts.seed_demo_accounts` (§2 step 5) |

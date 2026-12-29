@@ -6,6 +6,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.field_masking import masked_as
 from app.core.permissions import require_permission
 from app.core.security import CurrentUser, get_tenant_db
 from app.schemas.common import ListResponse, MessageResponse
@@ -16,6 +17,7 @@ from app.schemas.secretarial import (
     CeaseAppointmentIn,
     KycChangeFiledIn,
     KycChangeIn,
+    KycTrackerKeys,
     PersonCreate,
     PersonEntityLink,
     PersonListItem,
@@ -238,6 +240,7 @@ async def appointment_bundle(
         "thirty-day filing they need (Rule 12A(2)). Filter by `status` or search by name, DIN, email or company."
     ),
 )
+@masked_as(KycTrackerKeys)
 async def kyc_tracker(
     current_user: Annotated[CurrentUser, Depends(require_permission(PERSON_DOCTYPE, "read"))],
     db: Annotated[AsyncSession, Depends(get_tenant_db)],

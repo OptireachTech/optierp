@@ -218,6 +218,20 @@ class PersonListItem(ORMModel):
     is_body_corporate: bool
 
 
+class KycTrackerKeys(BaseModel):
+    """The personal keys of a row of GET /secretarial/kyc-tracker, which answers plain dicts
+    (``app/services/secretarial/kyc_tracker.py``). Only these tags are read: ``masked_as`` in
+    ``app/core/field_masking.py``. The due date stays: it is the compliance date, not the person's."""
+
+    din: str | None = restricted_field(default=None)
+    email: str | None = pii_field(default=None)
+    kyc_status: str | None = restricted_field(default=None)
+    kyc_verified_on: date | None = restricted_field(default=None)
+    din_allotted_on: date | None = restricted_field(default=None)
+    # "last DIR-3 KYC filed on <date>" or "DIN allotted on <date>": the two dates above, in words.
+    next_due_basis: str | None = restricted_field(default=None)
+
+
 class PersonResponse(DocumentMeta, PersonBase):
     company_id: uuid.UUID
     contact_id: uuid.UUID | None = None

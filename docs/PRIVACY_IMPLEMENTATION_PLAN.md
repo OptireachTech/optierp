@@ -188,6 +188,15 @@ CI) is. Worth keeping in mind for any future guard test built the same way.
   `app/services/registry.py` does. Masking these is Phase 2/3 work (`SecretarialFile` generalization
   and the OCR/AI pipeline already touch this code) rather than a Phase 1 retrofit of every bespoke
   route.
+  **Done 29 Dec 2026** (docs/RBAC_SIMULATION_2026-12-29.md, F2): `app/core/field_masking.py` masks
+  tagged fields on every hand-written route, secretarial ones included, from the clearance of the
+  route's permission dependency. Company Secretary and Delegated CS Secretarial hold `can_read_pii`
+  and `can_read_restricted` on the secretarial doctypes (migration 0156); the other secretarial roles
+  see DIN, date of birth, KYC, PAN and contact details masked. Routes that answer plain dicts (the
+  KYC tracker, the statutory registers and their export, client requests, MCA captures, certified-copy
+  signatories, visiting-card captures) name their personal keys with `masked_as` / `MaskedAs` /
+  `masked_in_route`; `tests/unit/test_field_masking.py` lists the rest with reasons. Documents
+  (invoice PDFs, e-invoice JSON, the income-tax return, meeting papers) print in full.
 - **`redact_for_audit`'s fallback is a name heuristic**, not a full audit of all ~140 `log_audit()`
   call sites' doctype strings against every field they might carry. It's deliberately conservative
   (matches the architecture's own §4 vocabulary) — a doctype/field combination it misses fails open

@@ -9,10 +9,11 @@ from __future__ import annotations
 
 import uuid
 from datetime import date, datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field
 
+from app.core.field_masking import MaskedAs
 from app.core.sensitivity import pii_field, restricted_field
 from app.schemas.common import DocumentMeta
 
@@ -267,6 +268,14 @@ class McaApplyDirectorsIn(BaseModel):
     create_missing_people: bool = True
 
 
+class McaRowKeys(BaseModel):
+    """The personal keys of a captured MCA row (``app/services/secretarial/mca.py``): a Company
+    Master row carries the company's email, a Director Data row the director's DIN."""
+
+    email: str | None = pii_field(default=None)
+    din: str | None = restricted_field(default=None)
+
+
 class McaSnapshotOut(DocumentMeta):
     entity_id: uuid.UUID | None
     kind: str
@@ -282,7 +291,7 @@ class McaSnapshotOut(DocumentMeta):
     applied_by: uuid.UUID | None
     # Filled only by the single-snapshot route; a list of captures does not need
     # every row of every file.
-    rows: list[dict[str, Any]] = Field(default_factory=list)
+    rows: Annotated[list[dict[str, Any]], MaskedAs(McaRowKeys)] = Field(default_factory=list)
 
 
 # --- Client portal -------------------------------------------------------------------

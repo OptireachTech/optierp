@@ -16,7 +16,8 @@ from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import NotFoundError
-from app.core.permissions import require_permission
+from app.core.field_masking import masked_in_route
+from app.core.permissions import mask_for_caller, require_permission, strip_for_caller
 from app.core.security import CurrentUser, get_tenant_db
 from app.models.secretarial import (
     SecretarialAuditor,
@@ -127,6 +128,15 @@ async def _authorize(
         )
 
 
+def _dump(register: _Register, row: object) -> dict[str, Any]:
+    return register.response_schema.model_validate(row).model_dump(mode="json")
+
+
+async def _visible(db: AsyncSession, user: CurrentUser, register: _Register, data: Any) -> Any:
+    """Rows as ``user`` may see them on the register's own doctype."""
+    return await mask_for_caller(db, user, register.doctype, data, register.response_schema)
+
+
 @router.get(
     "",
     summary="Which registers exist",
@@ -214,6 +224,7 @@ async def sync_related_parties(
     "the question a register is actually asked ('who was a member during 2024-25'), not "
     "'who is a member today'.",
 )
+@masked_in_route
 async def list_rows(
     slug: str,
     current_user: Annotated[CurrentUser, Depends(require_permission("Secretarial Entity", "read"))],
@@ -239,8 +250,11 @@ async def list_rows(
         fy=fy,
         active_only=active_only,
     )
+    # The route is guarded on Secretarial Entity; what each row may show follows the register's
+    # own doctype (a member's PAN, an auditor's email), so it is masked here, not by the middleware.
+    rows = await _visible(db, current_user, register, [_dump(register, row) for row in items])
     return ListResponse(
-        items=[register.response_schema.model_validate(row).model_dump(mode="json") for row in items],
+        items=rows,
         total=total,
         page=page,
         page_size=page_size,
@@ -253,6 +267,7 @@ async def list_rows(
     description="Every register is exportable — an inspector or an auditor asks for the "
     "register, not for a screenshot of it.",
 )
+@masked_in_route
 async def export_rows(
     slug: str,
     current_user: Annotated[CurrentUser, Depends(require_permission("Secretarial Entity", "read"))],
@@ -275,7 +290,8 @@ async def export_rows(
         fy=fy,
         active_only=active_only,
     )
-    rows = [register.response_schema.model_validate(row).model_dump(mode="json") for row in items]
+    # The export is the register screen as a file, so it hides what the screen hides.
+    rows = await _visible(db, current_user, register, [_dump(register, row) for row in items])
 
     if fmt == "xlsx":
         from app.services.secretarial import xlsx_export
@@ -312,6 +328,7 @@ async def export_rows(
 
 
 @router.post("/{slug}", status_code=201, summary="Add a register row")
+@masked_in_route
 async def create_row(
     slug: str,
     payload: dict[str, Any],
@@ -326,10 +343,11 @@ async def create_row(
         row = await service.create_committee(db, parsed, current_user)
     else:
         row = await service.create_row(db, register.model, parsed, current_user)
-    return register.response_schema.model_validate(row).model_dump(mode="json")
+    return await _visible(db, current_user, register, _dump(register, row))
 
 
 @router.patch("/{slug}/{row_id}", summary="Update a register row")
+@masked_in_route
 async def update_row(
     slug: str,
     row_id: uuid.UUID,
@@ -339,8 +357,10 @@ async def update_row(
 ) -> dict[str, Any]:
     register = _resolve(slug)
     await _authorize(db, current_user, register, "write")
+    # A row shown with a field masked comes back with it blank: that must not erase it.
+    await strip_for_caller(db, current_user, register.doctype, payload, register.create_schema)
     row = await service.update_row(db, register.model, row_id, payload, current_user)
-    return register.response_schema.model_validate(row).model_dump(mode="json")
+    return await _visible(db, current_user, register, _dump(register, row))
 
 
 @router.delete("/{slug}/{row_id}", response_model=MessageResponse, summary="Delete a register row")

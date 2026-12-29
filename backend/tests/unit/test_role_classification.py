@@ -41,6 +41,10 @@ def _migration_0132():
     return _load_migration("0132_practice_roles_levels.py")
 
 
+def _migration_0156():
+    return _load_migration("0156_personal_data_access.py")
+
+
 def _migrated_classification() -> dict[str, tuple]:
     """Every role a migration classified: 0129's existing roles, then the roles 0130 and 0132 added."""
     out = dict(_migration().CLASSIFICATION)
@@ -81,7 +85,9 @@ def test_migration_0129_grants_the_same_prerequisite_reads_as_the_seed():
 
     seeded = {(role, doctype) for role, doctype, _actions in _PREREQUISITE_READS}
     migrated = {(role, d) for role, doctypes in _migration().PREREQUISITE_READS.items() for d in doctypes}
-    assert seeded == migrated, {"only in seed": seeded - migrated, "only in 0129": migrated - seeded}
+    # 0156 added the tax-template and monthly-distribution reads (F3).
+    migrated |= {(role, d) for role, d, actions in _migration_0156().grant_rows() if "read" in actions}
+    assert seeded == migrated, {"only in seed": seeded - migrated, "only in 0129/0156": migrated - seeded}
 
 
 def test_migrations_match_roles_json():
@@ -118,17 +124,23 @@ def test_migration_0132_grants_and_mirrors_match_the_seed():
     migrated: dict[str, dict[str, set[str]]] = {}
     for role, doctype, actions in m.grant_rows():
         migrated.setdefault(role, {})[doctype] = set(actions)
+    for role, doctype, actions in _migration_0156().grant_rows():  # Practice Manager's personal data
+        if role in migrated:
+            migrated[role][doctype] |= actions
     for role, rows in migrated.items():
         assert rows == matrix[role], role
     seeded = {target: (sources, drop, skip) for target, sources, drop, skip in _ROLE_MIRRORS}
     for target, (drop, skip) in m.MIRRORS.items():
         sources, seed_drop, seed_skip = seeded[target]
+        if target == "Practice Viewer":
+            # The seed also drops read_pii for it now (0156); no source held read_pii when 0132 ran.
+            seed_drop = seed_drop - {"can_read_pii"}
         assert (set(sources), set(seed_drop), set(seed_skip)) == (set(m.SOURCES), set(drop), set(skip)), target
 
 
 # --- the Manager / User pair rule (plan §5.1) -------------------------------------------------
 
-_UNDO_ACTIONS = {"cancel", "amend", "delete"}
+_UNDO_ACTIONS = {"cancel", "delete"}
 
 
 def _module_pairs() -> list[tuple[str, str, str]]:
@@ -155,7 +167,7 @@ def test_a_user_role_never_exceeds_its_manager():
 
 
 def test_a_user_role_cannot_undo_a_submitted_document():
-    """Cancel, amend and delete of a submittable document stay with the Manager."""
+    """Cancel and delete of a submittable document stay with the Manager."""
     from app.core.permission_catalogue import CATALOGUE  # noqa: PLC0415
     from scripts.seed import seed_permission_matrix  # noqa: PLC0415
 

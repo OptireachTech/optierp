@@ -14,7 +14,7 @@ from app.services.dashboard_common import inr, months_ahead, months_back, plural
 from app.services.dashboard_personas import PERSONAS, SECTIONS, card_order, order_personas, persona_of_role
 
 MATRIX = Path(__file__).resolve().parents[3] / "docs" / "MOBILE_PERMISSION_MATRIX.md"
-ACTIONS = {"R": "read", "C": "create", "W": "write", "D": "delete", "S": "submit", "X": "cancel", "A": "amend",
+ACTIONS = {"R": "read", "C": "create", "W": "write", "D": "delete", "S": "submit", "X": "cancel",
            "P": "print", "E": "email", "Q": "report", "L": "download", "O": "export"}
 
 

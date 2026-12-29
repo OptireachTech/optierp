@@ -38,7 +38,7 @@ from test_route_gating import ALLOWLIST, _dependencies, _walk  # noqa: E402
 
 CODES = (
     ("read", "R"), ("create", "C"), ("write", "W"), ("delete", "D"), ("submit", "S"), ("cancel", "X"),
-    ("amend", "A"), ("print", "P"), ("email", "E"), ("report", "Q"), ("download", "L"), ("export", "O"),
+    ("print", "P"), ("email", "E"), ("report", "Q"), ("download", "L"), ("export", "O"),
 )
 FIELD_GATES = (("read_pii", "pii"), ("read_restricted", "rst"))
 
@@ -118,7 +118,7 @@ def permission_matrix_md() -> str:
         "",
         "## 1. Module level per role",
         "",
-        "Levels as `GET /auth/me/access` reports them: **manage** (can cancel, amend or delete something in "
+        "Levels as `GET /auth/me/access` reports them: **manage** (can cancel or delete something in "
         "the module), **enter** (can create, edit or submit), **view** (reads its documents), **lookup** (reads "
         "only the lists other work picks from), **none**. An owner or partner is **full** everywhere.",
         "",

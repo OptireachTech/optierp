@@ -24,7 +24,7 @@ from app.services.secretarial.engagement import (
 from scripts.seed import seed_permission_matrix
 
 MATRIX = seed_permission_matrix()
-UNDO = {"cancel", "amend", "delete"}
+UNDO = {"cancel", "delete"}
 CHANGE = {"write", "create", "submit", *UNDO}
 
 

@@ -7,13 +7,17 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import PermissionDeniedError
+from app.core.field_masking import masked_as
 from app.core.logging import get_logger
 from app.core.permissions import has_permission, require_permission
 from app.core.security import CurrentUser, get_tenant_db
 from app.models.secretarial import SecretarialClientRequestItem
 from app.schemas.secretarial_requests import (
+    ClientReminderKeys,
+    ClientRemindNowKeys,
     ClientRequestIn,
     ClientRequestItemIn,
+    ClientRequestKeys,
     ClientRequestReasonIn,
     ClientRequestReviewIn,
     ClientRequestSendIn,
@@ -38,6 +42,7 @@ async def list_templates(
 
 
 @router.get("", summary="Request lists sent to clients, with how far each has got")
+@masked_as(ClientRequestKeys)
 async def list_requests(
     current_user: Annotated[CurrentUser, Depends(require_permission(ENTITY_DOCTYPE, "read"))],
     db: Annotated[AsyncSession, Depends(get_tenant_db)],
@@ -68,6 +73,7 @@ async def entity_files(
         "a template's figure items are left out, and a figure item typed in is refused."
     ),
 )
+@masked_as(ClientRequestKeys)
 async def create_request(
     payload: ClientRequestIn,
     current_user: Annotated[CurrentUser, Depends(require_permission(ENTITY_DOCTYPE, "write"))],
@@ -91,6 +97,7 @@ async def create_request(
 
 
 @router.get("/{request_id}", summary="One request list, item by item")
+@masked_as(ClientRequestKeys)
 async def get_request(
     request_id: uuid.UUID,
     current_user: Annotated[CurrentUser, Depends(require_permission(ENTITY_DOCTYPE, "read"))],
@@ -101,6 +108,7 @@ async def get_request(
 
 
 @router.patch("/{request_id}", summary="Change the title, message, due date or notes")
+@masked_as(ClientRequestKeys)
 async def update_request(
     request_id: uuid.UUID,
     payload: ClientRequestUpdateIn,
@@ -114,6 +122,7 @@ async def update_request(
 
 
 @router.post("/{request_id}/items", status_code=201, summary="Ask for one more thing")
+@masked_as(ClientRequestKeys)
 async def add_item(
     request_id: uuid.UUID,
     payload: ClientRequestItemIn,
@@ -127,6 +136,7 @@ async def add_item(
 
 
 @router.delete("/{request_id}/items/{item_id}", summary="Take an unanswered item off the list")
+@masked_as(ClientRequestKeys)
 async def remove_item(
     request_id: uuid.UUID,
     item_id: uuid.UUID,
@@ -148,6 +158,7 @@ async def remove_item(
         "**The link is returned once.** Only its hash is stored."
     ),
 )
+@masked_as(ClientRequestKeys)
 async def send_request(
     request_id: uuid.UUID,
     payload: ClientRequestSendIn,
@@ -172,6 +183,7 @@ async def send_request(
 
 
 @router.post("/{request_id}/close", summary="Close the list; the link stops working")
+@masked_as(ClientRequestKeys)
 async def close_request(
     request_id: uuid.UUID,
     current_user: Annotated[CurrentUser, Depends(require_permission(ENTITY_DOCTYPE, "write"))],
@@ -184,6 +196,7 @@ async def close_request(
 
 
 @router.post("/{request_id}/cancel", summary="Cancel the list; the link stops working")
+@masked_as(ClientRequestKeys)
 async def cancel_request(
     request_id: uuid.UUID,
     current_user: Annotated[CurrentUser, Depends(require_permission(ENTITY_DOCTYPE, "write"))],
@@ -204,6 +217,7 @@ async def cancel_request(
         "year is re-run, as when figures are typed in by hand."
     ),
 )
+@masked_as(ClientRequestKeys)
 async def accept_item(
     request_id: uuid.UUID,
     item_id: uuid.UUID,
@@ -234,6 +248,7 @@ async def accept_item(
 
 
 @router.post("/{request_id}/items/{item_id}/return", summary="Send a reply back, with the reason")
+@masked_as(ClientRequestKeys)
 async def return_item(
     request_id: uuid.UUID,
     item_id: uuid.UUID,
@@ -248,6 +263,7 @@ async def return_item(
 
 
 @router.post("/{request_id}/items/{item_id}/waive", summary="No longer needed, with the reason")
+@masked_as(ClientRequestKeys)
 async def waive_item(
     request_id: uuid.UUID,
     item_id: uuid.UUID,
@@ -269,6 +285,7 @@ async def waive_item(
         "ERR_ALREADY_REMINDED. Returns the reminder history."
     ),
 )
+@masked_as(ClientRemindNowKeys)
 async def remind_now(
     request_id: uuid.UUID,
     current_user: Annotated[CurrentUser, Depends(require_permission(ENTITY_DOCTYPE, "write"))],
@@ -281,6 +298,7 @@ async def remind_now(
 
 
 @router.get("/{request_id}/reminders", summary="Reminders sent to the client for this list")
+@masked_as(ClientReminderKeys)
 async def reminder_history(
     request_id: uuid.UUID,
     current_user: Annotated[CurrentUser, Depends(require_permission(ENTITY_DOCTYPE, "read"))],

@@ -44,6 +44,25 @@ class ClientRequestSendIn(BaseModel):
     send_email: bool = standard_field(default=True)
 
 
+class ClientRequestKeys(BaseModel):
+    """The personal keys of a request list as the firm's routes answer it (plain dicts, built in
+    ``app/services/secretarial/client_requests.py``). Only these tags are read: ``masked_as`` in
+    ``app/core/field_masking.py``."""
+
+    recipient_email: str | None = pii_field(default=None)
+    recipient_name: str | None = pii_field(default=None)
+
+
+class ClientReminderKeys(BaseModel):
+    """A reminder sent to the client (``history`` in ``app/services/reminders/requests.py``)."""
+
+    to: str | None = pii_field(default=None)
+
+
+class ClientRemindNowKeys(BaseModel):
+    history: list[ClientReminderKeys] = Field(default_factory=list)
+
+
 class ClientRequestReviewIn(BaseModel):
     note: str | None = Field(default=None, max_length=2000)
 

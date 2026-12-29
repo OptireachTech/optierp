@@ -6,7 +6,7 @@ from decimal import Decimal
 
 from pydantic import BaseModel, Field
 
-from app.core.sensitivity import pii_field
+from app.core.sensitivity import pii_field, standard_field
 from app.schemas.common import DocumentMeta, ORMModel
 
 from app.schemas.accounts.common import TaxRowIn
@@ -119,7 +119,7 @@ class PaymentRequestListItem(ORMModel):
 class AccountCreate(BaseModel):
     account_name: str = Field(min_length=1, max_length=140)
     parent_account_id: uuid.UUID
-    account_number: str | None = pii_field(default=None)
+    account_number: str | None = standard_field(default=None)  # the ledger code, not a bank account
     account_type: str | None = None
     cm_class: str | None = None
     is_group: bool = False
@@ -128,7 +128,7 @@ class AccountCreate(BaseModel):
 
 class AccountResponse(DocumentMeta):
     account_name: str
-    account_number: str | None = pii_field()
+    account_number: str | None = standard_field()  # the ledger code, not a bank account
     parent_account_id: uuid.UUID | None
     root_type: str
     report_type: str
@@ -148,7 +148,7 @@ class AccountUpdate(BaseModel):
     path to descendants in the service."""
 
     account_name: str | None = Field(default=None, min_length=1, max_length=140)
-    account_number: str | None = pii_field(default=None)
+    account_number: str | None = standard_field(default=None)  # the ledger code, not a bank account
     account_type: str | None = None
     cm_class: str | None = None
     account_currency: str | None = None

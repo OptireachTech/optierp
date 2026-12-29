@@ -7,12 +7,12 @@ module is harder to navigate than two that each cover a coherent slice.
 import uuid
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field
 
+from app.core.field_masking import MaskedAs
 from app.core.sensitivity import pii_field, restricted_field, standard_field
-
 from app.schemas.common import ORMModel
 
 # --- Documents (Phase 2) ----------------------------------------------------------
@@ -427,6 +427,13 @@ class CtcSignatory(BaseModel):
     din: str | None = restricted_field(default=None, max_length=8)
 
 
+class CtcPrefillKeys(BaseModel):
+    """The personal keys of GET /secretarial/ctcs/prefill, a plain dict: only these tags are
+    read (``masked_as``, ``app/core/field_masking.py``)."""
+
+    available_signatories: list[CtcSignatory] = Field(default_factory=list)
+
+
 class CtcIssueIn(BaseModel):
     entity_id: uuid.UUID
     passage_mode: PassageMode
@@ -454,7 +461,8 @@ class CtcOut(ORMModel):
     place: str | None
     issued_to: str | None
     purpose: str | None
-    signatories: list[dict[str, Any]] | None
+    # Stored as the composer sent them: name, designation, DIN.
+    signatories: Annotated[list[dict[str, Any]] | None, MaskedAs(CtcSignatory)]
     document_id: uuid.UUID | None
     issued_at: datetime
     supersedes_id: uuid.UUID | None

@@ -75,7 +75,7 @@ class AssesseeClassOut(CatalogueModel):
     code: str
     title: str
     default_itr_form: str | None = None
-    pan_4th_chars: str = pii_field(default="")
+    pan_4th_chars: str = standard_field(default="")  # which PAN letter a class takes (P, C, F...), no one's PAN
 
 
 class TaxRegimeOut(CatalogueModel):

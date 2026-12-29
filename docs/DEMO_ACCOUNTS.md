@@ -31,19 +31,19 @@ the role alone can and cannot do. Password for all: **`Demo!Pass123`**. Made by
 | Role | Email | Password | Mobile | What the role does |
 |---|---|---|---|---|
 | System Manager | `system.manager@demo-erp.com` | `Demo!Pass123` | +91 90000 20001 | The owner: everything in every module, plus people, roles, settings and advisors |
-| Accounts Manager | `accounts.manager@demo-erp.com` | `Demo!Pass123` | +91 90000 20002 | Runs the books: journals, payments, invoices, budgets, banks, assets and tax computations, including cancelling and amending |
-| Accounts User | `accounts.user@demo-erp.com` | `Demo!Pass123` | +91 90000 20003 | Accounts clerk: enters and submits journals, payments and invoices; cannot cancel, amend or delete |
-| Stock Manager | `stock.manager@demo-erp.com` | `Demo!Pass123` | +91 90000 20004 | Runs the store: receipts, deliveries, stock entries and counts, including cancelling; items and price lists |
-| Stock User | `stock.user@demo-erp.com` | `Demo!Pass123` | +91 90000 20005 | Store keeper: records receipts, deliveries, stock entries and counts; cannot cancel, amend or delete |
-| Purchase Manager | `purchase.manager@demo-erp.com` | `Demo!Pass123` | +91 90000 20006 | Runs buying: material requests, RFQs, purchase orders, receipts and supplier invoices, including cancelling; suppliers |
-| Purchase User | `purchase.user@demo-erp.com` | `Demo!Pass123` | +91 90000 20007 | Buyer: raises requests, RFQs, orders and receipts, drafts supplier invoices; cannot cancel, amend or delete |
-| Sales Manager | `sales.manager@demo-erp.com` | `Demo!Pass123` | +91 90000 20008 | Runs sales: quotations, orders, deliveries and invoices, including cancelling and amending; customers and pricing |
-| Sales User | `sales.user@demo-erp.com` | `Demo!Pass123` | +91 90000 20009 | Salesperson: raises quotations, orders and deliveries, drafts invoices; cannot cancel, amend or delete |
+| Accounts Manager | `accounts.manager@demo-erp.com` | `Demo!Pass123` | +91 90000 20002 | Runs the books: journals, payments, invoices, budgets, banks, assets and tax computations, including cancelling and deleting drafts; sees contact, PAN and bank details |
+| Accounts User | `accounts.user@demo-erp.com` | `Demo!Pass123` | +91 90000 20003 | Accounts clerk: enters and submits journals, payments and invoices; cannot cancel or delete; personal details hidden |
+| Stock Manager | `stock.manager@demo-erp.com` | `Demo!Pass123` | +91 90000 20004 | Runs the store: receipts, deliveries, stock entries and counts, including cancelling and deleting drafts; items and price lists |
+| Stock User | `stock.user@demo-erp.com` | `Demo!Pass123` | +91 90000 20005 | Store keeper: records receipts, deliveries, stock entries and counts; cannot cancel or delete |
+| Purchase Manager | `purchase.manager@demo-erp.com` | `Demo!Pass123` | +91 90000 20006 | Runs buying: material requests, RFQs, purchase orders, receipts and supplier invoices, including cancelling and deleting drafts; suppliers, contact details hidden |
+| Purchase User | `purchase.user@demo-erp.com` | `Demo!Pass123` | +91 90000 20007 | Buyer: raises requests, RFQs, orders and receipts, drafts supplier invoices; cannot cancel or delete |
+| Sales Manager | `sales.manager@demo-erp.com` | `Demo!Pass123` | +91 90000 20008 | Runs sales: quotations, orders, deliveries and invoices, including cancelling and deleting drafts; customers with contact details, and pricing |
+| Sales User | `sales.user@demo-erp.com` | `Demo!Pass123` | +91 90000 20009 | Salesperson: raises quotations, orders and deliveries, drafts invoices; cannot cancel or delete; customers' contact details hidden |
 | Manufacturing Manager | `manufacturing.manager@demo-erp.com` | `Demo!Pass123` | +91 90000 20010 | Runs production: BOMs, plans, work orders, job cards and inspections, including cancelling; routings |
 | Manufacturing User | `manufacturing.user@demo-erp.com` | `Demo!Pass123` | +91 90000 20011 | Shop floor: enters and submits work orders, job cards, stock entries and inspections; cannot cancel |
-| Company Secretary | `company.secretary@demo-erp.com` | `Demo!Pass123` | +91 90000 20012 | Runs statutory records, registers, meetings and compliance, including cancelling and amending |
-| CS Associate | `cs.associate@demo-erp.com` | `Demo!Pass123` | +91 90000 20013 | Prepares secretarial records and registers; cannot submit, cancel, waive or issue certified copies |
-| CS Trainee | `cs.trainee@demo-erp.com` | `Demo!Pass123` | +91 90000 20014 | Reads secretarial records and registers; changes nothing |
+| Company Secretary | `company.secretary@demo-erp.com` | `Demo!Pass123` | +91 90000 20012 | Runs statutory records, registers, meetings and compliance, including cancelling and deleting; sees personal and KYC details |
+| CS Associate | `cs.associate@demo-erp.com` | `Demo!Pass123` | +91 90000 20013 | Prepares secretarial records and registers; cannot submit, cancel, waive or issue certified copies; personal and KYC details hidden |
+| CS Trainee | `cs.trainee@demo-erp.com` | `Demo!Pass123` | +91 90000 20014 | Reads secretarial records and registers, personal and KYC details hidden; changes nothing |
 | Compliance Reviewer | `compliance.reviewer@demo-erp.com` | `Demo!Pass123` | +91 90000 20015 | Approves compliance items and publishes statutory content; reads the other secretarial records |
 | Viewer | `viewer@demo-erp.com` | `Demo!Pass123` | +91 90000 20016 | Reads, prints and reports on every business record; changes nothing |
 
